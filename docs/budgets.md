@@ -6,7 +6,7 @@ a month. Every call must fit all four limits. The client can also read its
 own balance.
 
 The gateway reads the rules from JSON at startup. It keeps keys and spend in
-separate SQLite files. No ForgeBench account or admin service is required.
+separate SQLite files.
 
 ## Create a client and ledger
 

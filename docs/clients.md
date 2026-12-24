@@ -1,8 +1,5 @@
 # Connect clients
 
-Run the gateway as a local service or embed the same application in a service
-that supplies client permissions. Neither setup requires a ForgeBench account.
-
 ## Point a client at the gateway
 
 Start with the [local service](../README.md#serve-a-model). Give each client
@@ -59,16 +56,13 @@ missing or expired snapshot returns 503. A token absent from a fresh
 snapshot returns 401. Keep the client ID stable when rotating a token so
 the same limits follow the client.
 
-The package has no enrollment service. An operator must supply the publisher
-and decide which workspaces and operations it can represent. A grant
-refresh does not change prices, budget configuration or provider credentials.
+Scope the publisher to the workspaces and operations it manages. A grant
+refresh leaves prices, budget settings and provider credentials unchanged.
 
 ## Keep existing clients working
 
-For a client that also uses an account or management API, keep its existing
-addresses and credentials until all of its required operations have been
-verified. The gateway does not serve account identity, agent administration
-or a hosted billing API. Its readiness endpoint is `/health/readiness`.
+Use `/health/readiness` to check the new gateway before routing traffic.
+Verify each client’s model calls and any management endpoints it uses.
 
 1. Keep existing workspaces on their current path. Start with isolated
    credentials, synthetic requests and a dedicated budget.

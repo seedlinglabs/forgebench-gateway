@@ -27,14 +27,23 @@ with the provider key it keeps on the server.
   for Responses, Messages, embeddings, reranking, images and audio.
 - **Give each client its own limits.** Restrict models and tools, set request
   rates and reserve spend against [client and team budgets](docs/budgets.md).
-- **Run independently.** Start an HTTP service or [embed the ASGI app](docs/guide.md#call-from-python).
-  A ForgeBench account is optional. A single host can keep keys and spend in
-  SQLite. Multiple replicas can share Valkey.
+- **Choose how to deploy.** Run the HTTP service or [embed the ASGI app](docs/guide.md#call-from-python).
+  Store keys and spend in SQLite on one host, or share spending limits across
+  replicas with Valkey.
 
-**One four-core gateway served 5,000 requests/sec at 0.64–0.66 ms p90** in two
-local Chat runs. At 1,000 requests/sec, median p90 was 0.486 ms. Both tests
-used a mock provider with streaming and shared budgets off.
-[See every run and what the timer includes](docs/benchmarks.md).
+## Performance
+
+| Synthetic workload | Load | p90 latency |
+| --- | --- | --- |
+| 513 B Chat request, 359 B reply | 5,000 requests/s on four cores | 0.64–0.66 ms for the full response |
+| 66 kB Chat request, 359 B reply | 500 requests/s on four cores | 0.93–0.96 ms for the full response |
+| 513 B Chat request, 10.5 kB reply | 5,000 requests/s on four cores | 1.15–1.38 ms for the full response |
+| 338 kB conversation, 18 tools, 150 streamed tokens | 300 clients with four shared budget limits | 12.17–12.68 ms to first body after subtracting the mock delay |
+
+The buffered tests used a local mock with shared budgets off. The streaming
+test used eight workers and a mock in another availability zone. Its raw
+p90 was 414–416 ms, including 402–403 ms of simulated provider delay.
+[See the test data, timing and results](docs/benchmarks.md).
 
 ## Try it offline
 
