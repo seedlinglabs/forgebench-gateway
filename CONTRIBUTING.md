@@ -2,7 +2,7 @@
 
 ## Local development
 
-Activate a Python 3.12 or newer virtual environment at the project root.
+Use Python 3.12 or 3.13. Activate a virtual environment at the project root.
 
 ```sh
 python -m pip install -e .
@@ -44,18 +44,56 @@ function receives the HTTP request a provider would see. The same
 
 ## Change an adapter
 
-Use the closest existing adapter in [providers/](forgebench_gateway/providers/)
-as a starting point. Keep wire-format conversion there and keep authorization
-and accounting shared. Check the model's advertised capabilities against the
-requests the adapter accepts. The [model catalog](forgebench_gateway/routing/provider_catalog.json)
-provides API modes for discovery and controls which models accept OpenAI
-Chat and Gemini-format requests. Check the mode when adding a model.
-Operators configure their own rates.
+Pick a provider, operation and model ID. Start by recording the request
+that should reach the provider and the response the client should see.
+Use a synthetic example based on the provider's documented API.
 
-Use a fake provider to check both sides of a request. Assert what leaves
-the gateway, then check what the client sees. For a stream, include the last
-usage event and close the iterator on cancellation. For changes to access
-or limits, verify a denied request never reaches the provider.
+- **OpenAI-compatible Chat.** If the existing compatible endpoint supports
+  the request, [configure it](docs/guide.md#connect-your-own-gateway).
+  For a new built-in direct family, add its endpoint to `FAMILIES` and its
+  verified model IDs to `MODELS` in [direct_chat.py](forgebench_gateway/providers/direct_chat.py).
+  A catalog entry alone cannot enable a direct model.
+- **A different wire format.** Keep the conversion in
+  [providers/](forgebench_gateway/providers/). Register the operation in
+  `HANDLERS` in [native.py](forgebench_gateway/providers/native.py).
+  For translated Chat, follow [Cohere](forgebench_gateway/providers/cohere.py)
+  and use `_translated` so the shared request checks still apply.
+
+Check credential lookup and destination validation in
+[cloud_config.py](forgebench_gateway/providers/cloud_config.py). Verify
+that [parameter discovery](forgebench_gateway/providers/chat_parameters.py)
+accepts the same Chat options as the adapter. For other operations check
+[model discovery](forgebench_gateway/standalone_discovery.py). Keep the
+[model catalog](forgebench_gateway/routing/provider_catalog.json) and
+[provider matrix](docs/providers.md) consistent with the supported modes.
+Operators configure their own prices.
+
+### Check the response and the balance
+
+[The Cohere tests](tests/test_adapter.py) show how to inspect the outgoing
+request, check a translated reply, verify a reservation and prove a rejected
+request never leaves the gateway.
+
+A stream can report usage to the client while its charge remains pending.
+For example, the Cohere adapter forwards the final counts, but the gateway
+keeps the reservation because it cannot certify those counts for settlement.
+Follow `usage_final` in [execution.py](forgebench_gateway/providers/execution.py)
+and `NativeUsageEvidence` in [streams.py](forgebench_gateway/providers/streams.py).
+Only verified final usage can release the unused part of a reservation.
+Test both committed and held amounts with `MemoryBudget`. When changing
+stream handling, also check cancellation and a missing terminal event.
 
 The optional [character counter](gateway_accel/) accelerates prompt estimates.
-The gateway must still work with the Python implementation alone.
+The Python implementation must still work on its own.
+
+## Before opening a pull request
+
+1. Keep the change focused. Describe the client-visible behavior, supported
+   model IDs and any new settings. Link the provider specification for
+   wire-format changes. Retain attribution for reused material.
+2. Run the unit tests above. Run the SDK checks when changing client-visible
+   behavior. Run `ruff check --target-version py312 .` with Ruff installed.
+3. Include the results and the Python version. For a performance change,
+   describe the workload, sample count, timer boundaries and error rate.
+4. Update the relevant guide and include a small example with fake credentials.
+   Keep customer payloads, local configuration and load-test output out of Git.

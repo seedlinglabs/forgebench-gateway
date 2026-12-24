@@ -1,14 +1,44 @@
-# ForgeBench Gateway
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/wordmark-dark.png">
+    <img src="docs/brand/wordmark.png" alt="ForgeBench" width="176" align="absmiddle">
+  </picture> Gateway
+</h1>
 
-Serve multiple model providers through one HTTP endpoint or embed the gateway
-in a Python application. Clients use a model alias and a gateway token.
-The gateway resolves the alias, applies the client's limits and sends the
-provider its own credential. You can run it without a ForgeBench account,
-a control plane or an external database.
+<p align="center"><strong>Keep your SDK. Choose the model and set the budget on your own server.</strong></p>
+
+<p align="center">
+  <a href="#try-it-offline">Quickstart</a> ·
+  <a href="docs/providers.md">Providers</a> ·
+  <a href="docs/clients.md">SDKs</a> ·
+  <a href="docs/budgets.md">Budgets</a> ·
+  <a href="docs/benchmarks.md">Benchmarks</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a>
+</p>
+
+ForgeBench Gateway is a self-hosted AI gateway. Point an OpenAI or Anthropic
+client at one URL and give it a gateway key. Your app requests an alias like
+`chat`. The gateway checks access, resolves the model and sends the request
+with the provider key it keeps on the server.
+
+- **Switch providers without changing application code.** Route Chat to
+  OpenAI, Anthropic, Gemini, Amazon Bedrock, Azure, Mistral, DeepSeek and
+  others. Stream Chat replies. Check the [provider matrix](docs/providers.md)
+  for Responses, Messages, embeddings, reranking, images and audio.
+- **Give each client its own limits.** Restrict models and tools, set request
+  rates and reserve spend against [client and team budgets](docs/budgets.md).
+- **Run independently.** Start an HTTP service or [embed the ASGI app](docs/guide.md#call-from-python).
+  A ForgeBench account is optional. A single host can keep keys and spend in
+  SQLite. Multiple replicas can share Valkey.
+
+**One four-core gateway served 5,000 requests/sec at 0.64–0.66 ms p90** in two
+local Chat runs. At 1,000 requests/sec, median p90 was 0.486 ms. Both tests
+used a mock provider with streaming and shared budgets off.
+[See every run and what the timer includes](docs/benchmarks.md).
 
 ## Try it offline
 
-Use Python 3.12 or newer. From this directory, run
+From the repository root with Python 3.12 or 3.13 installed, run
 
 ```sh
 python -m venv .venv
@@ -17,8 +47,9 @@ python -m pip install .
 python -m forgebench_gateway.standalone_demo
 ```
 
-The demo sends three requests in memory. It uses placeholder keys, opens no
-port and makes no provider calls. Expect
+Installation downloads dependencies. The demo runs in memory with no API
+key, network calls or open ports. It rejects an unauthenticated request,
+then returns the same reply in one piece and as a stream.
 
 ```text
 Without a token 401
@@ -26,13 +57,12 @@ Buffered reply Echo from gpt-4o-mini: Say hello.
 Streamed reply Echo from gpt-4o-mini: Say hello.
 ```
 
-[Inspect the outgoing request](docs/guide.md#inspect-the-provider-request)
-to see what the provider receives.
-
 ## Serve a model
 
-Set `OPENAI_API_KEY` through your secret manager or process environment.
-Generate a separate gateway token for the client. In the same shell, run
+Set `OPENAI_API_KEY` in the server environment. The example maps `chat` to
+one upstream model and creates a separate shared token for development.
+For per-client keys, start with the [budget walkthrough](docs/budgets.md)
+instead.
 
 ```sh
 export FORGEBENCH_GATEWAY_MODELS='{"chat":"openai/gpt-4o-mini"}'
@@ -42,37 +72,53 @@ forgebench-gateway
 ```
 
 The check validates configuration offline. The server listens on
-`127.0.0.1:8000`. Check readiness from a second terminal.
+`127.0.0.1:8000`. In a second terminal, check readiness.
 
 ```sh
 curl -fsS http://127.0.0.1:8000/health/readiness
 ```
 
-Give the client only the gateway token. With that token in the client's
-environment, this request calls the configured provider and can incur charges.
+## Connect an app
+
+Give your app the gateway token, the alias and the URL for its SDK.
+
+| SDK | Base URL | Example operation |
+| --- | --- | --- |
+| OpenAI | `http://127.0.0.1:8000/v1` | Chat Completions |
+| Anthropic | `http://127.0.0.1:8000` | Messages with a [Messages alias](docs/clients.md) |
+
+With the OpenAI Python SDK installed and `FORGEBENCH_GATEWAY_TOKEN` set in
+the client environment, this request calls the configured provider and can
+incur charges.
 
 ```python
 import os
+from openai import OpenAI
 
-import httpx
-
-response = httpx.post(
-    "http://127.0.0.1:8000/v1/chat/completions",
-    headers={"Authorization": "Bearer " + os.environ["FORGEBENCH_GATEWAY_TOKEN"]},
-    json={"model": "chat", "messages": [{"role": "user", "content": "Say hello."}]},
-    timeout=60,
+client = OpenAI(
+    base_url="http://127.0.0.1:8000/v1",
+    api_key=os.environ["FORGEBENCH_GATEWAY_TOKEN"],
 )
-response.raise_for_status()
-print(response.json()["choices"][0]["message"]["content"])
+reply = client.chat.completions.create(
+    model="chat",
+    messages=[{"role": "user", "content": "Say hello."}],
+    max_tokens=64,
+)
+print(reply.choices[0].message.content)
 ```
 
-## Where to go next
+To switch this alias to Gemini, set `GEMINI_API_KEY` on the server, change
+the mapping to `{"chat":"gemini/gemini-2.5-flash"}` and restart the gateway.
+The client still asks for `chat`. Check [model support](docs/providers.md)
+before using provider-specific options.
 
-- [Connect clients and choose where access and spending are managed](docs/clients.md).
-- [Choose a provider and find its required settings](docs/providers.md).
-- [Embed the ASGI app](docs/guide.md#call-from-python) or [run Uvicorn](docs/guide.md#run-as-a-local-service).
-- [Connect a custom endpoint](docs/guide.md#connect-your-own-gateway) or [use the Messages API](docs/guide.md#use-the-anthropic-messages-client-with-an-openai-model).
-- [Refresh key permissions from a trusted publisher](docs/guide.md#accept-grants-from-a-trusted-publisher).
-- [Configure shared limits](docs/guide.md#managed-storage-and-shared-policy-state) and [control tool access](docs/guide.md#limit-which-functions-an-alias-can-call).
-- [Balance requests across replicas](docs/guide.md#balance-traffic-between-equivalent-replicas) and [handle errors](docs/guide.md#handle-gateway-errors-from-an-sdk).
-- [Find the implementation and run the tests](CONTRIBUTING.md) or [review third-party notices](THIRD_PARTY_NOTICES.md).
+## Guides
+
+- [Connect existing clients and manage access](docs/clients.md)
+- [Configure a compatible endpoint](docs/guide.md#connect-your-own-gateway)
+- [Share limits across replicas](docs/guide.md#managed-storage-and-shared-policy-state)
+- [Balance traffic across replicas](docs/guide.md#balance-traffic-between-equivalent-replicas)
+- [Refresh client grants from a trusted publisher](docs/guide.md#accept-grants-from-a-trusted-publisher)
+- [Handle SDK errors](docs/guide.md#handle-gateway-errors-from-an-sdk)
+
+[Contributor guide](CONTRIBUTING.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
