@@ -83,11 +83,19 @@ Verify each client’s model calls and any management endpoints it uses.
    if a required control cannot be represented. Valkey resets minute limits
    at UTC minute boundaries. The in-process and SQLite limiters use rolling
    windows, so they can admit a different number of calls near a boundary.
-4. Give a budget one spending authority. Share its counters across all
+4. Let tool conversations finish on their original route, even if the
+   client is between requests. Keep assistant blocks in order, including
+   signed thinking blocks with empty text. Run a tool only after the
+   response finishes successfully with `tool_calls` for Chat or `tool_use`
+   for Messages. Discard partial calls if the stream breaks.
+5. Keep follow-up requests that use a stored response, file or batch ID
+   on the deployment that owns it. If you retry with an idempotency key,
+   use the deployment that recorded the first attempt.
+6. Give a budget one spending authority. Share its counters across all
    replicas and [read live balances](guide.md#read-shared-spending) for
    reporting. Do not add team and client spend together. They can describe
    the same call. Track pending holds separately from committed spend.
-5. Before switching ledgers in either direction, stop new admissions, drain
+7. Before switching ledgers in either direction, stop new admissions, drain
    active calls, reconcile outstanding holds and verify balances. Never
    retry a failed request automatically through a second gateway that can
    spend the same budget.
