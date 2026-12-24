@@ -1,0 +1,13 @@
+*
+!requirements-standalone.txt
+!requirements-transport.txt
+!requirements-valkey.txt
+!forgebench_gateway
+!forgebench_gateway/**
+!benchmarks
+benchmarks/*
+!benchmarks/chat.py
+!benchmarks/policy.py
+**/__pycache__
+**/*.pyc
+**/.env*

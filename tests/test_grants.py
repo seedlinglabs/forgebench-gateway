@@ -1,17 +1,17 @@
 """Check permission changes against the running gateway with no network calls."""
 
+import sqlite3
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import httpx
 
 from forgebench_gateway.gateway_core import client_keys
-from forgebench_gateway.gateway_core.client_keys import (
-    ClientAccess,
-    LeasedClientKeys,
-    registration_digest,
-)
+from forgebench_gateway.embedding import ClientAccess, LeasedClientKeys, registration_digest
 from forgebench_gateway.gateway_core.rate_limit import MinuteLimiter
+from forgebench_gateway.gateway_core.sqlite_client_keys import SQLiteClientKeys
 from forgebench_gateway.standalone import create_app
 from forgebench_gateway.standalone_demo import SETTINGS, reply
 
@@ -85,3 +85,34 @@ class GrantTest(unittest.IsolatedAsyncioTestCase):
         response = await self.api.post(CHAT, content=upload())
         self.assertEqual(response.status_code, 401)
         self.assertEqual(self.sent, [])
+
+
+class RegistryTest(unittest.TestCase):
+    def setUp(self):
+        self.path = Path(self.enterContext(TemporaryDirectory())) / "keys.db"
+        self.writer = SQLiteClientKeys(self.path)
+        self.reader = SQLiteClientKeys(self.path, create=False)
+        self.access = ClientAccess("reader", frozenset({"chat"}))
+        self.writer.register("key", self.access)
+        self.digest = registration_digest("key")
+
+    def test_same_thread_sees_committed_grant_changes(self):
+        self.assertEqual(self.reader._lookup(self.digest), self.access)
+        self.writer.block("key")
+        self.assertIsNone(self.reader._lookup(self.digest))
+        self.writer.unblock("key")
+        self.assertEqual(self.reader._lookup(self.digest), self.access)
+        self.writer.revoke("key")
+        self.assertIsNone(self.reader._lookup(self.digest))
+
+    def test_reader_rejects_insecure_file_and_follows_replacement(self):
+        self.assertEqual(self.reader._lookup(self.digest), self.access)
+        self.path.chmod(0o644)
+        with self.assertRaises(sqlite3.OperationalError):
+            self.reader._lookup(self.digest)
+        self.path.chmod(0o600)
+        self.assertEqual(self.reader._lookup(self.digest), self.access)
+        replacement = self.path.with_suffix(".new")
+        SQLiteClientKeys(replacement)
+        replacement.replace(self.path)
+        self.assertIsNone(self.reader._lookup(self.digest))

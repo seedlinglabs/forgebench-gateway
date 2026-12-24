@@ -25,6 +25,22 @@ python -m unittest discover -s tests/sdk -v
 These checks also run offline. The client libraries are optional and are
 excluded from the gateway's runtime dependencies.
 
+## Keep the runtime portable
+
+Some hosts embed the runtime under another package name on Python 3.11.
+Use relative imports inside `forgebench_gateway/` and keep shared modules
+compatible with Python 3.11 syntax and standard library APIs. The standalone
+package and examples target Python 3.12 and 3.13.
+
+## Embed the gateway
+
+Use [`forgebench_gateway.embedding`](forgebench_gateway/embedding.py) for
+the supported Python interface. It exposes `from_environment`, `ClientAccess`,
+`LeasedClientKeys` and `registration_digest`. Preserve these imports and the
+[version 1 policy format](docs/guide.md#accept-grants-from-a-trusted-publisher)
+when refactoring. The lower-level `create_app` hooks and internal modules may
+change between versions.
+
 ## Follow a request
 
 Start with [the demo](forgebench_gateway/standalone_demo.py). Its `reply`
@@ -61,12 +77,12 @@ Use a synthetic example based on the provider's documented API.
 
 Check credential lookup and destination validation in
 [cloud_config.py](forgebench_gateway/providers/cloud_config.py). Verify
-that [parameter discovery](forgebench_gateway/providers/chat_parameters.py)
+that `_builder` in [parameter discovery](forgebench_gateway/providers/chat_parameters.py)
 accepts the same Chat options as the adapter. For other operations check
-[model discovery](forgebench_gateway/standalone_discovery.py). Keep the
-[model catalog](forgebench_gateway/routing/provider_catalog.json) and
-[provider matrix](docs/providers.md) consistent with the supported modes.
-Operators configure their own prices.
+[model discovery](forgebench_gateway/standalone_discovery.py). Update the
+[provider matrix](docs/providers.md). The [model catalog](forgebench_gateway/routing/provider_catalog.json)
+is a pinned snapshot for OpenAI, Anthropic and Gemini. Operators configure
+their own prices.
 
 ### Check the response and the balance
 
@@ -79,7 +95,8 @@ For example, the Cohere adapter forwards the final counts, but the gateway
 keeps the reservation because it cannot certify those counts for settlement.
 Follow `usage_final` in [execution.py](forgebench_gateway/providers/execution.py)
 and `NativeUsageEvidence` in [streams.py](forgebench_gateway/providers/streams.py).
-Only verified final usage can release the unused part of a reservation.
+Add a provider to the streamed Chat settlement allowlist in `execution.py`
+only when its terminal event proves the final billable usage.
 Test both committed and held amounts with `MemoryBudget`. When changing
 stream handling, also check cancellation and a missing terminal event.
 

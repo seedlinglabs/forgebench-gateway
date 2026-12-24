@@ -25,54 +25,36 @@ with the provider key it keeps on the server.
   OpenAI, Anthropic, Gemini, Amazon Bedrock, Azure, Mistral, DeepSeek and
   others. Stream Chat replies. Check the [provider matrix](docs/providers.md)
   for Responses, Messages, embeddings, reranking, images and audio.
-- **Give each client its own limits.** Restrict models and tools, set request
-  rates and reserve spend against [client and team budgets](docs/budgets.md).
+- **Give each client its own limits.** Restrict models and operations, set
+  request rates and reserve spend against [client and team budgets](docs/budgets.md).
+  Choose which tools each model alias accepts.
 - **Choose how to deploy.** Run the HTTP service or [embed the ASGI app](docs/guide.md#call-from-python).
-  Store keys and spend in SQLite on one host, or share spending limits across
-  replicas with Valkey.
+  On one host, store keys and spend in SQLite. Across hosts, share spend
+  through Valkey and supply [grants from a trusted publisher](docs/guide.md#accept-grants-from-a-trusted-publisher).
 
 ## Benchmarks
 
-These synthetic runs measure different parts of a request.
+**Local Chat on four gateway vCPUs.** Four workers with the optional
+transport and JSON libraries handled 5,000 requests/s for ten minutes.
+Full-response p90 was **0.614 ms** with a shared token and no budgets.
+This includes the local mock and a 514-byte request.
 
-| Check | Local Chat | Streaming |
-| --- | --- | --- |
-| Authentication | One shared token | 300 client keys in SQLite |
-| Access | Configured model alias | Per-key model permissions |
-| Spend | Off | Daily and monthly limits for both client and team |
-| Timing | Client to last byte | Gateway to first body chunk |
+**With a SQLite client key and four Valkey spending limits**, p90 was
+**0.913–0.914 ms at 1,000 requests/s** and **5.439–12.124 ms at
+5,000 requests/s**. Each rate ran twice for 30 seconds with 529-byte
+requests. A 90-second run at 5,000 requests/s reached **6.29 ms p90
+and 17.14 ms p99**. Valkey persistence was off. All four balances
+reconciled. See the [load limits and variability](docs/benchmarks.md#sustained-load-with-four-limits)
+before sizing a deployment.
 
-Rate limits, per-tool restrictions, PII scanning and trace redaction were off in both.
+**Streaming across availability zones.** In a separate earlier run, 300
+clients sent 338 kB conversations with 18 tools at 49.3 requests/s combined.
+With four shared limits, p90 from gateway ingress to the first response
+body was **12.68 ms for Messages and 12.17 ms for Chat** after subtracting
+the fixed mock delays of 403 and 402 ms. Both zones were in Mumbai.
 
-### Local Chat · 5,000 requests/s on four vCPUs
-
-All **3,000,000 requests** succeeded in ten minutes. The client measured
-the full response, including the local mock. Each request was about 514 bytes
-and each reply was about 359 bytes. Shared budgets were off.
-
-| Duration | p50 | p90 | p99 |
-| --- | ---: | ---: | ---: |
-| 10 minutes | 0.53 ms | 4.65 ms | 25.86 ms |
-| 2 minutes, two runs | 0.44 ms | 0.635–0.661 ms | 0.97–1.13 ms |
-
-### Streaming with four shared limits · 49.3–49.5 requests/s
-
-We ran the gateway and mock on separate nodes in Mumbai, first across
-availability zones and then in the same zone. Across 300 clients, each
-request sent a 338 kB conversation with 18 tools and received 150 streamed
-tokens.
-The gateway reserved spend before calling the mock and settled the charge
-using its reported usage. The rate reflects client pauses between streams.
-
-| Mock placement | API | First body p90 | Fixed mock delay | p90 excluding that delay |
-| --- | --- | ---: | ---: | ---: |
-| Cross-zone | Messages | 415.68 ms | 403 ms | 12.68 ms |
-| Cross-zone | Chat Completions | 414.17 ms | 402 ms | 12.17 ms |
-| Same zone | Messages | 411.51 ms | 403 ms | 8.51 ms |
-| Same zone | Chat Completions | 410.60 ms | 402 ms | 8.60 ms |
-
-The timer starts at gateway ingress and includes the network trip to the mock.
-[See the workloads, percentiles and measurement method](docs/benchmarks.md).
+[Compare workloads, raw timings and policy settings](docs/benchmarks.md)
+or [run the local benchmark](docs/benchmarks.md#reproduce-the-local-runs).
 
 ## Try it offline
 

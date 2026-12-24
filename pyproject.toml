@@ -4,10 +4,10 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "forgebench-gateway"
-version = "1.0.0rc1"
+version = "1.0.0rc2"
 description = "Standalone LLM gateway for Python processes and local HTTP services"
 readme = "README.md"
-requires-python = ">=3.12"
+requires-python = ">=3.12,<3.14"
 classifiers = ["Private :: Do Not Upload"]
 license-files = ["THIRD_PARTY_NOTICES.md"]
 dynamic = ["dependencies", "optional-dependencies"]
@@ -35,4 +35,5 @@ forgebench_gateway = [
     "routing/provider_catalog.json",
     "providers/NOTICE.litellm",
     "providers/gemini/LICENSE.litellm",
+    "providers/gemini/LICENSE.google",
 ]

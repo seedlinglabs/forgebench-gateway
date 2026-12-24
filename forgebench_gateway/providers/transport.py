@@ -29,7 +29,7 @@ from collections import OrderedDict
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from functools import cache
+from functools import cache, cached_property
 from http.cookiejar import CookieJar, DefaultCookiePolicy
 from ipaddress import ip_address
 from typing import AsyncIterator, Awaitable, Callable, Iterable, Mapping, Optional, Protocol
@@ -71,6 +71,18 @@ _Binding = tuple[_Pools | httpx.AsyncClient | None, str | None]
 _current_pools: ContextVar[_Binding] = ContextVar("provider_pools", default=(None, None))
 
 
+class _ProviderCookies(httpx.Cookies):
+    def extract_cookies(self, response: httpx.Response) -> None:
+        """Ignore Set-Cookie before HTTPX builds the cookie-jar adapters."""
+
+
+class _ProviderClient(httpx.AsyncClient):
+    @cached_property
+    def cookies(self) -> httpx.Cookies:
+        # Preserve the deny-all jar even when a caller inspects the client directly.
+        return _ProviderCookies(super().cookies.jar)
+
+
 class ClientPools:
     """A standalone application's provider pools, independent of its siblings.
 
@@ -90,7 +102,7 @@ class ClientPools:
         if loop in self._loops:
             raise RuntimeError("Provider pools already started on this loop")
         if self._mock_provider is not None:
-            async with httpx.AsyncClient(
+            async with _ProviderClient(
                 transport=httpx.MockTransport(self._mock_provider), trust_env=False,
                 cookies=CookieJar(policy=DefaultCookiePolicy(allowed_domains=())),
             ) as mock:
@@ -230,7 +242,7 @@ class _LeasedStream(httpx.AsyncByteStream):
                 release()
 
 
-class _OriginClient(httpx.AsyncClient):
+class _OriginClient(_ProviderClient):
     """Queue before HTTPcore, which can reassign pending requests even after aclose."""
 
     def __init__(self, **kwargs):
@@ -375,7 +387,7 @@ def client(origin: str, *, pinned: bool = False) -> httpx.AsyncClient:
             if (proxies.get(url.scheme) or proxies.get("all")) and not proxy_bypass(url.netloc):
                 raise ValueError(_DIRECT_CONNECTIONS_REQUIRED)
             adapter = backend(verify=_tls(), limits=limits)
-        client_type = _OriginClient if adapter is None else httpx.AsyncClient
+        client_type = _OriginClient if adapter is None else _ProviderClient
         pool = client_type(
             verify=_tls(),
             cookies=CookieJar(policy=DefaultCookiePolicy(allowed_domains=())),
@@ -424,7 +436,11 @@ async def _drain_close(closing: asyncio.Future):
     if cancelled is not None:
         if not closing.cancelled():
             closing.exception()
-        raise cancelled
+        try:
+            raise cancelled
+        finally:
+            # The traceback includes this frame and its caller's stream.
+            del cancelled
     return closing.result()
 
 
@@ -637,6 +653,18 @@ def _ack_stream_headers(network_stream) -> None:
         pass
 
 
+async def _close_response(response: httpx.Response) -> None:
+    try:
+        if not response.is_closed:
+            # A downstream disconnect must not cancel upstream socket cleanup.
+            with CancelScope(shield=True):
+                await response.aclose()
+    finally:
+        # HTTPX's bound stream points back to the response, keeping the
+        # request body alive until cyclic collection even after a full read.
+        response.stream = httpx.ByteStream(b"")
+
+
 async def _connect(
     pool, request: httpx.Request, *, stream: bool, alternates=(), secrets: Iterable[str] = (),
     observe_error: Callable[[httpx.Response, bytes], None] | None = None,
@@ -679,7 +707,7 @@ async def _connect(
             observe_error(response, b"")
         raise
     finally:
-        await response.aclose()
+        await _close_response(response)
 
 
 async def send(
@@ -802,11 +830,7 @@ async def _relay(response: httpx.Response, translate: Optional[Translator]) -> A
         if translate is not None and (tail := translate.finish()):
             yield tail
     finally:
-        # A disconnect can cancel a pending read. HTTPX marks the response
-        # closed before awaiting socket cleanup, so a later close cannot retry it.
-        if not response.is_closed:
-            with CancelScope(shield=True):
-                await response.aclose()
+        await _close_response(response)
 
 
 async def open_stream(

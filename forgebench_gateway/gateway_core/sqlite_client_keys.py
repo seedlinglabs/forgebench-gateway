@@ -3,6 +3,7 @@
 Registration and management are synchronous operator actions. Request lookups
 run off the serving loop and never cache an authorization across requests.
 Use a dedicated database under a private local directory shared by workers.
+Start workers before the first lookup. Stop them before restoring a backup.
 """
 
 import asyncio
@@ -10,11 +11,13 @@ import json
 import os
 import sqlite3
 import stat
+import threading
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
+from weakref import finalize
 
 from .client_keys import ClientAccess, registration_digest
 
@@ -46,6 +49,18 @@ def _access(row: sqlite3.Row) -> ClientAccess:
     )
 
 
+class _Reader:
+    def __init__(self, uri: str, identity: tuple[int, ...]):
+        # Each executor thread owns its reader. The last reference can go
+        # away on a different thread when the registry is shut down.
+        self.db = sqlite3.connect(
+            uri + "?mode=ro", uri=True, timeout=2, isolation_level=None, check_same_thread=False
+        )
+        self.close = finalize(self, self.db.close)
+        self.db.row_factory = sqlite3.Row
+        self.identity = identity
+
+
 class SQLiteClientKeys:
     def __init__(self, path: str | Path, *, create: bool = True):
         path = Path(path)
@@ -64,6 +79,8 @@ class SQLiteClientKeys:
         info = path.lstat()
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
             raise ValueError("Use a private regular client key file (0600)")
+        self._path = path
+        self._readers = threading.local()
         self._uri = path.as_uri()
         with self._write() as db:
             if create and db.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone() is None:
@@ -87,15 +104,48 @@ class SQLiteClientKeys:
             db.execute("BEGIN IMMEDIATE")
             yield db
 
+    def _identity(self) -> tuple[int, ...]:
+        try:
+            info = self._path.lstat()
+        except OSError as exc:
+            raise sqlite3.OperationalError("Client key registry unavailable") from exc
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                or info.st_mode & 0o077 or not info.st_mode & stat.S_IRUSR):
+            raise sqlite3.OperationalError("Invalid client key registry")
+        return os.getpid(), info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns
+
+    def _read(self, query: str, digest: bytes) -> sqlite3.Row | None:
+        # Reuse the handle only. Each SELECT takes a new snapshot and ends
+        # before the next read, so committed key changes take effect immediately.
+        reader = getattr(self._readers, "reader", None)
+        try:
+            identity = self._identity()
+            if reader is None or reader.identity != identity:
+                if reader is not None:
+                    reader.close()
+                reader = _Reader(self._uri, identity)
+                self._readers.reader = reader
+            with closing(reader.db.execute(query, (digest,))) as cursor:
+                row = cursor.fetchone()
+            # A normal commit can change the timestamps while the SELECT waits.
+            # Reject replacement here and reopen on any change before the next read.
+            if self._identity()[:3] != identity[:3]:
+                raise sqlite3.OperationalError("Client key registry changed during lookup")
+            return row
+        except BaseException:
+            if reader is not None:
+                reader.close()
+                self._readers.reader = None
+            raise
+
     async def lookup(self, digest: bytes) -> ClientAccess | None:
         return await asyncio.to_thread(self._lookup, digest)
 
     def _lookup(self, digest: bytes) -> ClientAccess | None:
-        with closing(self._connect("ro")) as db:
-            row = db.execute(
-                "SELECT client, models, operations, expires FROM client_keys WHERE digest=? AND blocked=0",
-                (digest,),
-            ).fetchone()
+        row = self._read(
+            "SELECT client, models, operations, expires FROM client_keys WHERE digest=? AND blocked=0",
+            digest,
+        )
         return None if row is None else _access(row)
 
     async def lookup_active(self, digest: bytes) -> KeyInfo | None:
@@ -103,14 +153,13 @@ class SQLiteClientKeys:
         return await asyncio.to_thread(self._lookup_active, digest)
 
     def _lookup_active(self, digest: bytes) -> KeyInfo | None:
-        with closing(self._connect("ro")) as db:
-            row = db.execute(
-                """SELECT key_id, client, models, operations, expires
-                   FROM client_keys
-                   WHERE digest=? AND blocked=0
-                     AND (expires IS NULL OR expires > CAST(strftime('%s', 'now') AS INTEGER))""",
-                (digest,),
-            ).fetchone()
+        row = self._read(
+            """SELECT key_id, client, models, operations, expires
+               FROM client_keys
+               WHERE digest=? AND blocked=0
+                 AND (expires IS NULL OR expires > CAST(strftime('%s', 'now') AS INTEGER))""",
+            digest,
+        )
         return None if row is None else KeyInfo(row["key_id"], _access(row), blocked=False)
 
     @staticmethod

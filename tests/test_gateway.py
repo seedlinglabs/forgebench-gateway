@@ -27,12 +27,25 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
 
     def provider(self, request):
         self.sent.append(request)
-        return reply(request)
+        response = reply(request)
+        response.headers["set-cookie"] = "session=private; Path=/"
+        return response
 
     async def test_missing_token_stops_before_dispatch(self):
         response = await self.client.post("/v1/chat/completions", json=self.chat)
         self.assertEqual(response.status_code, 401)
         self.assertEqual(self.sent, [])
+
+    async def test_provider_cookies_stay_out_of_subsequent_requests(self):
+        headers = {"Authorization": "Bearer " + SETTINGS["FORGEBENCH_GATEWAY_TOKEN"]}
+        for _ in range(2):
+            response = await self.client.post(
+                "/v1/chat/completions", headers=headers, json=self.chat
+            )
+            self.assertEqual(response.status_code, 200)
+            self.assertNotIn("set-cookie", response.headers)
+        self.assertEqual(len(self.sent), 2)
+        self.assertNotIn("cookie", self.sent[1].headers)
 
     async def test_stream_resolves_alias_and_uses_provider_credentials(self):
         response = await self.client.post(

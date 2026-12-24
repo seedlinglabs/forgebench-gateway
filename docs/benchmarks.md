@@ -1,120 +1,212 @@
 # Gateway benchmarks
 
-Choose the test that matches your traffic. Both use synthetic requests
-and mock providers. All results are from 24 December 2026. At p90, 90%
-of requests finished the measured step in that time or less.
+All measurements use synthetic requests and mock providers. At p90, 90% of
+the measured requests reached the stated milestone within that time.
+The local release measurements below were recorded on 24 December 2026.
 
-- [Local Chat](#local-chat) measures a **complete HTTP exchange** at a fixed request rate.
-- [Streaming with shared budgets](#streaming-with-shared-budgets) measures **time to the first response body** with shared budgets and 300 clients.
-
-## What the gateway checked
-
-| Policy | Local Chat | Streaming with SQLite keys |
-| --- | --- | --- |
-| Authentication | One shared bearer token | Separate key for each of 300 clients |
-| Model access | Resolve one configured alias | Check the requested alias against each key’s two allowed models |
-| Endpoint restrictions | Off | Off |
-| Shared budgets | Off | Reserve estimated input and requested output, then settle reported usage |
-| Limit periods | None | Client daily, client monthly, team daily and team monthly |
-| Rate and concurrency caps | Off | Off |
-| Per-tool allowlists | Off | Off |
-| PII scanning, trace redaction and telemetry export | Off | Off |
-
-Declaring 18 tools adds request data. It does not exercise a tool-specific
-access policy. The local and streaming tests differ in payload, network,
-arrival rate and timing boundaries, so subtracting their p90s would give
-a misleading estimate of the cost of budgeting.
+- [Local Chat](#local-chat) times the **whole response** from the load generator.
+- [Local policy comparison](#local-policy-comparison) keeps the payload and
+  placement fixed to show what client permissions and budgets cost.
+- [Streaming with shared budgets](#streaming-with-shared-budgets) times the
+  **first response body** from the gateway on a distributed deployment.
 
 ## Local Chat
 
-**5,000 requests/s for ten minutes on four vCPUs.** All 3,000,000 requests
-succeeded. The ten-minute p90 was 4.65 ms. Both two-minute runs had lower
-p90s. The cause of that difference is still under investigation.
+ForgeBench Gateway 1.0.0rc2 served **3,000,000 successful requests**
+in a ten-minute run targeting 5,000 requests/s. These requests used one
+shared bearer token and one model alias. Shared budgets were off.
 
-Our client timed each `POST /v1/chat/completions` through
-the last byte of the reply. This includes the mock provider and both
-loopback connections. We subtracted nothing.
+The client timed each `POST /v1/chat/completions` from dispatch to the last
+response byte, including two loopback connections and a zero-delay mock.
+No time was subtracted. Each row is one run. Sizes are mean JSON body bytes,
+excluding headers. Percentiles are in milliseconds.
 
-| Observed requests/s | Workload | Request | Reply | Duration per run | Runs | Full response p90 |
-| ---: | --- | ---: | ---: | ---: | ---: | ---: |
-| 5,000 | Short Chat | 514 B | 359 B | 10 min | 1 | 4.652 ms |
-| 5,000 | Short Chat | 513 B | 359 B | 2 min | 2 | 0.635–0.661 ms |
-| 5,000 | Long reply | 513 B | 10.5 kB | 2 min | 2 | 1.153–1.380 ms |
-| 500 | Long prompt | 66.3 kB | 359 B | 1 min | 2 | 0.930–0.964 ms |
-| 1,000 | Short Chat | 512 B | 359 B | 1 min | 4 | 0.476–0.494 ms |
-| 1,000 | Endurance | 513 B | 359 B | 30 min | 1 | 0.529 ms |
+| Workload | Target/s | HTTP 200/s | Time | In (B) | Out (B) | HTTP 200 | p50 | p90 | p95 | p99 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Short Chat | 1,000 | 1000.01 | 60 s | 511.8 | 359.3 | 60,000 | 0.4104 | 0.5870 | 0.7136 | 0.9452 |
+| Long prompt | 500 | 500.01 | 60 s | 66308.6 | 359.3 | 30,000 | 0.6226 | 0.9136 | 1.0783 | 1.9838 |
+| Short Chat | 5,000 | 5000.00 | 120 s | 512.8 | 359.3 | 600,000 | 0.4078 | 0.6370 | 0.8021 | 1.5217 |
+| Short Chat | 5,000 | 5000.00 | 600 s | 513.6 | 359.3 | 3,000,000 | 0.4075 | 0.6142 | 0.7553 | 1.3153 |
 
-Rates are rounded to the nearest request per second. Sizes are average
-JSON body sizes before headers, rounded in decimal units. The ranges show
-the lowest and highest p90 across runs. Every issued request returned HTTP 200.
-The long prompt ran at a lower rate, so the difference cannot be attributed
-to request size alone.
+The short prompt contains a system instruction and a question with a changing
+index and timestamp. The long prompt repeats a risk management scenario.
+The generator estimates 72 and 13,082 input tokens respectively. Only the
+long prompt specifies an output limit, 3,000 tokens. Both get a short reply.
+The long prompt ran at a lower rate, so the two rows cannot isolate the
+effect of request size.
 
-| Setup | Local Chat |
-| --- | --- |
-| Placement | Client, gateway and mock on one ARM64 Linux VM with 8 vCPUs and 8 GiB of configured memory |
-| Gateway | 4 worker processes on 4 dedicated vCPUs with 3,300 MiB of RAM |
-| Client and mock | 2 other vCPUs each, zero added delay, no external network |
-| Enabled | One shared client token, alias lookup, routing to OpenAI Chat, one provider attempt |
-| Disabled | Shared budgets and streaming |
-| Short prompt | A system instruction and a short question with a changing index and timestamp, estimated at 72 tokens |
-| Long prompt | A repeated risk management scenario, estimated at 13,082 tokens, with up to 3,000 output tokens requested |
-| Long reply | The short prompt with the mock reply text repeated 182 times |
+At 5,000 requests/s, earlier 1.0.0rc1 tests on Python 3.11 measured
+0.635–0.661 ms p90 over two minutes (two runs) and 4.652 ms over ten
+minutes (one run). The cause of that slowdown is unknown. The runtime,
+software versions and fixture changed, so these runs cannot establish
+a speedup between releases.
+
+## Local policy comparison
+
+All budget measurements here use Valkey for spending. SQLite stores
+the client key. The [single-host walkthrough](budgets.md) uses a SQLite
+spending ledger, which these numbers do not cover.
+
+Each mode ran twice for 30 seconds at each rate, first in the order shown,
+then in reverse. Ranges show both runs' p90s. The driver issued
+1,529,994 of 1,530,000 scheduled requests. All returned HTTP 200.
+
+| Mode | Checks before dispatch | p90 at 1,000/s | p90 at 2,500/s | p90 at 5,000/s |
+| --- | --- | ---: | ---: | ---: |
+| `token` | One shared bearer token and a configured model alias | 0.5250–0.5901 ms | 0.6297–0.7252 ms | 0.6510–0.8323 ms |
+| `key` | A client key in SQLite restricted to the model and Chat operation | 0.5699–0.5747 ms | 0.6762–0.8421 ms | 1.2728–2.2265 ms |
+| `budget` | The same SQLite grant plus four shared spending limits in Valkey | 0.9129–0.9135 ms | 1.1485–1.3065 ms | 5.4386–12.1239 ms |
+
+All three modes use one client, the same 529-byte short prompt on average,
+a 256-token output cap and a 356-byte response. The mock reports 72 input
+and 16 output tokens. The `budget` runs reserve estimated input and the full
+output cap against client and team limits, each daily and monthly. Settlement
+uses two units per input token and eight per output token. The runner checks
+that each of the four balances increased by exactly 272 units per measured
+call. Across 509,997 budgeted requests all four checks passed in
+every run, with zero pending holds.
 
 <details>
-<summary>All local runs and percentiles</summary>
+<summary>All matched runs in execution order, latency in milliseconds</summary>
 
-Times are in milliseconds. The load generator occasionally issued one or
-two fewer requests than the target. HTTP 200 counts exclude setup probes.
-
-| Workload | Target requests/s | Time | HTTP 200 | p50 | p90 | p95 | p99 |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Short Chat | 1,000 | 60 s | 60,000 | 0.4410 | 0.4941 | 0.5537 | 0.6762 |
-| Short Chat | 1,000 | 60 s | 60,000 | 0.4405 | 0.4857 | 0.5465 | 0.6356 |
-| Short Chat | 1,000 | 60 s | 60,000 | 0.4352 | 0.4763 | 0.5313 | 0.5938 |
-| Short Chat | 1,000 | 60 s | 60,000 | 0.4371 | 0.4867 | 0.5419 | 0.6264 |
-| Endurance | 1,000 | 1800 s | 1,800,000 | 0.4274 | 0.5293 | 0.5989 | 0.8247 |
-| Short Chat | 5,000 | 600 s | 3,000,000 | 0.5267 | 4.6521 | 13.1412 | 25.8565 |
-| Short Chat | 5,000 | 120 s | 599,999 | 0.4396 | 0.6610 | 0.7693 | 1.1278 |
-| Short Chat | 5,000 | 120 s | 599,999 | 0.4437 | 0.6349 | 0.7230 | 0.9749 |
-| Long prompt | 500 | 60 s | 30,000 | 0.7845 | 0.9301 | 1.0525 | 1.7040 |
-| Long prompt | 500 | 60 s | 30,000 | 0.8285 | 0.9639 | 1.0931 | 1.6795 |
-| Long reply | 5,000 | 120 s | 600,000 | 0.6663 | 1.1526 | 1.4487 | 2.3519 |
-| Long reply | 5,000 | 120 s | 599,998 | 0.6728 | 1.3795 | 1.9979 | 3.4887 |
+| Workload | Target/s | HTTP 200/s | Time | In (B) | Out (B) | HTTP 200 | p50 | p90 | p95 | p99 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `token` | 1,000 | 1000.00 | 30 s | 528.6 | 356.0 | 30,000 | 0.4110 | 0.5250 | 0.6032 | 0.7627 |
+| `key` | 1,000 | 999.99 | 30 s | 528.6 | 356.0 | 30,000 | 0.4784 | 0.5747 | 0.6944 | 0.9344 |
+| `budget` | 1,000 | 1000.00 | 30 s | 528.6 | 356.0 | 30,000 | 0.7420 | 0.9135 | 1.0609 | 1.2674 |
+| `budget` | 1,000 | 999.98 | 30 s | 528.6 | 356.0 | 30,000 | 0.7330 | 0.9129 | 1.0980 | 1.1864 |
+| `key` | 1,000 | 1000.01 | 30 s | 528.6 | 356.0 | 30,000 | 0.4727 | 0.5699 | 0.6576 | 0.9418 |
+| `token` | 1,000 | 1000.02 | 30 s | 528.6 | 356.0 | 30,000 | 0.4343 | 0.5901 | 0.6489 | 0.7153 |
+| `token` | 2,500 | 2500.00 | 30 s | 528.9 | 356.0 | 75,000 | 0.3942 | 0.7252 | 0.8460 | 1.1284 |
+| `key` | 2,500 | 2500.00 | 30 s | 528.9 | 356.0 | 75,000 | 0.4971 | 0.8421 | 0.9076 | 1.1439 |
+| `budget` | 2,500 | 2499.89 | 30 s | 528.9 | 356.0 | 74,999 | 0.8148 | 1.1485 | 1.3510 | 1.9379 |
+| `budget` | 2,500 | 2499.95 | 30 s | 528.9 | 356.0 | 75,000 | 0.8231 | 1.3065 | 1.6121 | 4.6838 |
+| `key` | 2,500 | 2499.97 | 30 s | 528.9 | 356.0 | 75,000 | 0.4894 | 0.6762 | 0.8694 | 1.0463 |
+| `token` | 2,500 | 2500.00 | 30 s | 528.9 | 356.0 | 75,000 | 0.3935 | 0.6297 | 0.7428 | 0.8649 |
+| `token` | 5,000 | 5000.00 | 30 s | 529.3 | 356.0 | 149,999 | 0.4087 | 0.6510 | 0.8131 | 1.6118 |
+| `key` | 5,000 | 4999.96 | 30 s | 529.3 | 356.0 | 149,999 | 0.6511 | 1.2728 | 1.7030 | 3.9799 |
+| `budget` | 5,000 | 4999.57 | 30 s | 529.3 | 356.0 | 150,000 | 2.3056 | 5.4386 | 6.9188 | 14.3275 |
+| `budget` | 5,000 | 4998.65 | 30 s | 529.3 | 356.0 | 149,998 | 3.3716 | 12.1239 | 15.0040 | 23.3033 |
+| `key` | 5,000 | 4999.75 | 30 s | 529.3 | 356.0 | 150,000 | 0.7476 | 2.2265 | 4.0776 | 8.6464 |
+| `token` | 5,000 | 4999.99 | 30 s | 529.3 | 356.0 | 149,999 | 0.4100 | 0.8323 | 1.3899 | 3.4612 |
 
 </details>
 
-<details>
-<summary>Software and workload sources</summary>
+### Sustained load with four limits
 
-The test loaded [the 1.0.0rc1 gateway source](https://github.com/seedlinglabs/forgebench-gateway/tree/9dd37da5a7f64cefd35d181150fbf0eb2cc51ccd/forgebench_gateway)
-directly on CPython 3.11.18. For normal installations, use Python 3.12
-or 3.13 as described in the [quickstart](../README.md#try-it-offline).
-The server used Uvicorn 0.34.0 with uvloop 0.24.0, httptools 0.9.0,
-aiohttp 3.14.5 and msgspec 0.23.0. Access logging was off and keep-alive
-was 75 seconds.
+The same short Chat workload ran for 90 seconds with SQLite permissions
+and four Valkey limits. The driver issued 449,999 of 450,000
+scheduled requests. All succeeded. Each balance increased by 122,399,728 units and no holds remained. The slower tail
+matters when sizing a deployment.
 
-We used [Maxim’s load generator and mock](https://github.com/maximhq/bifrost-benchmarking/tree/73e08b3d117807be10b6a825da53f9fe987ec3dc)
-with Go 1.25.14 and Vegeta 12.12.0. The generator sent buffered Chat
-requests to **ForgeBench Gateway**, which forwarded them to the mock.
-The test fixture supplied a synthetic bearer token for requests without
-an authorization header on the isolated loopback interface. The gateway
-rejected an incorrect token with HTTP 401. The reporting code also printed
-p90 and p95 from the same samples.
+| Mode | Target/s | HTTP 200/s | Time | In (B) | Out (B) | HTTP 200 | p50 ms | p90 ms | p95 ms | p99 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `budget` | 5,000 | 4999.67 | 90 s | 529.8 | 356.0 | 449,999 | 2.3944 | 6.2858 | 8.3178 | 17.1388 |
 
-The long reply used an [earlier mock](https://github.com/maximhq/bifrost-benchmarking/blob/41ac4939cb6548c3c5457420f8c6ae8463392618/mocker/main.go)
-with the large response option. All other runs used the short reply.
+An earlier build in the same fixture measured 7.23 ms p90 and 55.35 ms p99
+over 90 seconds. Performance varied between runs. In a separate diagnostic
+fixture at the same rate, two 35-second runs with SQLite and shared
+limits gave p90 values of 5.175 and 12.402 ms.
+Replacing SQLite lookups with periodically refreshed grants gave 1.377 ms
+in one run. The repeat returned 1,323 HTTP 503s out of 174,999 requests.
+The failed run did not verify settlement. Treat 5,000 requests/s as a test
+load. Size each deployment with its own key distribution, storage and
+durability settings.
 
-</details>
+### Long prompts at 500 requests/s
+
+With the same 256-token output cap, the long prompt averaged 66,308 bytes.
+The mock reported 13,082 input and 16 output tokens. All 120,000 issued requests
+succeeded. Both budget runs settled 26,292 units per call against each
+of the four balances, with no pending holds.
+
+| Mode | Target/s | HTTP 200/s | Time | In (B) | Out (B) | HTTP 200 | p50 | p90 | p95 | p99 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `budget` | 500 | 500.00 | 60 s | 66307.6 | 362.0 | 30,000 | 0.8646 | 0.9874 | 1.2837 | 2.3595 |
+| `token` | 500 | 500.01 | 60 s | 66307.6 | 362.0 | 30,000 | 0.7713 | 0.9210 | 1.1842 | 2.9939 |
+| `token` | 500 | 500.01 | 60 s | 66307.6 | 362.0 | 30,000 | 0.7764 | 0.9101 | 1.2050 | 2.8154 |
+| `budget` | 500 | 500.02 | 60 s | 66307.6 | 362.0 | 30,000 | 0.8869 | 0.9591 | 1.1516 | 2.5293 |
+
+## Reproduce the local runs
+
+Use a source checkout or the extracted source ZIP. Give Docker with BuildKit
+at least eight CPUs for the default four gateway workers. The build downloads
+the pinned images, packages, load generator and mock. During measurement
+the container runs with networking disabled, using only loopback. No provider
+key is needed.
+
+```sh
+sh benchmarks/run --rate 1000 --duration 60
+sh benchmarks/run --rate 500 --duration 60 --long-prompt
+sh benchmarks/run --rate 5000 --duration 120
+sh benchmarks/run --rate 5000 --duration 600
+
+for rate in 1000 2500 5000; do
+  for mode in token key budget budget key token; do
+    sh benchmarks/run --rate "$rate" --duration 30 --policy "$mode"
+  done
+done
+
+for mode in budget token token budget; do
+  sh benchmarks/run --rate 500 --duration 60 --long-prompt --policy "$mode"
+done
+
+sh benchmarks/run --rate 5000 --duration 90 --policy budget
+```
+
+Use `--policy token` as the control for the other policy modes. Omitting
+`--policy` uses one shared token, the original prompt limits and mock usage
+distribution. This skips client grants, SQLite lookups and Valkey.
+Shared-budget runs are limited to 500,000 scheduled calls per process and
+must finish within a single UTC day.
+
+The [runner](../benchmarks/chat.py) validates a readiness reply before timing
+and rejects an incorrect token. Its JSON reports the target, scheduled and
+issued counts, successful requests/s including drain time, status codes,
+errors and full-response percentiles. It exits unsuccessfully for any failed
+request or less than 99% of the requested count or rate. A single successful
+run does not establish a sustainable maximum.
+
+### Test environment
+
+The benchmark enables the optional aiohttp transport and msgspec decoder
+and adds uvloop and httptools. The `forgebench-gateway` command starts a
+single process with HTTPX and standard-library JSON by default. These
+numbers apply to the four-worker configuration.
+
+- One ARM64 Linux VM with eight vCPUs and 8 GiB configured. The benchmark
+  [launcher](../benchmarks/run) sets a 5,200 MiB container limit shared
+  by all processes, with swap disabled and a limit of 384 tasks.
+- Four Uvicorn workers on CPUs 0–3, client on 6–7, mock on 4–5. The policy
+  runs reserve CPU 5 for Valkey and use CPU 4 for the mock in every mode.
+  Valkey 8.1.13 ran with 512 MiB, no eviction and persistence off for the
+  disposable fixture. This excludes durability costs.
+- CPython 3.12.14, Uvicorn 0.34.0, uvloop 0.24.0, httptools 0.9.0,
+  aiohttp 3.14.5 and msgspec 0.23.0. One provider attempt, 75-second
+  keep-alive and no access logging. Rate limits, concurrency caps, tool
+  allowlists, PII scanning, trace redaction and telemetry export were off.
+- [Maxim’s load generator and mock](https://github.com/maximhq/bifrost-benchmarking/tree/73e08b3d117807be10b6a825da53f9fe987ec3dc)
+  with Go 1.25.14 and Vegeta 12.12.0. The [build](../benchmarks/Dockerfile)
+  adds the bearer header and reports p90, p95 and body sizes. The upstream
+  template name selects the Chat request format. The only gateway in these
+  runs was ForgeBench Gateway.
 
 ## Streaming with shared budgets
+
+This earlier test used the same 164-file runtime in both placements. It predates
+the client registry and HTTP changes in 1.0.0rc2. The local runner above
+does not reproduce this distributed streaming workload.
 
 Eight workers on two ARM nodes served 300 clients in one AWS region
 (Mumbai). The mock provider ran on another node, either in a different
 availability zone or in the gateway's zone. The load generator stayed in
-its original zone. The same 164 gateway runtime files and the same mock
-image were used in both runs. Each call reserved spend against four
-shared limits in Valkey.
+its original zone. Moving the mock changed its host as well as its zone.
+The provider image stayed the same. The difference includes any variation in
+provider scheduling and load. Each call reserved spend against four
+shared limits in Valkey. Each SQLite key allowed two model aliases without
+an endpoint restriction. Rate limits, concurrency caps and per-tool
+allowlists were off. The 18 tool definitions contribute to request size.
+These runs did not measure PII scanning or trace redaction.
 
 The timer starts when the gateway receives the request and stops when it
 emits the first response body. The last column subtracts only the fixed

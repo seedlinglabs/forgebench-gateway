@@ -49,15 +49,23 @@ For offline examples of both client libraries, see the
 | Independent service | Local key registry and policy |
 | Embedded service | A trusted application refreshes short-lived grants |
 
-In the embedded setup, the host authenticates the publisher, validates its
+An embedded service needs a publisher supplied by the host. This release
+has no built-in console pairing. Stored Responses and managed Files and
+Batches require the local SQLite key registry.
+
+The host authenticates the publisher, validates its
 policy and [publishes grants](guide.md#accept-grants-from-a-trusted-publisher)
 to each worker. The gateway checks the local grant on every request. A
 missing or expired snapshot returns 503. A token absent from a fresh
 snapshot returns 401. Keep the client ID stable when rotating a token so
 the same limits follow the client.
 
-Scope the publisher to the workspaces and operations it manages. A grant
-refresh leaves prices, budget settings and provider credentials unchanged.
+A grant's `client_id` selects which budget pays. Accept only client IDs,
+models and operations assigned to that publisher. With budgets enabled,
+a client without an applicable budget gets HTTP 403 on priced inference.
+Grant refreshes leave prices, caps and provider credentials unchanged.
+Changing a used cap before its UTC day or month ends can cause HTTP 503.
+[Drain workers and change the policy at the boundary](budgets.md#change-a-budget).
 
 ## Keep existing clients working
 
@@ -72,9 +80,9 @@ Verify each client’s model calls and any management endpoints it uses.
    health discovery and management routes with the services that own them.
 3. Check the same aliases, operations, tool permissions, error responses,
    stream termination and usage with each client. Reject a configuration
-   if a required control cannot be represented. For example, the shared
-   minute limiter resets on UTC minute boundaries. A rolling limit can
-   allow a different number of requests around a boundary.
+   if a required control cannot be represented. Valkey resets minute limits
+   at UTC minute boundaries. The in-process and SQLite limiters use rolling
+   windows, so they can admit a different number of calls near a boundary.
 4. Give a budget one spending authority. Share its counters across all
    replicas and [read live balances](guide.md#read-shared-spending) for
    reporting. Do not add team and client spend together. They can describe

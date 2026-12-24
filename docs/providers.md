@@ -11,7 +11,8 @@ forgebench-gateway --check
 
 Both aliases use `OPENAI_API_KEY`. Set a separate `FORGEBENCH_GATEWAY_TOKEN`
 for clients when using a shared token. The check validates local configuration.
-It cannot verify provider permissions or confirm that a model supports a request.
+Some adapters validate model IDs only when handling a request. Exercise each
+configured operation before rollout to confirm model support and permissions.
 
 ## Direct routes
 
@@ -25,16 +26,16 @@ A single model may support only some of them. Chat means
 | `anthropic` | `ANTHROPIC_API_KEY` | — | Chat, Messages, Messages token count |
 | `anthropic_compatible` | `ANTHROPIC_COMPATIBLE_API_KEY` | `ANTHROPIC_COMPATIBLE_HOST` | Messages |
 | `azure` | `AZURE_API_KEY` | `AZURE_OPENAI_RESOURCE` | Chat, Embeddings, Responses |
-| `azureai` | `AZUREAI_API_KEY` | `AZURE_AI_RESOURCE` | Chat |
-| `bedrock` | `BEDROCK_API_KEY` | `BEDROCK_REGION` | Chat |
+| `azureai` | `AZUREAI_API_KEY` | `AZURE_AI_RESOURCE` | Chat with plain text |
+| `bedrock` | `BEDROCK_API_KEY` | `BEDROCK_REGION` | Chat with text and function tools |
 | `bedrock_mantle` | `BEDROCK_MANTLE_API_KEY` | `BEDROCK_MANTLE_REGION` | Responses |
-| `cohere` | `COHERE_API_KEY` | — | Chat, Embeddings, Rerank |
+| `cohere` | `COHERE_API_KEY` | — | Chat with plain text, Embeddings, Rerank |
 | `deepgram` | `DEEPGRAM_API_KEY` | — | Transcription |
 | `deepinfra` | `DEEPINFRA_API_KEY` | — | Embeddings |
 | `deepseek` | `DEEPSEEK_API_KEY` | — | Chat |
 | `elevenlabs` | `ELEVENLABS_API_KEY` | — | Speech |
 | `fireworks_ai` | `FIREWORKS_AI_API_KEY` | — | Embeddings, Rerank |
-| `gemini` | `GEMINI_API_KEY` | — | Chat, Embeddings, Interactions |
+| `gemini` | `GEMINI_API_KEY` | — | Chat, Embeddings, Stateless text Interactions on Gemini Omni |
 | `groq` | `GROQ_API_KEY` | — | Transcription, Chat |
 | `jina_ai` | `JINA_AI_API_KEY` | — | Embeddings, Rerank |
 | `minimax` | `MINIMAX_API_KEY` | — | Chat |
@@ -55,18 +56,52 @@ A single model may support only some of them. Chat means
 | `xai` | `XAI_API_KEY` | — | Chat, Responses |
 | `zai` | `ZAI_API_KEY` | — | Chat |
 
+Check [usage settlement](guide.md#managed-storage-and-shared-policy-state)
+when enabling budgets. A supported operation can still lack a price or a
+way to verify final usage. For example, Interactions rejects budgeted
+requests, and streamed Responses on OpenRouter, xAI and Bedrock Mantle
+leave the hold pending.
+
 ## Provider settings
 
 - For an Azure alias such as `{"chat":"azure/production"}`, use the deployment
   name and set `AZURE_OPENAI_RESOURCE` to the resource name.
   [Azure replica lists](guide.md#balance-traffic-between-equivalent-replicas)
   use a separate key for each resource.
+- Azure Responses requires a single deployment, a [priced budget policy](budgets.md)
+  and `FORGEBENCH_GATEWAY_AZURE_RESPONSES_API_VERSION` set to `v1`, `preview` or
+  `latest`. Replica lists and deployment pools support other operations.
+- For Azure OpenAI, `openai_compatible` and the [direct Chat families](../forgebench_gateway/providers/direct_chat.py)
+  in `MODELS`, send text as a string. Content arrays, including images, return
+  HTTP 400. Cohere Chat also excludes function tools and `response_format`.
+  Z.ai drops `response_format`, so clients must validate structured output.
+- Azure AI Foundry Chat accepts plain text. Tools, tool history, content arrays
+  and structured output formats are unsupported. Bedrock Chat supports function
+  tools but excludes images and `response_format`.
 - For a compatible endpoint, set the host to a trusted DNS name without a
   scheme, port or path. Use [dedicated credentials](guide.md#connect-your-own-gateway).
 - For streaming Bedrock Chat, install the [bedrock extra](guide.md#optional-dependencies).
-- Vertex uses an access token. Use a region for `VERTEX_LOCATION` unless the
-  selected Chat model supports `global`.
+- Replace `VERTEX_ACCESS_TOKEN` and restart the gateway before the token
+  expires. Use a region for `VERTEX_LOCATION` unless the selected Chat model
+  supports `global`. The [Vertex adapter](../forgebench_gateway/providers/vertex_chat.py)
+  lists partner models and their tool and streaming restrictions.
 
-See the [model catalog](../forgebench_gateway/routing/provider_catalog.json)
-for the API modes used by model discovery, OpenAI Chat and Gemini-format
-requests. A route also needs a compatible adapter and client permissions.
+## Check a model ID
+
+Use `forgebench-gateway --check` before rollout. The following lists define
+the model IDs accepted by adapters in this checkout. The links point to the
+source so they stay in sync with adapter changes.
+
+- [Direct Chat models](../forgebench_gateway/providers/direct_chat.py) lists IDs
+  under `MODELS` for DeepSeek, Groq, MiniMax, Mistral, Moonshot, NVIDIA, Sarvam,
+  Together AI, xAI and Z.ai. Some families support additional IDs for other
+  operations, such as Groq transcription.
+- [Vertex Express](../forgebench_gateway/providers/vertex_express.py) uses
+  `MODELS`. [Bedrock Mantle](../forgebench_gateway/providers/responses.py)
+  uses `MANTLE_MODELS`.
+- The [model catalog](../forgebench_gateway/routing/provider_catalog.json)
+  records API modes for Anthropic, Gemini and OpenAI. A model also needs a
+  compatible adapter, a configured alias and client permissions.
+
+These are gateway capabilities. Confirm availability, quota and permissions
+with the provider for your specific deployment.

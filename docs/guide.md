@@ -5,7 +5,7 @@ For shared deployments, see [storage and policy](#managed-storage-and-shared-pol
 [replicas](#balance-traffic-between-equivalent-replicas) and
 [tool permissions](#limit-which-functions-an-alias-can-call).
 
-Run the examples from the extracted project root in a Python 3.12 or newer
+Run the examples from the extracted project root in a Python 3.12 or 3.13
 virtual environment. If you already installed the gateway, skip this step.
 For a source copy, install the base dependencies first.
 
@@ -56,9 +56,11 @@ asyncio.run(main(mock_provider=inspect_chat))
 ```
 
 This checks that the gateway translates the `chat` alias and asks for usage
-on streaming calls. Chat clients receive a separate usage event only when
-they set `stream_options.include_usage` to `true`. That event has an empty
-`choices` list. Omitting it from the reply leaves accounting unchanged.
+on streaming calls. For direct OpenAI Chat, set `stream_options.include_usage`
+to `true` to receive the separate usage event with an empty `choices` list.
+Compatible servers can add fields that cause the gateway to forward a usage
+event even when the client omits this option. Filtering the event leaves
+accounting unchanged.
 
 Use synthetic inputs and the demo's placeholder keys.
 The mock sees authentication headers and the full prompt, so avoid logging
@@ -73,11 +75,20 @@ folder with the same virtual environment active.
 python -m pip install -r requirements-metrics.txt
 ```
 
-For a package installation, you can combine extras in one command.
+From the source directory you can also combine extras in one command.
 
 ```sh
 python -m pip install ".[metrics,valkey]"
 ```
+
+When installing a wheel, use the wheel path with the extra names in brackets.
+For example, from the directory that contains the downloaded wheel, run
+
+```sh
+python -m pip install "./forgebench_gateway-1.0.0rc2-py3-none-any.whl[metrics,valkey]"
+```
+
+For each `requirements-NAME.txt` below, the matching wheel extra is `NAME`.
 
 | Requirements file | When to install and how to enable |
 | --- | --- |
@@ -105,7 +116,7 @@ returns a local estimate in `total_tokens` without calling the provider.
 
 The default estimator runs in Python. For long prompts with non-ASCII text,
 you can build the optional character counter from the source archive. Use
-CPython 3.12 or later, a C compiler and the matching Python development
+CPython 3.12 or 3.13, a C compiler and the matching Python development
 headers. From the extracted directory, run
 
 ```sh
@@ -127,6 +138,16 @@ SQLite path in a private state directory. Run
 `python -m forgebench_gateway.gateway_core.manage_keys --help` for registry setup and grants.
 See the [base policy](../forgebench_gateway/gateway_core/policy.py) for details.
 
+Each worker thread reuses a read-only SQLite connection and queries the key
+on every lookup. Committed blocks and revocations apply at the next lookup.
+Start worker processes before the first lookup. Stop all workers before
+restoring a backup. For multiple hosts, use [external grants](#accept-grants-from-a-trusted-publisher)
+and a shared budget store.
+
+- **Minute limits.** Each worker has its own counters by default. Set
+  `client_limits_db` to a dedicated SQLite file to share rolling limits
+  on one host. Across hosts, use `valkey_limits_namespace` for fixed UTC
+  minutes. Choose one store.
 - **Stored Responses and managed Files and Batches.** Create a new spend
   ledger with `python -m forgebench_gateway.gateway_core.provision_budget --db /absolute/private/spend.db`.
   Set `budget_db` and use the printed `budget_ledger_id` in the policy. Set
@@ -160,19 +181,32 @@ reserve the requested output maximum, set `reserve_max_output` on the model's
 {"input_per_token": 2, "output_per_token": 7, "reserve_max_output": true}
 ```
 
-Chat needs exactly one of `max_tokens` or `max_completion_tokens`. The hold
-covers all `n` choices. Messages uses `max_tokens` and Responses uses
-`max_output_tokens`. Requests with missing, ambiguous or invalid limits
-fail before dispatch. Holds above `2^53 - 1` units return HTTP 429.
+For Chat, send one positive limit, either `max_tokens` or `max_completion_tokens`.
+The hold covers all `n` choices. Messages uses `max_tokens` and Responses
+uses `max_output_tokens`. The gateway checks the limit after adapter
+normalization. Some adapters merge the two Chat fields. Claude Chat on
+Anthropic or Vertex can fill in a large default if you omit the limit.
+Set it explicitly to control the reservation. Holds above `2^53 - 1` units
+return HTTP 429.
 Routes without an output limit, including Responses compaction, cannot
 use this option. The input charge remains an estimate.
-Final usage replaces the hold and can exceed it. Token rate limits and
+Verified final usage replaces the hold and can exceed it. Token rate limits and
 cost estimates do not change.
 
 For priced text and embedding requests, a local validation error (HTTP 400)
 releases the hold when the gateway can verify that it never sent the request.
 A provider's 400 alone cannot release a hold. Without confirmed usage, the
 estimate stays pending for reconciliation.
+
+For streamed Chat, the gateway can verify final usage for OpenAI, Azure
+OpenAI, Gemini, native Vertex Gemini, Vertex Express, Anthropic and Bedrock
+when a supported stream ends correctly. Other Chat providers, including
+Vertex partner models, leave the hold pending even if the client receives
+token counts. Use buffered Chat or [reconcile the hold](#recover-a-pending-spend-reservation).
+
+For streamed Responses on OpenRouter, xAI and Bedrock Mantle, plan to
+reconcile pending holds. The gateway cannot verify final usage on these
+streams.
 
 ### Accept grants from a trusted publisher
 
@@ -181,23 +215,43 @@ Set `"key_source": "external"` in the version 1 policy, omit `key_db`, and
 leave `FORGEBENCH_GATEWAY_TOKEN` unset. The host supplies the registry.
 
 ```python
-from forgebench_gateway.gateway_core.client_keys import LeasedClientKeys
-from forgebench_gateway.standalone import from_environment
+from forgebench_gateway.embedding import ClientAccess, LeasedClientKeys, from_environment
 
 keys = LeasedClientKeys(max_age_seconds=7)
 gateway = from_environment(client_keys=keys)
+
+
+def apply_snapshot(snapshot):
+    """The host has authenticated the full snapshot for this deployment."""
+    grants = {
+        bytes.fromhex(item["digest"]): ClientAccess(
+            client_id=item["client_id"],
+            models=frozenset(item["models"]),
+            operations=frozenset(item["operations"]),
+            expires_at=item.get("expires_at"),
+        )
+        for item in snapshot["grants"]
+    }
+    return keys.publish(
+        grants, revision=snapshot["revision"], issued_at=snapshot["issued_at"]
+    )
 ```
 
-After authenticating a complete snapshot for this deployment, call
-`keys.publish(grants, revision=revision, issued_at=issued_at)` on every
-worker. Map each 32-byte SHA-256 key digest to a `ClientAccess` record.
+Set `FORGEBENCH_GATEWAY_POLICY` to the policy file before creating the app.
+The publisher can use `registration_digest(key).hex()` from the same module
+to identify each key. Send a complete snapshot with unique digests to each
+worker. Validate its origin, destination, revision and contents in the host
+before calling `apply_snapshot`. Each 32-byte digest maps to a `ClientAccess` record.
 Give each record explicit operation paths and a stable client identifier.
 Increment the revision on every fresh read, even if grants did not change.
 Use the time of that read in whole Unix seconds. Workers reject future
 timestamps and ignore older or repeated revisions. On restart, fetch the
 current snapshot from the trusted publisher before accepting traffic.
 
-Omitting a key revokes it on the next lookup after publication. When given
+Omitting a key revokes it on the next lookup on each updated worker. A
+worker that misses an update can use its previous grants until the lease
+expires. Revisions live in memory, so the host must prevent replay across
+worker restarts. When given
 `LeasedClientKeys` directly, the gateway checks the grant again after an
 inference upload, before replay or dispatch. A changed grant requires a new
 request. Use the snapshot lease to refresh access and keep each key's
@@ -208,6 +262,9 @@ Without a fresh snapshot, authenticated requests
 fail with HTTP 503 seven seconds after the publisher's read in this example.
 Team membership, limits and prices still come from the policy loaded at
 startup. Configure budgets there if the deployment must cap spending.
+Only accept `client_id` values assigned to this publisher. Each one selects
+the personal and team limits charged on a call. Follow the
+[budget change procedure](budgets.md#change-a-budget) to update a used cap.
 Stored Responses and managed batches require the local SQLite registry.
 
 ### Read shared spending
@@ -232,9 +289,10 @@ async def read_spending(namespace, utc_day):
 Pass a UTC `datetime.date` for a provisioned month. The report reads up to
 2,048 counters in one transaction. Its `observed_at` comes from the primary.
 Each balance includes the limit, committed spend, held amount and remaining
-amount in the policy's units. A missing counter (`None`) may mean an unused
-scope or a misspelled ID. Check names against the policy before displaying
-totals. `pending_attempts` covers the whole month, regardless of selection.
+amount in the policy's units. A missing counter (`None`) can mean an unused
+limit, an unknown ID or no cap for that period. An uncapped client can spend
+against a team limit without a personal counter. Show its personal spend as
+unknown. `pending_attempts` covers the whole month, regardless of selection.
 
 Keep the last successful read time visible when reporting fails. Never use
 a report to authorize a request or charge the same cost again.
@@ -1071,7 +1129,7 @@ import asyncio
 import os
 
 import httpx
-from forgebench_gateway.standalone import from_environment
+from forgebench_gateway.embedding import from_environment
 
 
 async def main():

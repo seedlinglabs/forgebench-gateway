@@ -12,8 +12,9 @@ separate SQLite files.
 
 Start in a shell with the [gateway installed](../README.md#try-it-offline).
 These commands create a new private directory under your home directory.
-Keep that directory across restarts. Repeating setup creates a different
-client and an empty ledger.
+Keep that directory across restarts. Repeating setup gives the same client
+ID a new credential, a new registry and an empty ledger. Earlier spend
+stays in the original ledger.
 
 ```sh
 umask 077
@@ -90,6 +91,11 @@ own budgets. A team can run out while the client still has a balance.
 
 ## What happens on a call
 
+When you enable budgets, every inference call needs a client or team budget
+and a price for the selected model and operation. The gateway returns HTTP
+403 if the client has no applicable budget and HTTP 503 if pricing is
+unavailable.
+
 - Include `max_tokens` or `max_completion_tokens` in the Chat request. With
   `reserve_max_output` enabled, the gateway reserves estimated input plus
   the requested output maximum before sending. An unaffordable reservation
@@ -100,3 +106,33 @@ own budgets. A team can run out while the client still has a balance.
 - Daily and monthly periods follow UTC. Keep the same ledger when restarting.
   For multiple hosts, configure [shared Valkey storage](guide.md#managed-storage-and-shared-policy-state)
   and point every replica at the same primary and budget namespace.
+  The SQLite key registry is local to one host. To manage grants across
+  hosts, [connect a trusted publisher](guide.md#accept-grants-from-a-trusted-publisher).
+
+## Change a budget
+
+The gateway reads the policy at startup. The first successful reservation
+fixes the cap for that client or team for the UTC day or month, even if the
+charge later settles to zero. A different value for a used cap makes new
+reservations return HTTP 503. Restore the original value and restart all
+workers to recover. Keep the same ledger and identifiers.
+
+To change an active cap, schedule the change for the next UTC day or month.
+If both periods change, use the month boundary.
+
+1. Prepare the policy and [provision the next Valkey month](guide.md#managed-storage-and-shared-policy-state)
+   if needed.
+2. Pause new calls before the boundary. Drain the workers, check pending
+   holds and stop every worker using the old policy.
+3. Start all workers with the new policy after the boundary. Check readiness
+   and confirm the new limits before reopening traffic.
+
+SQLite starts each new period automatically. Valkey starts each new day
+within a provisioned month. Provision every UTC month before it begins,
+even when the caps stay the same. A missing month causes HTTP 503 on
+budgeted calls. The readiness endpoint checks neither the stores nor
+the next month. Verify provisioning separately.
+
+Adding a cap partway through a period misses earlier spend. Removing a cap
+stops tracking that balance. A new namespace would also disconnect the
+gateway from its existing holds.

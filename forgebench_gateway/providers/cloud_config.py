@@ -3,20 +3,14 @@
 import re
 from collections.abc import Mapping
 
+from ..cloud_resources import AZURE_RESOURCE, VERTEX_LOCATION, VERTEX_PROJECT
 from ..gateway_core.errors import ConfigurationError
 
 
 # Never take these values from the request body or client headers.
 _PARAMETERS = {
-    "azureai": {
-        "resource": ("AZURE_AI_RESOURCE", r"[a-zA-Z0-9][a-zA-Z0-9-]{0,61}[a-zA-Z0-9]")
-    },
-    "azure": {
-        "resource": (
-            "AZURE_OPENAI_RESOURCE",
-            r"[a-zA-Z0-9][a-zA-Z0-9-]{0,61}[a-zA-Z0-9]",
-        ),
-    },
+    "azureai": {"resource": ("AZURE_AI_RESOURCE", AZURE_RESOURCE)},
+    "azure": {"resource": ("AZURE_OPENAI_RESOURCE", AZURE_RESOURCE)},
     "bedrock_mantle": {
         "region": ("BEDROCK_MANTLE_REGION", r"[a-z]{2}(?:-[a-z]+){1,3}-[0-9]+")
     },
@@ -24,11 +18,8 @@ _PARAMETERS = {
         "region": ("BEDROCK_REGION", r"[a-z]{2}(?:-gov)?-[a-z]{1,20}-[1-9]"),
     },
     "vertex": {
-        "project": (
-            "VERTEX_PROJECT",
-            r"(?:[a-z][a-z0-9-]{4,28}[a-z0-9]|[1-9][0-9]{0,18})",
-        ),
-        "location": ("VERTEX_LOCATION", r"[a-z]+-[a-z]+[1-9][0-9]*"),
+        "project": ("VERTEX_PROJECT", VERTEX_PROJECT),
+        "location": ("VERTEX_LOCATION", VERTEX_LOCATION),
     },
 }
 CREDENTIAL_ENV = {"vertex": "VERTEX_ACCESS_TOKEN"}
