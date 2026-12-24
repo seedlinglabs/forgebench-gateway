@@ -5,7 +5,25 @@ and mock providers. All results are from 24 December 2026. At p90, 90%
 of requests finished the measured step in that time or less.
 
 - [Local Chat](#local-chat) measures a **complete HTTP exchange** at a fixed request rate.
-- [Cross-zone streaming](#cross-zone-streaming) measures **time to the first response body** with shared budgets and 300 clients.
+- [Streaming with shared budgets](#streaming-with-shared-budgets) measures **time to the first response body** with shared budgets and 300 clients.
+
+## What the gateway checked
+
+| Policy | Local Chat | Streaming with SQLite keys |
+| --- | --- | --- |
+| Authentication | One shared bearer token | Separate key for each of 300 clients |
+| Model access | Resolve one configured alias | Check the requested alias against each key’s two allowed models |
+| Endpoint restrictions | Off | Off |
+| Shared budgets | Off | Reserve estimated input and requested output, then settle reported usage |
+| Limit periods | None | Client daily, client monthly, team daily and team monthly |
+| Rate and concurrency caps | Off | Off |
+| Per-tool allowlists | Off | Off |
+| PII scanning, trace redaction and telemetry export | Off | Off |
+
+Declaring 18 tools adds request data. It does not exercise a tool-specific
+access policy. The local and streaming tests differ in payload, network,
+arrival rate and timing boundaries, so subtracting their p90s would give
+a misleading estimate of the cost of budgeting.
 
 ## Local Chat
 
@@ -89,23 +107,27 @@ with the large response option. All other runs used the short reply.
 
 </details>
 
-## Cross-zone streaming
+## Streaming with shared budgets
 
-**49.3 requests/s observed across both APIs.** Eight workers on two ARM
-nodes streamed replies from a mock provider in a different availability
-zone within the same AWS region (Mumbai). Each call reserved spend against
-four shared limits in Valkey.
+Eight workers on two ARM nodes served 300 clients in one AWS region
+(Mumbai). The mock provider ran on another node, either in a different
+availability zone or in the gateway's zone. The load generator stayed in
+its original zone. The same 164 gateway runtime files and the same mock
+image were used in both runs. Each call reserved spend against four
+shared limits in Valkey.
 
 The timer starts when the gateway receives the request and stops when it
 emits the first response body. The last column subtracts only the fixed
-mock delay. It includes reading the body, budget checks, cross-zone transit,
+mock delay. It includes reading the body, budget checks, network time,
 mock processing and scheduling. It excludes time before the request reaches
 the gateway and the rest of the stream.
 
-| API | Requests/s | Measured requests | First body p90 | Fixed mock delay | p90 excluding delay |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Messages | 34.55 | 20,383 | 415.681 ms | 403 ms | 12.681 ms |
-| Chat Completions | 14.75 | 8,703 | 414.171 ms | 402 ms | 12.171 ms |
+| Mock placement | API | Requests/s | Measured requests | First body p90 | Fixed mock delay | p90 excluding delay |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Cross-zone | Messages | 34.55 | 20,383 | 415.681 ms | 403 ms | 12.681 ms |
+| Cross-zone | Chat Completions | 14.75 | 8,703 | 414.171 ms | 402 ms | 12.171 ms |
+| Same zone | Messages | 34.47 | 20,336 | 411.512 ms | 403 ms | 8.512 ms |
+| Same zone | Chat Completions | 15.04 | 8,874 | 410.600 ms | 402 ms | 8.600 ms |
 
 The load generator simulated 300 clients on one team. Each completed a
 stream, waited a random one to five seconds, then sent another request.
@@ -131,28 +153,32 @@ daily and monthly limits for both the client and team. The gateway settled
 against the usage returned by the mock. The mock reported more input tokens
 for Messages than the initial estimate. Reservations can understate final cost.
 
-All **30,719 requests** succeeded, including ramp and drain. All 602 balances
-reconciled with zero pending holds. The table above includes the 29,086
-requests that arrived during the 590-second measurement window.
+All 30,719 cross-zone calls and 30,857 same-zone calls succeeded,
+including ramp and drain. In each run, all 602 balances reconciled with
+zero pending holds. The table includes the requests that arrived in the
+590-second measurement window. The combined rates were 49.3 requests/s
+across zones and 49.5 requests/s within a zone.
 
 <details>
 <summary>All streaming percentiles and the key refresh experiment</summary>
 
-We repeated the test with a publisher refreshing short-lived key grants
-in the background. Both runs used fixed budget settings and disabled
-telemetry export. Each had a 30-second ramp and a ten-minute plateau.
-We counted requests arriving from second 45 up to, but excluding, second
-635 of each job. The original run used SQLite keys.
+We also repeated the cross-zone test with a publisher refreshing short-lived
+key grants in the background. All three runs used fixed budget settings
+and disabled telemetry export. Each had a 30-second ramp and a ten-minute
+plateau. We counted requests arriving from second 45 to second 635 of
+each job.
 
 All percentiles below are milliseconds **after subtracting the fixed
 mock delay**. Each row is one run and API.
 
-| Keys | API | Measured requests | p50 | p90 | p95 | p99 |
+| Keys and placement | API | Measured requests | p50 | p90 | p95 | p99 |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| SQLite | Messages | 20,383 | 6.408 | 12.681 | 16.140 | 27.194 |
-| SQLite | Chat | 8,703 | 6.451 | 12.171 | 15.998 | 25.190 |
-| Refreshed grants | Messages | 20,396 | 6.287 | 12.144 | 15.550 | 25.092 |
-| Refreshed grants | Chat | 8,720 | 6.308 | 11.734 | 15.020 | 23.453 |
+| SQLite, cross-zone | Messages | 20,383 | 6.408 | 12.681 | 16.140 | 27.194 |
+| SQLite, cross-zone | Chat | 8,703 | 6.451 | 12.171 | 15.998 | 25.190 |
+| SQLite, same zone | Messages | 20,336 | 5.496 | 8.512 | 10.133 | 16.555 |
+| SQLite, same zone | Chat | 8,874 | 5.600 | 8.600 | 10.110 | 16.720 |
+| Refreshed grants, cross-zone | Messages | 20,396 | 6.287 | 12.144 | 15.550 | 25.092 |
+| Refreshed grants, cross-zone | Chat | 8,720 | 6.308 | 11.734 | 15.020 | 23.453 |
 
 With refreshed grants, all 30,760 calls succeeded, including ramp and drain.
 All 602 balances reconciled with zero outstanding holds. Each configuration

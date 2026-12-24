@@ -31,7 +31,18 @@ with the provider key it keeps on the server.
   Store keys and spend in SQLite on one host, or share spending limits across
   replicas with Valkey.
 
-## Performance
+## Benchmarks
+
+These synthetic runs measure different parts of a request.
+
+| Check | Local Chat | Streaming |
+| --- | --- | --- |
+| Authentication | One shared token | 300 client keys in SQLite |
+| Access | Configured model alias | Per-key model permissions |
+| Spend | Off | Daily and monthly limits for both client and team |
+| Timing | Client to last byte | Gateway to first body chunk |
+
+Rate limits, per-tool restrictions, PII scanning and trace redaction were off in both.
 
 ### Local Chat · 5,000 requests/s on four vCPUs
 
@@ -44,20 +55,23 @@ and each reply was about 359 bytes. Shared budgets were off.
 | 10 minutes | 0.53 ms | 4.65 ms | 25.86 ms |
 | 2 minutes, two runs | 0.44 ms | 0.635–0.661 ms | 0.97–1.13 ms |
 
-### Streaming across availability zones · 49.3 requests/s
+### Streaming with four shared limits · 49.3–49.5 requests/s
 
-The gateway and mock ran in different availability zones in the same AWS
-region. Across 300 clients, each request sent a 338 kB conversation with
-18 tools and received 150 streamed tokens.
-Each request checked four shared budgets. The rate reflects the clients’
-pauses between streams.
+We ran the gateway and mock on separate nodes in Mumbai, first across
+availability zones and then in the same zone. Across 300 clients, each
+request sent a 338 kB conversation with 18 tools and received 150 streamed
+tokens.
+The gateway reserved spend before calling the mock and settled the charge
+using its reported usage. The rate reflects client pauses between streams.
 
-| API | First body p90 | Fixed mock delay | p90 excluding that delay |
-| --- | ---: | ---: | ---: |
-| Messages | 415.68 ms | 403 ms | 12.68 ms |
-| Chat Completions | 414.17 ms | 402 ms | 12.17 ms |
+| Mock placement | API | First body p90 | Fixed mock delay | p90 excluding that delay |
+| --- | --- | ---: | ---: | ---: |
+| Cross-zone | Messages | 415.68 ms | 403 ms | 12.68 ms |
+| Cross-zone | Chat Completions | 414.17 ms | 402 ms | 12.17 ms |
+| Same zone | Messages | 411.51 ms | 403 ms | 8.51 ms |
+| Same zone | Chat Completions | 410.60 ms | 402 ms | 8.60 ms |
 
-The streaming timer starts at the gateway and includes cross-zone network time.
+The timer starts at gateway ingress and includes the network trip to the mock.
 [See the workloads, percentiles and measurement method](docs/benchmarks.md).
 
 ## Try it offline

@@ -396,6 +396,16 @@ This destination requires the versioned path and rejects query parameters,
 idempotency keys and retried requests. Set the client retry limit to zero.
 Each alias is independent. Only requests for these aliases go through your server.
 
+**Spending limits for Chat.** If you set a [budget](budgets.md), put the
+upstream model ID under `model_prices.openai_compatible`. For example,
+the `chat` alias above uses the price for `team/chat`. The gateway reserves
+funds before sending. A buffered reply with valid usage can settle the
+reservation. For a streamed `openai_compatible/` reply, the reservation
+stays pending even when the server returns usage and `[DONE]`. The gateway
+cannot verify that the server reported the final bill. Use buffered Chat
+for automatic settlement on this route, or [reconcile pending reservations](#recover-a-pending-spend-reservation)
+against the upstream bill.
+
 For an Anthropic-compatible gateway, set `ANTHROPIC_COMPATIBLE_HOST` to its
 DNS name and `ANTHROPIC_COMPATIBLE_API_KEY` to a separate key. Add an alias
 such as `"writer": "anthropic_compatible/team/claude"` to the same model map.
