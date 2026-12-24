@@ -96,6 +96,7 @@ print(response.json()["budgets"]["daily"])
 Before the first call, expect `cap` and `remaining` to both be `500000000`,
 with `committed` and `pending` at zero. The endpoint only exposes the client's
 own budgets. A team can run out while the client still has a balance.
+A budget refusal does not say which limit was reached.
 
 ## What happens on a call
 
@@ -109,8 +110,10 @@ unavailable.
   the requested output maximum before sending. An unaffordable reservation
   returns `insufficient_quota` before the provider receives a request.
 - The gateway charges verified usage and releases any unused reservation.
-  An interrupted stream or missing usage can leave a pending hold. An input
-  underestimate can make the final charge exceed the reservation.
+  If the input estimate is low, the charge can put a client or team over its
+  limit. With several calls in flight, the shortfalls add up. `remaining` can
+  go negative. New reservations must fit every applicable balance.
+- An interrupted stream or missing usage can leave a pending hold.
 - Text budgets use the configured input and output rates. Messages cache
   reads and writes count at the input rate. Long prompts use the same rates
   as short ones. Compare these settings with your provider's invoice.

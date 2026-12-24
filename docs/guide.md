@@ -140,6 +140,9 @@ See the [base policy](../forgebench_gateway/gateway_core/policy.py) for details.
 
 Each worker thread reuses a read-only SQLite connection and queries the key
 on every lookup. Committed blocks and revocations apply at the next lookup.
+For inference, the worker checks a SQLite key before reading the body. A call
+already uploading can still reach the provider. [Leased grants](#accept-grants-from-a-trusted-publisher)
+add a second check after the upload.
 Start worker processes before the first lookup. Stop all workers before
 restoring a backup. For multiple hosts, use [external grants](#accept-grants-from-a-trusted-publisher)
 and a shared budget store.
@@ -191,8 +194,10 @@ Set it explicitly to control the reservation. Holds above `2^53 - 1` units
 return HTTP 429.
 Routes without an output limit, including Responses compaction, cannot
 use this option. The input charge remains an estimate.
-Verified final usage replaces the hold and can exceed it. Token rate limits and
-cost estimates do not change.
+Verified final usage replaces the hold. If several calls underestimate input,
+their combined charges can exceed the client or team limit. The ledger shows
+the overage as a negative balance. Token rate limits and cost estimates do
+not change.
 
 For priced text and embedding requests, a local validation error (HTTP 400)
 releases the hold when the gateway can verify that it never sent the request.
