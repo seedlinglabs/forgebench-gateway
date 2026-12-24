@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "forgebench-gateway-accel"
-version = "1.0.0rc2"
+version = "1.0.0rc3"
 description = "Optional Unicode character counting for the ForgeBench gateway"
 requires-python = ">=3.12,<3.14"
 classifiers = ["Private :: Do Not Upload"]

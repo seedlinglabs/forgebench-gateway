@@ -2,8 +2,8 @@
 
 Use this example for **one machine**. It gives a client named `reports` a
 $5 daily budget and a $50 monthly budget. Its team has $20 a day and $100
-a month. Every call must fit all four limits. The client can also read its
-own balance.
+a month. The estimated cost of each call must fit all four limits. The client
+can also read its own balance.
 
 The gateway reads the rules from JSON at startup. It keeps keys and spend in
 separate SQLite files.
@@ -19,6 +19,7 @@ stays in the original ledger.
 ```sh
 umask 077
 state="$(mktemp -d "$HOME/.forgebench-budget.XXXXXX")"
+printf 'Save this state directory for restarts\n%s\n' "$state"
 python -m forgebench_gateway.gateway_core.manage_keys --db "$state/keys.db" \
   create --client-id reports --model chat --no-expiry \
   --operation /v1/chat/completions --operation /v1/usage/self \
@@ -32,10 +33,13 @@ time-limited grant.
 
 ## Write the policy
 
-Use the same shell. The example uses **one million units per dollar**.
-An input token costs two units and an output token costs eight. These are
-example prices. Replace them with rates for your deployment before sending
-real traffic. The price entry uses the upstream model ID. Clients use `chat`.
+Use the same shell. Prices and limits must be whole numbers in the same
+unit. Choose the unit before creating the ledger. This example uses
+**100 million units per dollar**. A rate of $0.15 per million input tokens
+becomes 15 units per token, and a $5 limit becomes 500 million units.
+
+These are example prices. Use the rates for your deployment. Put the
+upstream model ID in the price entry. Clients use the alias `chat`.
 
 ```sh
 unset FORGEBENCH_GATEWAY_TOKEN
@@ -47,13 +51,13 @@ cat > "$FORGEBENCH_GATEWAY_POLICY" <<JSON
   "key_db": "$state/keys.db",
   "budget_db": "$state/spend.db",
   "budget_ledger_id": "$ledger",
-  "client_budgets": {"reports": {"daily": 5000000, "monthly": 50000000}},
+  "client_budgets": {"reports": {"daily": 500000000, "monthly": 5000000000}},
   "client_teams": {"reports": "finance"},
-  "team_budgets": {"finance": {"daily": 20000000, "monthly": 100000000}},
+  "team_budgets": {"finance": {"daily": 2000000000, "monthly": 10000000000}},
   "model_prices": {
     "openai": {
       "gpt-4o-mini": {
-        "text": {"input_per_token": 2, "output_per_token": 8, "reserve_max_output": true}
+        "text": {"input_per_token": 15, "output_per_token": 60, "reserve_max_output": true}
       }
     }
   },
@@ -62,6 +66,10 @@ cat > "$FORGEBENCH_GATEWAY_POLICY" <<JSON
 JSON
 OPENAI_API_KEY=offline-placeholder forgebench-gateway --check
 ```
+
+`--check` loads the configuration. It does not send a request or check
+every client, alias and operation against the budget rules. When adding a
+model, configure its price and try a small request with a budgeted key.
 
 The placeholder applies only to the offline check. Before starting
 `forgebench-gateway`, supply `OPENAI_API_KEY` to the server through your
@@ -85,7 +93,7 @@ response.raise_for_status()
 print(response.json()["budgets"]["daily"])
 ```
 
-Before the first call, expect `cap` and `remaining` to both be `5000000`,
+Before the first call, expect `cap` and `remaining` to both be `500000000`,
 with `committed` and `pending` at zero. The endpoint only exposes the client's
 own budgets. A team can run out while the client still has a balance.
 
@@ -103,11 +111,27 @@ unavailable.
 - The gateway charges verified usage and releases any unused reservation.
   An interrupted stream or missing usage can leave a pending hold. An input
   underestimate can make the final charge exceed the reservation.
+- Text budgets use the configured input and output rates. Messages cache
+  reads and writes count at the input rate. Long prompts use the same rates
+  as short ones. Compare these settings with your provider's invoice.
 - Daily and monthly periods follow UTC. Keep the same ledger when restarting.
   For multiple hosts, configure [shared Valkey storage](guide.md#managed-storage-and-shared-policy-state)
-  and point every replica at the same primary and budget namespace.
-  The SQLite key registry is local to one host. To manage grants across
-  hosts, [connect a trusted publisher](guide.md#accept-grants-from-a-trusted-publisher).
+  in place of `budget_db` and `budget_ledger_id`. Point every replica at the
+  same primary and budget namespace. Switching stores does not transfer
+  balances or pending holds. The SQLite key registry is local to one host.
+  To manage grants across hosts, [connect a trusted publisher](guide.md#accept-grants-from-a-trusted-publisher).
+
+## Restart without resetting spend
+
+Set `state` to the directory printed during setup. Restore
+`FORGEBENCH_GATEWAY_MODELS` and your provider credential, then point
+the gateway at the saved policy. Keep the same pricing unit.
+
+```sh
+unset FORGEBENCH_GATEWAY_TOKEN
+export FORGEBENCH_GATEWAY_POLICY="${state:?Set state to the saved directory}/policy.json"
+forgebench-gateway --check && forgebench-gateway
+```
 
 ## Change a budget
 
@@ -118,7 +142,9 @@ reservations return HTTP 503. Restore the original value and restart all
 workers to recover. Keep the same ledger and identifiers.
 
 To change an active cap, schedule the change for the next UTC day or month.
-If both periods change, use the month boundary.
+If both periods change, use the month boundary. Changing the pricing unit
+affects every cap and every price. Reconcile outstanding holds in the old
+unit first. If any cap is monthly, switch units at the UTC month boundary.
 
 1. Prepare the policy and [provision the next Valkey month](guide.md#managed-storage-and-shared-policy-state)
    if needed.

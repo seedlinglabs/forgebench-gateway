@@ -41,6 +41,24 @@ def _attachment_usage(part_type: Any, part: dict[str, Any]) -> int:
     return 0
 
 
+def _assistant_history(part: dict[str, Any]) -> tuple[str, str] | None:
+    """Separate readable history from opaque bytes used only for the ceiling."""
+    kind = part.get("type")
+    if kind == "refusal":
+        text, opaque = part.get("refusal"), ""
+    elif kind == "thinking":
+        text, opaque = part.get("thinking"), part.get("signature")
+        if opaque is None:
+            opaque = ""
+    elif kind == "redacted_thinking":
+        text, opaque = "", part.get("data")
+    else:
+        return None
+    if isinstance(text, str) and isinstance(opaque, str):
+        return text, opaque
+    return None
+
+
 def usage_from_messages(messages: list[dict[str, Any]]) -> int:
     """Estimate prompt tokens across an OpenAI-style message list.
 
@@ -62,6 +80,8 @@ def usage_from_messages(messages: list[dict[str, Any]]) -> int:
                 part_type = part.get("type")
                 if part_type == "text" and isinstance(part.get("text"), str):
                     total += text_size(part["text"])
+                elif (history := _assistant_history(part)) is not None:
+                    total += text_size(history[0])
                 else:
                     total += _attachment_usage(part_type, part)
     return total
@@ -227,6 +247,15 @@ def _prompt_bound(
                             total += size
                         else:
                             total += len(str(text or "").encode("utf-8"))
+                        continue
+                    if isinstance(part, dict) and (history := _assistant_history(part)) is not None:
+                        text, opaque = history
+                        if include_usage:
+                            tokens, size = text_size(text)
+                            usage += tokens
+                        else:
+                            size = len(text.encode("utf-8"))
+                        total += size + len(opaque.encode("utf-8"))
                         continue
                     estimate = _attachment_usage(ptype, part) if include_usage and isinstance(part, dict) else 0
                     if ptype == "image_url":

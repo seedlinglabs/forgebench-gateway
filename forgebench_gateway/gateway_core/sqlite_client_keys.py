@@ -12,7 +12,9 @@ import os
 import sqlite3
 import stat
 import threading
+from collections import deque
 from contextlib import closing, contextmanager
+from contextvars import Context
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
@@ -59,6 +61,49 @@ class _Reader:
         self.close = finalize(self, self.db.close)
         self.db.row_factory = sqlite3.Row
         self.identity = identity
+
+
+class _PendingReads:
+    """Batch only requests already waiting. A later lookup needs a fresh SQLite snapshot."""
+
+    _MAX_WAITING = 1024
+    _BATCH_SIZE = 64
+
+    def __init__(self, loop: asyncio.AbstractEventLoop):
+        self.loop = loop
+        self.waiting: deque[tuple[bytes, asyncio.Future]] = deque()
+
+    def submit(self, digest: bytes) -> asyncio.Future:
+        if len(self.waiting) >= self._MAX_WAITING:
+            self.waiting = deque(pair for pair in self.waiting if not pair[1].cancelled())
+            if len(self.waiting) >= self._MAX_WAITING:
+                raise sqlite3.OperationalError("Client key registry busy")
+        result = self.loop.create_future()
+        self.waiting.append((digest, result))
+        return result
+
+    def take(self) -> list[tuple[bytes, asyncio.Future]]:
+        batch = []
+        while self.waiting and len(batch) < self._BATCH_SIZE:
+            digest, result = self.waiting.popleft()
+            if not result.cancelled():
+                batch.append((digest, result))
+        return batch
+
+    def fail(self, batch: list[tuple[bytes, asyncio.Future]], cause: BaseException) -> None:
+        # A busy database should cost one timeout. After replacement the next batch
+        # can open the new file, so keep requests that have not started their read.
+        code = (getattr(cause, "sqlite_errorcode", 0) or 0) & 0xFF
+        if code in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED) or isinstance(
+            cause, (RuntimeError, asyncio.CancelledError)
+        ):
+            batch.extend(self.waiting)
+            self.waiting.clear()
+        for _, result in batch:
+            if not result.done():
+                error = sqlite3.OperationalError("Client key registry unavailable")
+                error.__cause__ = cause
+                result.set_exception(error)
 
 
 class SQLiteClientKeys:
@@ -114,7 +159,7 @@ class SQLiteClientKeys:
             raise sqlite3.OperationalError("Invalid client key registry")
         return os.getpid(), info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns
 
-    def _read(self, query: str, digest: bytes) -> sqlite3.Row | None:
+    def _read(self, query: str, digests: tuple[bytes, ...]) -> list[sqlite3.Row]:
         # Reuse the handle only. Each SELECT takes a new snapshot and ends
         # before the next read, so committed key changes take effect immediately.
         reader = getattr(self._readers, "reader", None)
@@ -125,13 +170,13 @@ class SQLiteClientKeys:
                     reader.close()
                 reader = _Reader(self._uri, identity)
                 self._readers.reader = reader
-            with closing(reader.db.execute(query, (digest,))) as cursor:
-                row = cursor.fetchone()
+            with closing(reader.db.execute(query, digests)) as cursor:
+                rows = cursor.fetchall()
             # A normal commit can change the timestamps while the SELECT waits.
             # Reject replacement here and reopen on any change before the next read.
             if self._identity()[:3] != identity[:3]:
                 raise sqlite3.OperationalError("Client key registry changed during lookup")
-            return row
+            return rows
         except BaseException:
             if reader is not None:
                 reader.close()
@@ -139,28 +184,76 @@ class SQLiteClientKeys:
             raise
 
     async def lookup(self, digest: bytes) -> ClientAccess | None:
-        return await asyncio.to_thread(self._lookup, digest)
+        if type(digest) is not bytes or len(digest) != 32:
+            return None
+        loop = asyncio.get_running_loop()
+        reads = getattr(self._readers, "pending", None)
+        if reads is None or reads.loop is not loop:
+            reads = self._readers.pending = _PendingReads(loop)
+            loop.call_soon(self._dispatch, reads, context=Context())
+        return await reads.submit(digest)
 
-    def _lookup(self, digest: bytes) -> ClientAccess | None:
-        row = self._read(
-            "SELECT client, models, operations, expires FROM client_keys WHERE digest=? AND blocked=0",
-            digest,
+    def _dispatch(self, reads: _PendingReads) -> None:
+        batch = reads.take()
+        if not batch:
+            if self._readers.pending is reads:
+                self._readers.pending = None
+            return
+
+        def deliver(job: asyncio.Future) -> None:
+            try:
+                grants = job.result()
+            except (Exception, asyncio.CancelledError) as exc:
+                reads.fail(batch, exc)
+            else:
+                for digest, result in batch:
+                    if result.cancelled():
+                        continue
+                    grant = grants.get(digest)
+                    if isinstance(grant, Exception):
+                        result.set_exception(sqlite3.OperationalError("Invalid client grant"))
+                    else:
+                        result.set_result(grant)
+            self._dispatch(reads)
+
+        digests = tuple(dict.fromkeys(digest for digest, _ in batch))
+        try:
+            job = reads.loop.run_in_executor(None, self._lookup_batch, digests)
+        except RuntimeError as exc:
+            reads.fail(batch, exc)
+            self._dispatch(reads)
+        else:
+            job.add_done_callback(deliver)
+
+    def _lookup_batch(self, digests: tuple[bytes, ...]) -> dict[bytes, ClientAccess | Exception]:
+        placeholders = ",".join("?" for _ in digests)
+        rows = self._read(
+            "SELECT digest, client, models, operations, expires FROM client_keys "
+            f"WHERE blocked=0 AND digest IN ({placeholders})",
+            digests,
         )
-        return None if row is None else _access(row)
+        grants = {}
+        for row in rows:
+            try:
+                grants[row["digest"]] = _access(row)
+            except (ValueError, TypeError, RecursionError) as exc:
+                # A malformed grant must not deny another client's request.
+                grants[row["digest"]] = exc
+        return grants
 
     async def lookup_active(self, digest: bytes) -> KeyInfo | None:
         """Read the ID and current grants for an unblocked, unexpired digest."""
         return await asyncio.to_thread(self._lookup_active, digest)
 
     def _lookup_active(self, digest: bytes) -> KeyInfo | None:
-        row = self._read(
+        rows = self._read(
             """SELECT key_id, client, models, operations, expires
                FROM client_keys
                WHERE digest=? AND blocked=0
                  AND (expires IS NULL OR expires > CAST(strftime('%s', 'now') AS INTEGER))""",
-            digest,
+            (digest,),
         )
-        return None if row is None else KeyInfo(row["key_id"], _access(row), blocked=False)
+        return KeyInfo(rows[0]["key_id"], _access(rows[0]), blocked=False) if rows else None
 
     @staticmethod
     def _fresh(db, digest):

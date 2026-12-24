@@ -1,7 +1,10 @@
 """Check permission changes against the running gateway with no network calls."""
 
+import asyncio
 import sqlite3
+import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -87,7 +90,7 @@ class GrantTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.sent, [])
 
 
-class RegistryTest(unittest.TestCase):
+class RegistryTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.path = Path(self.enterContext(TemporaryDirectory())) / "keys.db"
         self.writer = SQLiteClientKeys(self.path)
@@ -96,23 +99,52 @@ class RegistryTest(unittest.TestCase):
         self.writer.register("key", self.access)
         self.digest = registration_digest("key")
 
-    def test_same_thread_sees_committed_grant_changes(self):
-        self.assertEqual(self.reader._lookup(self.digest), self.access)
+    async def test_same_thread_sees_committed_grant_changes(self):
+        asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(max_workers=1))
+        self.assertEqual(await self.reader.lookup(self.digest), self.access)
         self.writer.block("key")
-        self.assertIsNone(self.reader._lookup(self.digest))
+        self.assertIsNone(await self.reader.lookup(self.digest))
         self.writer.unblock("key")
-        self.assertEqual(self.reader._lookup(self.digest), self.access)
+        self.assertEqual(await self.reader.lookup(self.digest), self.access)
         self.writer.revoke("key")
-        self.assertIsNone(self.reader._lookup(self.digest))
+        self.assertIsNone(await self.reader.lookup(self.digest))
 
-    def test_reader_rejects_insecure_file_and_follows_replacement(self):
-        self.assertEqual(self.reader._lookup(self.digest), self.access)
+    async def test_reader_rejects_insecure_file_and_follows_replacement(self):
+        self.assertEqual(await self.reader.lookup(self.digest), self.access)
         self.path.chmod(0o644)
         with self.assertRaises(sqlite3.OperationalError):
-            self.reader._lookup(self.digest)
+            await self.reader.lookup(self.digest)
         self.path.chmod(0o600)
-        self.assertEqual(self.reader._lookup(self.digest), self.access)
+        self.assertEqual(await self.reader.lookup(self.digest), self.access)
         replacement = self.path.with_suffix(".new")
         SQLiteClientKeys(replacement)
         replacement.replace(self.path)
-        self.assertIsNone(self.reader._lookup(self.digest))
+        self.assertIsNone(await self.reader.lookup(self.digest))
+
+    async def test_later_lookup_cannot_join_an_in_flight_read(self):
+        loop = asyncio.get_running_loop()
+        started = asyncio.Event()
+        release = threading.Event()
+        read = self.reader._lookup_batch
+
+        def pause_after_select(digests):
+            rows = read(digests)
+            loop.call_soon_threadsafe(started.set)
+            if not release.wait(5):
+                raise TimeoutError()
+            return rows
+
+        with patch.object(self.reader, "_lookup_batch", pause_after_select):
+            first = asyncio.create_task(self.reader.lookup(self.digest))
+            cancelled = asyncio.create_task(self.reader.lookup(self.digest))
+            try:
+                await asyncio.wait_for(started.wait(), 3)
+                cancelled.cancel()
+                self.writer.revoke("key")
+                later = asyncio.create_task(self.reader.lookup(self.digest))
+                await asyncio.sleep(0)
+            finally:
+                release.set()
+            self.assertEqual(await first, self.access)
+            self.assertIsNone(await later)
+            self.assertTrue(cancelled.cancelled())

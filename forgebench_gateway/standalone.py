@@ -364,11 +364,6 @@ def create_app(
     if (client_concurrency is not None or team_concurrency is not None) and client_keys is None:
         raise ValueError("Concurrency limits require client keys")
 
-    concurrency = ConcurrencyLimits(
-        clients=client_concurrency, teams=team_concurrency, membership=membership,
-        directory=client_concurrency_dir, store=concurrency_store,
-    )
-
     if client_limits_db is not None:
         if client_limits_store_factory is not None:
             raise ValueError("Configure only one shared minute store")
@@ -450,15 +445,28 @@ def create_app(
     if rpm is not None or tpm is not None:
         admission.limit_app(MinuteLimiter(rpm=rpm, tpm=tpm))
 
-    concurrency.bind_policy()
-    if client_limits_store_factory is not None:
-        minutes.connect(client_limits_store_factory)
     unversioned = environ.get("FORGEBENCH_GATEWAY_UNVERSIONED_ROUTES", "0")
     if unversioned not in ("0", "1"):
         raise ValueError("FORGEBENCH_GATEWAY_UNVERSIONED_ROUTES must be 0 or 1")
     correlation = environ.get("FORGEBENCH_GATEWAY_LITELLM_CORRELATION", "0")
     if correlation not in ("0", "1"):
         raise ValueError("FORGEBENCH_GATEWAY_LITELLM_CORRELATION must be 0 or 1")
+
+    concurrency = ConcurrencyLimits(
+        clients=client_concurrency, teams=team_concurrency, membership=membership,
+        directory=client_concurrency_dir, store=concurrency_store,
+    )
+
+    concurrency.bind_policy()
+    if client_limits_store_factory is not None:
+        try:
+            minutes.connect(client_limits_store_factory)
+        except GatewayError:
+            if client_limits_db is None:
+                raise
+            raise ConfigurationError(
+                "Unable to open client_limits_db. Check file permissions and the saved minute limits."
+            ) from None
     app = StandaloneApp(
         litellm_correlation=correlation == "1",
         lifespan=_lifespan, docs_url=None, redoc_url=None, openapi_url=None,
@@ -793,10 +801,10 @@ def from_environment(
     path = settings.pop("FORGEBENCH_GATEWAY_POLICY", None)
     if path is None:
         if client_keys is not None:
-            raise ValueError("An external key registry requires FORGEBENCH_GATEWAY_POLICY")
+            raise ConfigurationError("An external key registry requires FORGEBENCH_GATEWAY_POLICY")
         return create_app(environ=settings)
     if settings.get("FORGEBENCH_GATEWAY_TOKEN"):
-        raise ValueError("Configure either FORGEBENCH_GATEWAY_POLICY or FORGEBENCH_GATEWAY_TOKEN")
+        raise ConfigurationError("Configure either FORGEBENCH_GATEWAY_POLICY or FORGEBENCH_GATEWAY_TOKEN")
     from .gateway_core.policy import load_policy
 
     return create_app(environ=settings, **load_policy(path, environ=settings, client_keys=client_keys))

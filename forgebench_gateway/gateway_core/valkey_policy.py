@@ -30,7 +30,7 @@ def validate_namespace(value: object, field: str = "valkey_budget_namespace") ->
 def primary(*, budget_only: bool = True, environ: Mapping[str, str] | None = None):
     """Create a lazy, app-owned pool. Keep credentials out of the policy and errors."""
     try:
-        from redis.asyncio import Redis
+        from redis.asyncio import BlockingConnectionPool, Redis
     except ImportError:
         raise ValueError("Install requirements-valkey.txt for shared Valkey stores") from None
 
@@ -50,7 +50,11 @@ def primary(*, budget_only: bool = True, environ: Mapping[str, str] | None = Non
         if (not (unix or tcp) or parsed.query or parsed.fragment
                 or any(ch.isspace() or ord(ch) < 32 for ch in url)):
             raise ValueError
-        return Redis.from_url(url, socket_connect_timeout=2, socket_timeout=2, max_connections=128)
+        # Wait for a slot before sending. Retrying a command after a timeout could duplicate a write.
+        pool = BlockingConnectionPool.from_url(
+            url, max_connections=128, timeout=2, socket_connect_timeout=2, socket_timeout=2,
+        )
+        return Redis.from_pool(pool)
     except (ValueError, TypeError, OverflowError):
         raise ValueError(f"Invalid {field}") from None
 

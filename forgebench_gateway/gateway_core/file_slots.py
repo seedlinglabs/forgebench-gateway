@@ -16,6 +16,8 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from .errors import ConfigurationError
+
 
 def _publish(path: Path, value: bytes) -> None:
     # Publish complete immutable state even on concurrent startup.
@@ -26,7 +28,10 @@ def _publish(path: Path, value: bytes) -> None:
             os.link(temporary.name, path)
         except FileExistsError:
             if path.read_bytes() != value:
-                raise ValueError("Client concurrency differs from persisted cap")
+                raise ConfigurationError(
+                    "Concurrency differs from persisted caps. Restore the previous policy or stop all "
+                    "workers before using a fresh concurrency directory."
+                )
 
 
 def bind_slot_policy(

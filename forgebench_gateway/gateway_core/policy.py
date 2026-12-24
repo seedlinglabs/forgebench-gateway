@@ -1,7 +1,9 @@
 """Load a versioned standalone operator policy as ``create_app`` kwargs.
 
 An operator file requires ``version`` and ``key_db``. Embedded gateways can
-supply a client key registry in place of ``key_db``. Example JSON::
+supply a client key registry in place of ``key_db``. In this example, one
+dollar equals 100 million units. Replace the sample rates with your prices
+and ``budget_ledger_id`` with the ID printed by ``provision_budget``::
 
     {
       "version": 1,
@@ -21,12 +23,13 @@ supply a client key registry in place of ``key_db``. Example JSON::
       "client_concurrency_dir": "/srv/gateway/slots",
       "idempotency_db": "/srv/gateway/replay.db",
       "budget_db": "/srv/gateway/spend.db",
-      "client_budgets": {"client-a": {"daily": 100000, "monthly": 1000000}},
-      "team_budgets": {"team-a": {"monthly": 5000000}},
+      "budget_ledger_id": "REPLACE_WITH_LEDGER_ID",
+      "client_budgets": {"client-a": {"daily": 500000000, "monthly": 5000000000}},
+      "team_budgets": {"team-a": {"monthly": 10000000000}},
       "model_prices": {
         "openai": {
-          "gpt-4o-mini": {"text": {"input_per_token": 2, "output_per_token": 8}},
-          "text-embedding-3-small": {"embeddings_input_per_token": 1}
+          "gpt-4o-mini": {"text": {"input_per_token": 15, "output_per_token": 60}},
+          "text-embedding-3-small": {"embeddings_input_per_token": 2}
         }
       }
     }
@@ -53,7 +56,8 @@ caps share spend across text and embeddings. Use these prices for inference
 billed solely at the configured input and output token rates. Usage that
 cannot be verified leaves a hold for offline reconciliation. Reservation and
 settlement each commit across all applicable scopes together. After a crash,
-reconcile each pending row of an attempt with the same verified charge.
+stop all writers and back up the ledger. For ordinary SQLite policy holds,
+use ``reconcile_policy`` to settle each attempt once across all its budgets.
 Use zero only for confirmed non-spend. Share the private budget file across
 local workers and keep it in place.
 
@@ -150,24 +154,24 @@ def _read_policy(path: Path) -> dict:
         if stat.S_ISREG(path.stat().st_mode):
             contents = path.read_text(encoding="utf-8")
         else:
-            raise ValueError("Expected a regular policy file")
+            raise ConfigurationError("Expected a regular policy file")
     except (OSError, UnicodeError):
-        raise ValueError("Unable to read policy file") from None
+        raise ConfigurationError("Unable to read policy file") from None
     try:
         data = json.loads(contents, object_pairs_hook=_unique_object, parse_constant=_reject_constant)
     except (ValueError, RecursionError):
-        raise ValueError("Invalid policy JSON") from None
+        raise ConfigurationError("Invalid policy JSON") from None
     if not isinstance(data, dict) or not _REQUIRED <= data.keys() <= _FIELDS:
-        raise ValueError("Invalid policy fields")
+        raise ConfigurationError("Invalid policy fields")
     if "key_source" in data:
         if data["key_source"] != "external" or "key_db" in data:
-            raise ValueError("Configure either key_db or key_source set to external")
+            raise ConfigurationError("Configure either key_db or key_source set to external")
         if "stored_responses" in data or "managed_batches" in data:
-            raise ValueError("Stored responses and managed batches require key_db")
+            raise ConfigurationError("Stored responses and managed batches require key_db")
     elif "key_db" not in data:
-        raise ValueError("Invalid policy fields")
+        raise ConfigurationError("Invalid policy fields")
     if type(data["version"]) is not int or data["version"] != 1:
-        raise ValueError("Unsupported policy version")
+        raise ConfigurationError("Unsupported policy version")
     return data
 
 
@@ -176,13 +180,13 @@ def _absolute_path(value: object, field: str) -> Path:
         path = Path(value)
         if path.is_absolute():
             return path
-    raise ValueError(f"Expected an absolute path for {field}")
+    raise ConfigurationError(f"Expected an absolute path for {field}")
 
 
 def _private_directory(path: Path) -> None:
     info = path.stat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
-        raise ValueError("Expected a private policy state directory")
+        raise ConfigurationError("Expected a private policy state directory")
 
 
 def _check_databases(paths: dict[str, Path], policy_path: Path) -> None:
@@ -200,30 +204,30 @@ def _check_databases(paths: dict[str, Path], policy_path: Path) -> None:
                 or str(marker) == str(other) + suffix
                 for suffix in ("-journal", "-shm", "-wal")
             ):
-                raise ValueError("Policy databases require separate files")
+                raise ConfigurationError("Policy databases require separate files")
     for field, path in paths.items():
         _private_directory(path.parent)
         resolved = path.resolve()
         if resolved in used_paths:
-            raise ValueError("Policy databases require separate files")
+            raise ConfigurationError("Policy databases require separate files")
         used_paths.add(resolved)
         try:
             info = path.lstat()
         except FileNotFoundError:
             if field == "key_db":
-                raise ValueError("Policy key database must already exist") from None
+                raise ConfigurationError("Policy key database must already exist") from None
             continue
         if not stat.S_ISREG(info.st_mode):
-            raise ValueError(f"Expected a regular file for {field}")
+            raise ConfigurationError(f"Expected a regular file for {field}")
         identity = (info.st_dev, info.st_ino)
         if identity in used_files:
-            raise ValueError("Policy databases require separate files")
+            raise ConfigurationError("Policy databases require separate files")
         used_files.add(identity)
         if info.st_uid != os.geteuid() or info.st_mode & 0o077:
             if field == "idempotency_db":
-                raise ValueError("Expected a private idempotency database")
+                raise ConfigurationError("Expected a private idempotency database")
             if field == "budget_db":
-                raise ValueError("Expected a private budget database")
+                raise ConfigurationError("Expected a private budget database")
 
 
 def _is_text(value: object) -> bool:
@@ -243,20 +247,20 @@ def _is_identifier(value: object) -> bool:
 def _mapping(data: dict, field: str) -> dict:
     value = data[field]
     if not isinstance(value, dict) or not all(map(_is_identifier, value)):
-        raise ValueError(f"Expected an object with nonempty identifiers for {field}")
+        raise ConfigurationError(f"Expected an object with nonempty identifiers for {field}")
     return value
 
 
 def deployment_tag_grants(configured: object, teams: set[str]) -> dict[str, dict[str, str]]:
     """Snapshot exact grants. The app validates aliases and tags against its routes."""
     if not teams or not isinstance(configured, Mapping) or configured.keys() != teams:
-        raise ValueError("Expected team_deployment_tags for exactly the teams in client_teams")
+        raise ConfigurationError("Expected team_deployment_tags for exactly the teams in client_teams")
     grants = {}
     for team, aliases in configured.items():
         if not _is_identifier(team) or "*" in team or not isinstance(aliases, Mapping):
-            raise ValueError("Expected a team mapped to an alias object in team_deployment_tags")
+            raise ConfigurationError("Expected a team mapped to an alias object in team_deployment_tags")
         if any(not _is_identifier(alias) or "*" in alias for alias in aliases):
-            raise ValueError("Expected exact aliases in team_deployment_tags")
+            raise ConfigurationError("Expected exact aliases in team_deployment_tags")
         grants[team] = {alias: validate_routing_tag(tag) for alias, tag in aliases.items()}
     return grants
 
@@ -270,7 +274,7 @@ def _minute_limit(bounds: object, field: str) -> MinuteLimiter:
         not isinstance(bounds, dict) or not bounds or not bounds.keys() <= {"rpm", "tpm"}
         or not all(map(_positive_integer, bounds.values()))
     ):
-        raise ValueError(f"Expected positive integer rpm or tpm in {field}")
+        raise ConfigurationError(f"Expected positive integer rpm or tpm in {field}")
     return MinuteLimiter(**bounds)
 
 
@@ -287,7 +291,7 @@ def _budget_limits(data: dict, field: str) -> dict[str, dict[str, int]]:
         or not all(map(_nonnegative_integer, bounds.values()))
         for bounds in limits.values()
     ):
-        raise ValueError(f"Expected nonnegative integer daily or monthly caps in {field}")
+        raise ConfigurationError(f"Expected nonnegative integer daily or monthly caps in {field}")
     return limits
 
 
@@ -300,35 +304,35 @@ def _model_prices(data: dict) -> tuple[dict[tuple[str, str], TextRates], _UnitPr
     text, embeddings, speech = {}, {}, {}
     prices = _mapping(data, "model_prices")
     if not prices:
-        raise ValueError("Expected at least one model price")
+        raise ConfigurationError("Expected at least one model price")
     for provider, models in prices.items():
         if not isinstance(models, dict) or not models or not all(map(_is_identifier, models)):
-            raise ValueError("Expected upstream model identifiers in model_prices")
+            raise ConfigurationError("Expected upstream model identifiers in model_prices")
         for model, prices_by_type in models.items():
             if (
                 not isinstance(prices_by_type, dict) or not prices_by_type
                 or not prices_by_type.keys() <= {"text", "embeddings_input_per_token", "speech_per_character"}
             ):
-                raise ValueError("Expected text, embeddings or speech prices in model_prices")
+                raise ConfigurationError("Expected text, embeddings or speech prices in model_prices")
             if "text" in prices_by_type:
                 rate = prices_by_type["text"]
                 if (
                     not isinstance(rate, dict)
                     or rate.keys() - {"reserve_max_output"} != {"input_per_token", "output_per_token"}
-                    or not _nonnegative_integer(rate["input_per_token"])
-                    or not _nonnegative_integer(rate["output_per_token"])
                 ):
-                    raise ValueError("Expected nonnegative integer text prices")
+                    raise ConfigurationError("Expected input_per_token, output_per_token and optional reserve_max_output")
+                if not all(_nonnegative_integer(rate[key]) for key in ("input_per_token", "output_per_token")):
+                    raise ConfigurationError("Use nonnegative whole units per token in the ledger's pricing unit.")
                 text[provider, model] = TextRates(**rate)
             if "embeddings_input_per_token" in prices_by_type:
                 rate = prices_by_type["embeddings_input_per_token"]
                 if not _nonnegative_integer(rate):
-                    raise ValueError("Expected a nonnegative integer embeddings price")
+                    raise ConfigurationError("Expected a nonnegative integer embeddings price")
                 embeddings[provider, model] = rate
             if "speech_per_character" in prices_by_type:
                 rate = prices_by_type["speech_per_character"]
                 if provider not in ("openai", "elevenlabs") or not _nonnegative_integer(rate):
-                    raise ValueError("Expected a nonnegative integer speech price for OpenAI or ElevenLabs")
+                    raise ConfigurationError("Expected a nonnegative integer speech price for OpenAI or ElevenLabs")
                 speech[provider, model] = rate
     return text, _UnitPrices(embeddings, speech)
 
@@ -345,12 +349,12 @@ def load_policy(
         environ = os.environ
     policy_path = _absolute_path(path, "policy file")
     if client_keys is not None and not callable(getattr(client_keys, "lookup", None)):
-        raise ValueError("Expected a client key registry")
+        raise ConfigurationError("Expected a client key registry")
     data = _read_policy(policy_path)
     if (client_keys is not None) != ("key_source" in data):
-        raise ValueError("An external key registry and key_source set to external must be configured together")
+        raise ConfigurationError("An external key registry and key_source set to external must be configured together")
     if client_keys is not None and environ.get("FORGEBENCH_GATEWAY_TOKEN"):
-        raise ValueError("Remove FORGEBENCH_GATEWAY_TOKEN when using an external key registry")
+        raise ConfigurationError("Remove FORGEBENCH_GATEWAY_TOKEN when using an external key registry")
     kwargs = {}
     for name in ("messages_via_chat", "checked_chat_streams", "checked_messages"):
         if name in data:
@@ -359,25 +363,25 @@ def load_policy(
                 not isinstance(aliases, list) or not all(map(_is_identifier, aliases))
                 or len(set(aliases)) != len(aliases)
             ):
-                raise ValueError(f"Expected distinct model aliases for {name}")
+                raise ConfigurationError(f"Expected distinct model aliases for {name}")
             kwargs[name] = aliases
     if "tool_allowlists" in data:
         # create_app validates function names and resolves the configured aliases.
         kwargs["tool_allowlists"] = _mapping(data, "tool_allowlists")
     if "self_key_info" in data:
         if type(data["self_key_info"]) is not bool:
-            raise ValueError("Expected a boolean for self_key_info")
+            raise ConfigurationError("Expected a boolean for self_key_info")
         kwargs["self_key_info"] = data["self_key_info"]
     for name, cache_type in (("embedding_cache", EmbeddingCache), ("chat_cache", ChatCache)):
         if name in data:
             bounds = _mapping(data, name)
             if "ttl_seconds" not in bounds or bounds.keys() - {"ttl_seconds", "max_bytes", "max_entries", "coalesce"}:
-                raise ValueError(f"Expected ttl_seconds and optional max_entries, max_bytes and coalesce in {name}")
+                raise ConfigurationError(f"Expected ttl_seconds and optional max_entries, max_bytes and coalesce in {name}")
             kwargs[name] = cache_type(**bounds)
     if "client_teams" in data:
         members = _mapping(data, "client_teams")
         if not all(map(_is_identifier, members.values())):
-            raise ValueError("Expected team identifiers in client_teams")
+            raise ConfigurationError("Expected team identifiers in client_teams")
         kwargs["client_teams"] = members
 
     if "team_deployment_tags" in data:
@@ -392,7 +396,7 @@ def load_policy(
                 not isinstance(items, list) or not all(map(_is_text, items))
                 for items in grants.values()
             ):
-                raise ValueError(f"Expected lists of nonempty strings in {field}")
+                raise ConfigurationError(f"Expected lists of nonempty strings in {field}")
             kwargs[field] = {team: frozenset(items) for team, items in grants.items()}
 
     for field in _MINUTES:
@@ -407,11 +411,11 @@ def load_policy(
             continue
         rules = _mapping(data, field)
         if not rules or not rules.keys() <= kwargs.get(f"{owner}_limits", {}).keys():
-            raise ValueError(f"Model limits require a minute limit for each listed {owner}")
+            raise ConfigurationError(f"Model limits require a minute limit for each listed {owner}")
         model_limits = {}
         for account, aliases in rules.items():
             if not isinstance(aliases, dict) or not aliases or not all(map(_is_identifier, aliases)):
-                raise ValueError(f"Expected model aliases in {field}")
+                raise ConfigurationError(f"Expected model aliases in {field}")
             for alias, bounds in aliases.items():
                 model_limits[account, alias] = _minute_limit(bounds, field)
         kwargs[field] = model_limits
@@ -420,78 +424,78 @@ def load_policy(
         if field in data:
             caps = _mapping(data, field)
             if not all(map(_positive_integer, caps.values())):
-                raise ValueError(f"Expected positive integer caps in {field}")
+                raise ConfigurationError(f"Expected positive integer caps in {field}")
             kwargs[field] = caps
 
     budgets = {field: _budget_limits(data, field) for field in _BUDGETS if field in data}
     response_cost = data.get("response_cost_header", False)
     if type(response_cost) is not bool:
-        raise ValueError("Expected a boolean for response_cost_header")
+        raise ConfigurationError("Expected a boolean for response_cost_header")
     if response_cost and "cost_estimate_units_per_usd" not in data:
-        raise ValueError("response_cost_header requires cost_estimate_units_per_usd")
+        raise ConfigurationError("response_cost_header requires cost_estimate_units_per_usd")
     units = data.get("cost_estimate_units_per_usd")
     if "cost_estimate_units_per_usd" in data:
         if not budgets or type(units) is not int or units not in {10**i for i in range(19)}:
-            raise ValueError("cost_estimate_units_per_usd requires spend limits and a power of ten from 1 to 10^18")
+            raise ConfigurationError("cost_estimate_units_per_usd requires spend limits and a power of ten from 1 to 10^18")
     shared = "valkey_budget_namespace" in data
     if "valkey_stream_request_ids" in data and (not shared or type(data["valkey_stream_request_ids"]) is not bool):
-        raise ValueError("valkey_stream_request_ids requires a boolean and valkey_budget_namespace")
+        raise ConfigurationError("valkey_stream_request_ids requires a boolean and valkey_budget_namespace")
     if shared:
         from .valkey_policy import configure, validate_namespace
 
         namespace = validate_namespace(data["valkey_budget_namespace"])
         if {"budget_db", "budget_ledger_id", "stored_responses", "managed_batches"} & data.keys():
-            raise ValueError("Valkey spend limits cannot share a SQLite ledger or its managed resources")
+            raise ConfigurationError("Valkey spend limits cannot share a SQLite ledger or its managed resources")
         if not budgets or "model_prices" not in data:
-            raise ValueError("Configure shared spend limits with model_prices")
+            raise ConfigurationError("Configure shared spend limits with model_prices")
     elif bool(budgets) != ("budget_db" in data) or bool(budgets) != ("model_prices" in data):
-        raise ValueError("Configure spend limits with budget_db and model_prices")
+        raise ConfigurationError("Configure spend limits with budget_db and model_prices")
     expected_id = data.get("budget_ledger_id")
     if "stored_responses" in data and "budget_ledger_id" not in data:
-        raise ValueError("Stored responses require a pinned budget_ledger_id")
+        raise ConfigurationError("Stored responses require a pinned budget_ledger_id")
     if "managed_batches" in data and "budget_ledger_id" not in data:
-        raise ValueError("Managed batches require a pinned budget_ledger_id")
+        raise ConfigurationError("Managed batches require a pinned budget_ledger_id")
     if "budget_ledger_id" in data:
         if not budgets:
-            raise ValueError("budget_ledger_id requires spend limits")
+            raise ConfigurationError("budget_ledger_id requires spend limits")
         if not isinstance(expected_id, str) or not re.fullmatch("[0-9a-f]{32}", expected_id):
-            raise ValueError("Invalid budget_ledger_id")
+            raise ConfigurationError("Invalid budget_ledger_id")
 
     team_fields = kwargs.keys() & _TEAM_SETTINGS
     team_budgets = budgets.get("team_budgets", {})
     members = kwargs.get("client_teams", {})
     if ("client_teams" in kwargs) != bool(team_fields or team_budgets):
-        raise ValueError("Configure client_teams with team limits or grants")
+        raise ConfigurationError("Configure client_teams with team limits or grants")
     visible = data.get("self_usage_clients", [])
     clients = budgets.get("client_budgets", {})
     if not isinstance(visible, list) or not all(map(_is_identifier, visible)):
-        raise ValueError("Expected a list of client IDs in self_usage_clients")
+        raise ConfigurationError("Expected a list of client IDs in self_usage_clients")
     selected = set(visible)
     if (
         len(selected) != len(visible) or not selected <= clients.keys()
         or ("client_teams" in kwargs and not selected <= members.keys())
     ):
-        raise ValueError("Expected distinct eligible client budget IDs in self_usage_clients")
+        raise ConfigurationError("Expected distinct eligible client budget IDs in self_usage_clients")
     teams = set(members.values())
     if "team_limits" in team_fields and not teams:
-        raise ValueError("Team minute limits require team members")
+        raise ConfigurationError("Team minute limits require team members")
     if team_budgets and (not teams or not teams <= team_budgets.keys()):
-        raise ValueError("Team spend limits require a budget for every configured team")
+        raise ConfigurationError("Team spend limits require a budget for every configured team")
     if team_budgets and not clients.keys() <= members.keys():
         raise ConfigurationError("Every ID in client_budgets must also appear in client_teams when using team budgets")
     for field in team_fields:
         if not teams <= kwargs[field].keys():
-            raise ValueError(f"Missing team entry in {field}")
+            raise ConfigurationError(f"Missing team entry in {field}")
     if ("client_limits_db" in data or "valkey_limits_namespace" in data) and not any(
         kwargs.get(field) for field in _MINUTES
     ):
-        raise ValueError("Shared minute limits require client or team minute limits")
+        raise ConfigurationError("Shared minute limits require client or team minute limits")
     if {"client_concurrency_dir", "valkey_concurrency_namespace"} <= data.keys():
-        raise ValueError("Choose one shared concurrency store")
+        raise ConfigurationError("Choose one shared concurrency store")
     if {"client_concurrency_dir", "valkey_concurrency_namespace"} & data.keys() and not any(
         kwargs.get(field) for field in _CONCURRENCY
     ):
-        raise ValueError("Shared concurrency requires client or team concurrency caps")
+        raise ConfigurationError("Shared concurrency requires client or team concurrency caps")
 
     paths = {field: _absolute_path(data[field], field) for field in _DATABASES if field in data}
     try:
@@ -501,12 +505,12 @@ def load_policy(
             _private_directory(directory)
             kwargs["client_concurrency_dir"] = directory
     except (OSError, RuntimeError):
-        raise ValueError("Invalid policy state path") from None
+        raise ConfigurationError("Invalid policy state path") from None
     if client_keys is None:
         try:
             client_keys = SQLiteClientKeys(paths["key_db"], create=False)
         except (OSError, ValueError, sqlite3.Error):
-            raise ValueError("Unable to open policy key database") from None
+            raise ConfigurationError("Unable to open policy key database") from None
     kwargs["client_keys"] = client_keys
     if _VALKEY & data.keys():
         from .valkey_policy import shared_stores
@@ -520,10 +524,10 @@ def load_policy(
         text_prices, unit_prices = _model_prices(data)
         if response_cost:
             if not text_prices and not unit_prices.embeddings:
-                raise ValueError("response_cost_header requires text or embeddings prices")
+                raise ConfigurationError("response_cost_header requires text or embeddings prices")
             kwargs["_response_cost_units_per_usd"] = units
         elif units is not None and not text_prices:
-            raise ValueError("Cost estimates require text prices")
+            raise ConfigurationError("Cost estimates require text prices")
         if units is not None and text_prices:
             places = len(str(units)) - 1
             quotes = {}
@@ -557,7 +561,7 @@ def load_policy(
         try:
             ledger_id = prepare_budget_db(paths["budget_db"], expected_id=expected_id)
         except (OSError, sqlite3.Error):
-            raise ValueError("Unable to open policy budget database") from None
+            raise ConfigurationError("Unable to open policy budget database") from None
         kwargs["client_admit"], kwargs["client_unit_admit"] = budget_hooks(
             paths["budget_db"], clients, team_budgets, members,
             text_prices, unit_prices.embeddings, ledger_id=ledger_id, speech_prices=unit_prices.speech,
@@ -572,14 +576,17 @@ def load_policy(
                 membership=members, prices=text_prices, registry=kwargs["client_keys"],
                 admit=kwargs["client_admit"], team_grants=bool(team_fields), environ=environ,
             )
-        if "stored_responses" in data:
-            from ..providers.standalone_stored import ManagedResponses
+        try:
+            if "stored_responses" in data:
+                from ..providers.standalone_stored import ManagedResponses
 
-            kwargs["stored_responses"] = ManagedResponses(data["stored_responses"], **resources)
-        if "managed_batches" in data:
-            from ..providers.standalone_batches import ManagedBatches
+                kwargs["stored_responses"] = ManagedResponses(data["stored_responses"], **resources)
+            if "managed_batches" in data:
+                from ..providers.standalone_batches import ManagedBatches
 
-            kwargs["managed_batches"] = ManagedBatches(
-                data["managed_batches"], embedding_prices=unit_prices.embeddings, **resources,
-            )
+                kwargs["managed_batches"] = ManagedBatches(
+                    data["managed_batches"], embedding_prices=unit_prices.embeddings, **resources,
+                )
+        except sqlite3.Error:
+            raise ConfigurationError("Unable to open managed resource tables. Check the budget database.") from None
     return kwargs

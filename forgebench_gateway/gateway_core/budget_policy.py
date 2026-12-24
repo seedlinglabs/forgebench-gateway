@@ -15,7 +15,7 @@ from . import budget_evidence
 from .budget import BudgetSnapshot, Hold, _amount, scoped_budget_admit
 from .calendar_budgets import CalendarBudgets
 from .embeddings_pricing import scoped_embeddings_budget_admit
-from .errors import GatewayError
+from .errors import ConfigurationError, GatewayError
 from .media_sizing import MAX_SPEECH_CHARACTERS
 from .sqlite_budget import SQLiteBudgetGroup, prepare_ledger
 from .text_pricing import TextRates, scoped_text_budget_admit
@@ -26,16 +26,16 @@ _CLIENT_NAMESPACE = "standalone-policy-client"
 def _private_file(path: Path) -> os.stat_result:
     info = path.lstat()
     if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
-        raise ValueError("Expected a private budget database")
+        raise ConfigurationError("Expected a private budget database")
     return info
 
 
 def _read_identity(marker: Path) -> str:
     if _private_file(marker).st_size != 32:
-        raise ValueError("Invalid budget ledger identity")
+        raise ConfigurationError("Invalid budget ledger identity")
     value = marker.read_bytes()
     if not re.fullmatch(b"[0-9a-f]{32}", value):
-        raise ValueError("Invalid budget ledger identity")
+        raise ConfigurationError("Invalid budget ledger identity")
     return value.decode("ascii")
 
 
@@ -74,15 +74,15 @@ def prepare_budget_db(path: Path, *, expected_id: str | None = None) -> str:
         expected = _read_identity(marker)
     except FileNotFoundError:
         if expected_id is not None:
-            raise ValueError("Missing budget ledger identity") from None
+            raise ConfigurationError("Missing budget ledger identity") from None
         expected = None
     if expected_id is not None and expected_id != expected:
-        raise ValueError("Budget ledger identity changed")
+        raise ConfigurationError("Budget ledger identity changed")
     try:
         _private_file(path)
     except FileNotFoundError:
         if expected is not None:
-            raise ValueError("Missing budget ledger") from None
+            raise ConfigurationError("Missing budget ledger") from None
         try:
             _create_ledger(path)
         except FileExistsError:
@@ -101,7 +101,7 @@ def prepare_budget_db(path: Path, *, expected_id: str | None = None) -> str:
         finally:
             os.unlink(temporary.name)
         if _read_identity(marker) != ledger_id:
-            raise ValueError("Budget ledger identity changed")
+            raise ConfigurationError("Budget ledger identity changed")
     return ledger_id
 
 

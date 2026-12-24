@@ -85,7 +85,7 @@ When installing a wheel, use the wheel path with the extra names in brackets.
 For example, from the directory that contains the downloaded wheel, run
 
 ```sh
-python -m pip install "./forgebench_gateway-1.0.0rc2-py3-none-any.whl[metrics,valkey]"
+python -m pip install "./forgebench_gateway-1.0.0rc3-py3-none-any.whl[metrics,valkey]"
 ```
 
 For each `requirements-NAME.txt` below, the matching wheel extra is `NAME`.
@@ -163,7 +163,8 @@ and a shared budget store.
 - **Valkey.** Use the same primary and namespaces across replicas. Set
   `valkey_limits_namespace` for minute limits, `valkey_concurrency_namespace`
   for concurrent requests, `valkey_idempotency_namespace` for idempotency, or
-  `valkey_budget_namespace` for spend. Valkey spend requires budgets,
+  `valkey_budget_namespace` for spend. Use the spend namespace in place of
+  `budget_db` and `budget_ledger_id`. Valkey spend requires budgets,
   `model_prices`, and a durable, non-evicting primary. Provision each UTC spend
   month before use with `python -m forgebench_gateway.gateway_core.valkey_policy provision --namespace NAME --month YYYY-MM`.
   Use the SQLite spend ledger for stored Responses and managed Files and Batches.
@@ -212,7 +213,9 @@ streams.
 
 An embedded service can refresh key permissions without a local key database.
 Set `"key_source": "external"` in the version 1 policy, omit `key_db`, and
-leave `FORGEBENCH_GATEWAY_TOKEN` unset. The host supplies the registry.
+leave `FORGEBENCH_GATEWAY_TOKEN` unset. Your ASGI factory supplies the
+registry. The host authenticates the publisher and delivers updates to
+every worker. A policy file alone cannot connect a dashboard.
 
 ```python
 from forgebench_gateway.embedding import ClientAccess, LeasedClientKeys, from_environment
@@ -247,6 +250,10 @@ Increment the revision on every fresh read, even if grants did not change.
 Use the time of that read in whole Unix seconds. Workers reject future
 timestamps and ignore older or repeated revisions. On restart, fetch the
 current snapshot from the trusted publisher before accepting traffic.
+Check its age before publishing. A newer revision can already be too old
+to serve. Gate traffic in the host until the first fresh snapshot arrives.
+`/health/readiness` checks application startup and does not attest to grant
+freshness.
 
 Omitting a key revokes it on the next lookup on each updated worker. A
 worker that misses an update can use its previous grants until the lease
@@ -262,6 +269,8 @@ Without a fresh snapshot, authenticated requests
 fail with HTTP 503 seven seconds after the publisher's read in this example.
 Team membership, limits and prices still come from the policy loaded at
 startup. Configure budgets there if the deployment must cap spending.
+If you require a team mapping or a per-client limit for every caller,
+add new client IDs to that policy before publishing their grants.
 Only accept `client_id` values assigned to this publisher. Each one selects
 the personal and team limits charged on a call. Follow the
 [budget change procedure](budgets.md#change-a-budget) to update a used cap.
@@ -1151,6 +1160,11 @@ asyncio.run(main())
 ```
 
 ## Run as a local service
+
+These commands work with a shared token or local keys. For
+[external grants](#accept-grants-from-a-trusted-publisher), check and run
+your own ASGI factory. Neither the installed command nor the Uvicorn
+factory below supplies a registry.
 
 After you [configure a model](#configure-one-model), check the settings
 before starting the installed gateway.

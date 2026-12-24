@@ -30,7 +30,8 @@ excluded from the gateway's runtime dependencies.
 Some hosts embed the runtime under another package name on Python 3.11.
 Use relative imports inside `forgebench_gateway/` and keep shared modules
 compatible with Python 3.11 syntax and standard library APIs. The standalone
-package and examples target Python 3.12 and 3.13.
+package and examples target Python 3.12 and 3.13. CI also imports the
+shared source and runs its core tests directly on Python 3.11.
 
 ## Embed the gateway
 
@@ -103,13 +104,32 @@ stream handling, also check cancellation and a missing terminal event.
 The optional [character counter](gateway_accel/) accelerates prompt estimates.
 The Python implementation must still work on its own.
 
+## Prepare a source release
+
+Use a new version for each archive. Set the same version in
+[the gateway](pyproject.toml) and [the optional accelerator](gateway_accel/pyproject.toml).
+After reviewing and committing the release, run these commands from the
+repository root with Python 3.12 or 3.13.
+
+```sh
+commit="$(git rev-parse HEAD)"
+version="$(git show "$commit:pyproject.toml" | python -c 'import sys,tomllib; print(tomllib.loads(sys.stdin.read())["project"]["version"])')"
+prefix="forgebench-gateway-$version"
+git archive --format=zip --prefix="$prefix/" -o "$prefix.zip" "$commit"
+shasum -a 256 "$prefix.zip"
+```
+
+Keep the ZIP, its checksum and the full commit ID together. Hosts can then
+verify the exact archive they receive. Recreating the ZIP with another Git
+version or using a generated download can change its checksum.
+
 ## Before opening a pull request
 
 1. Keep the change focused. Describe the client-visible behavior, supported
    model IDs and any new settings. Link the provider specification for
    wire-format changes. Retain attribution for reused material.
 2. Run the unit tests above. Run the SDK checks when changing client-visible
-   behavior. Run `ruff check --target-version py312 .` with Ruff installed.
+   behavior. Run `ruff check --target-version py311 .` with Ruff installed.
 3. Include the results and the Python version. For a performance change,
    describe the workload, sample count, timer boundaries and error rate.
 4. Update the relevant guide and include a small example with fake credentials.

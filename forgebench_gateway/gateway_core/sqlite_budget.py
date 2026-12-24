@@ -24,6 +24,7 @@ from uuid import uuid4
 
 from .budget import BudgetConflict, BudgetExceeded, BudgetSnapshot, Hold, _amount
 from .budget_evidence import Capture, valid_id
+from .errors import ConfigurationError
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,7 +173,7 @@ class SQLiteBudget:
 
 def _check_ledger(db: sqlite3.Connection, expected: str) -> None:
     if db.execute("SELECT id FROM budget_ledger LIMIT 2").fetchall() != [(expected,)]:
-        raise ValueError("Budget ledger identity changed")
+        raise ConfigurationError("Budget ledger identity changed")
 
 
 def _check_reconciliation_ledger(db: sqlite3.Connection, path: Path) -> None:
@@ -184,7 +185,7 @@ def _check_reconciliation_ledger(db: sqlite3.Connection, path: Path) -> None:
         expected = _read_identity(path.with_name(path.name + ".ledger-id"))
     except FileNotFoundError:
         if db.execute("SELECT 1 FROM sqlite_master WHERE name = 'budget_ledger'").fetchone():
-            raise ValueError("Missing budget ledger identity") from None
+            raise ConfigurationError("Missing budget ledger identity") from None
     else:
         _check_ledger(db, expected)
 
@@ -219,7 +220,7 @@ def prepare_ledger(path: Path, *, new: bool = False, expected: str | None = None
             else:
                 row = db.execute("SELECT id FROM budget_ledger").fetchone()
                 if not row or not isinstance(row[0], str) or not re.fullmatch("[0-9a-f]{32}", row[0]):
-                    raise ValueError("Invalid budget ledger identity")
+                    raise ConfigurationError("Invalid budget ledger identity")
                 expected = row[0]
         _check_ledger(db, expected)
         db.execute("SELECT attempt, estimate, scopes FROM budget_groups LIMIT 0")

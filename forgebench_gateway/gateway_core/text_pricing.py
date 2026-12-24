@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from .budget import BudgetStore, Hold, _amount, budget_admit
-from .errors import GatewayError, LimitExceeded
+from .errors import ConfigurationError, GatewayError, LimitExceeded
 from .results import PATH_MESSAGES, PATH_RESPONSES, PATH_RESPONSES_COMPACT
 
 if TYPE_CHECKING:
@@ -32,7 +32,7 @@ class TextRates:
         _amount(self.input_per_token)
         _amount(self.output_per_token)
         if type(self.reserve_max_output) is not bool:
-            raise ValueError("Expected a boolean for reserve_max_output")
+            raise ConfigurationError("Expected a boolean for reserve_max_output")
 
     def cost(self, prompt: int, completion: int) -> int:
         _amount(prompt)
