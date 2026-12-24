@@ -21,10 +21,10 @@ client at one URL and give it a gateway key. Your app requests an alias like
 `chat`. The gateway checks access, resolves the model and sends the request
 with the provider key it keeps on the server.
 
-- **Switch providers without changing application code.** Route Chat to
-  OpenAI, Anthropic, Gemini, Amazon Bedrock, Azure, Mistral, DeepSeek and
-  others. Stream Chat replies. Check the [provider matrix](docs/providers.md)
-  for Responses, Messages, embeddings, reranking, images and audio.
+- **Route Chat through one alias.** Choose OpenAI, Anthropic, Gemini,
+  Amazon Bedrock, Azure, Mistral, DeepSeek or another supported provider.
+  Check the [provider matrix](docs/providers.md) for supported Chat options,
+  Responses, Messages, embeddings, reranking, images and audio.
 - **Give each client its own limits.** Restrict models and operations, set
   request rates and reserve spend against [client and team budgets](docs/budgets.md).
 - **Limit tools by model alias.** Choose the function names each alias accepts.
@@ -39,10 +39,19 @@ shared Valkey budgets, full responses took **3.44–4.04 ms p90**. Across
 three 90-second runs all 1,350,000 calls succeeded and balances reconciled.
 With a shared token on the same input, p90 was **0.57–0.62 ms**.
 
-RC3 used four gateway vCPUs in an ARM64 Linux VM on an Apple M4 Pro.
-The mock ran locally with no added delay. Valkey persistence was off.
-A separate ten-minute run with the original prompt settings and budgets
-off measured **0.583 ms p90**. [See payloads, p99 and commands](docs/benchmarks.md).
+RC3 ran four workers on four gateway vCPUs in an ARM64 Linux VM on an
+Apple M4 Pro. The [benchmark configuration](docs/benchmarks.md#test-environment)
+uses aiohttp, msgspec, uvloop and httptools. The default command starts one
+worker. The local mock added no delay. Valkey persistence was off.
+A separate ten-minute run at 5,000 requests/s used the original short
+prompt and one shared bearer token. It skipped client key lookups and
+budget checks and measured **0.583 ms p90**.
+[See payloads, p99 and commands](docs/benchmarks.md).
+
+**Valkey persistence at 5,000 requests/s.** On the same short Chat workload,
+the median p90 across three runs per setting was **3.16 ms** with persistence
+off, **3.58 ms** with the append-only file synced every second and **9.41 ms**
+with it synced on every write. [See disk setup and restart checks](docs/benchmarks.md#valkey-persistence).
 
 **Streaming a 338 kB conversation at 49–50 requests/s.** In an AWS test
 of RC2 with four shared limits, first body at the gateway included a

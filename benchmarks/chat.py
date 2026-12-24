@@ -43,12 +43,12 @@ def gateway():
 
 
 @contextmanager
-def service(command, cores):
+def service(command, cores, *, stdout=subprocess.DEVNULL):
     # Children inherit CPU affinity, including the gateway's worker pool.
     original = os.sched_getaffinity(0)
     try:
         os.sched_setaffinity(0, cores)
-        process = subprocess.Popen(command, stdout=subprocess.DEVNULL)
+        process = subprocess.Popen(command, stdout=stdout)
     finally:
         os.sched_setaffinity(0, original)
     try:
@@ -60,6 +60,14 @@ def service(command, cores):
         except subprocess.TimeoutExpired:
             process.kill()
             process.wait()
+
+
+@contextmanager
+def valkey(command, cores):
+    with service(command, cores, stdout=sys.stderr) as process:
+        yield
+    if process.returncode:
+        raise SystemExit(f"Valkey exited with status {process.returncode}.")
 
 
 def probe(token):
@@ -116,6 +124,7 @@ def measure(args, cpus, mock_cpus):
         str(args.rate),
         "-duration",
         str(args.duration),
+        # The driver applies this timeout to the entire attack as well as each call.
         "-timeout",
         str(args.duration + 30),
         "-output",
@@ -129,13 +138,18 @@ def measure(args, cpus, mock_cpus):
     with TemporaryDirectory() as temp:
         root = Path(temp)
         (root / ".env").write_text("BIFROST_PORT=8080\n")
-        subprocess.run(
-            command,
-            cwd=root,
-            stdout=subprocess.DEVNULL,
-            check=True,
-            timeout=args.duration + 45,
-        )
+        try:
+            subprocess.run(
+                command,
+                cwd=root,
+                stdout=subprocess.DEVNULL,
+                check=True,
+                timeout=args.duration + 45,
+            )
+        except subprocess.TimeoutExpired:
+            raise SystemExit(
+                "Load generator stalled. No complete report available."
+            ) from None
         data = json.loads((root / "results.json").read_bytes())["bifrost"]
     count = data["requests"]
     ok = data["status_code_counts"].get("200", 0)
@@ -161,7 +175,7 @@ def measure(args, cpus, mock_cpus):
         "max_output_tokens": data["max_output_tokens"],
         "duration_s": args.duration,
         "target_rps": args.rate,
-        "successful_rps": round(data["throughput_rps"], 2),
+        "successful_rps": data["throughput_rps"],
         "scheduled": scheduled,
         "requests": count,
         "http_200": ok,
@@ -174,17 +188,22 @@ def measure(args, cpus, mock_cpus):
             p: round(data[f"{p}_latency_ms"], 4) for p in ("p50", "p90", "p95", "p99")
         },
     }
+    if args.policy == "budget":
+        report["appendfsync"] = args.appendfsync or "off"
+    return report
+
+
+def check_traffic(report):
     if (
-        not count
-        or count != ok
-        or data["drop_reasons"]
-        or min(ok / scheduled, data["throughput_rps"] / args.rate) < 0.99
+        not report["requests"]
+        or report["requests"] != report["http_200"]
+        or report["errors"]
+        or report["http_200"] < 0.99 * report["scheduled"]
+        or report["successful_rps"] < 0.99 * report["target_rps"]
     ):
-        print(json.dumps(report, indent=2))
         raise SystemExit(
             "Errors or insufficient traffic. Do not use this latency as a capacity result."
         )
-    return report
 
 
 def main():
@@ -200,7 +219,14 @@ def main():
         choices=["token", "key", "budget"],
         help="Compare policies with the same output cap and fixed mock usage.",
     )
+    parser.add_argument(
+        "--appendfsync",
+        choices=["off", "everysec", "always"],
+        help="Valkey append-only log policy for --policy budget (default: off).",
+    )
     args = parser.parse_args()
+    if args.appendfsync and args.policy != "budget":
+        parser.error("--appendfsync requires --policy budget.")
     if min(args.rate, args.duration, args.workers) <= 0:
         parser.error("Rate, duration and worker count must be positive.")
     require_loopback()
@@ -211,6 +237,18 @@ def main():
         )
     if args.policy == "budget" and args.rate * args.duration > 500_000:
         parser.error("The disposable Valkey ledger is sized for up to 500,000 calls.")
+    persist = args.appendfsync in {"everysec", "always"}
+    report = {"checks_passed": False}
+    try:
+        with TemporaryDirectory(dir="/var/tmp" if persist else None) as ledger:
+            run(args, cpus, ledger, report)
+        report["checks_passed"] = True
+    finally:
+        if "requests" in report:
+            print(json.dumps(report, indent=2))
+
+
+def run(args, cpus, ledger, report):
     os.environ["BENCH_TOKEN"] = secrets.token_hex(32)
     server = [
         sys.executable,
@@ -234,6 +272,7 @@ def main():
     ]
     mock = ["mock", "-port", "8000"]
     shared = args.policy == "budget"
+    fsync = args.appendfsync or "off"
     input_tokens = 13082 if args.long_prompt else 72
     import policy
 
@@ -248,26 +287,26 @@ def main():
                 ]
             )
         if shared:
-            stack.enter_context(
-                service(
-                    [
-                        "valkey-server",
-                        "--bind",
-                        "127.0.0.1",
-                        "--dir",
-                        "/tmp",
-                        "--appendonly",
-                        "no",
-                        "--save",
-                        "",
-                        "--maxmemory",
-                        "512mb",
-                        "--maxmemory-policy",
-                        "noeviction",
-                    ],
-                    cpus[-3:-2],
-                )
-            )
+            command = [
+                "valkey-server",
+                "--loglevel",
+                "warning",
+                "--bind",
+                "127.0.0.1",
+                "--dir",
+                ledger,
+                "--appendonly",
+                "no" if fsync == "off" else "yes",
+                "--save",
+                "",
+                "--maxmemory",
+                "512mb",
+                "--maxmemory-policy",
+                "noeviction",
+            ]
+            if fsync != "off":
+                command.extend(["--appendfsync", fsync])
+            stack.enter_context(valkey(command, cpus[-3:-2]))
         if args.policy in {"key", "budget"}:
             root = stack.enter_context(TemporaryDirectory())
             policy.configure(Path(root), MODEL, os.environ["BENCH_TOKEN"], shared)
@@ -280,13 +319,24 @@ def main():
         ready((app, provider))
         time.sleep(3)
         if shared:
+            policy.check_storage(asyncio.run(policy.storage_info()), fsync)
             before = asyncio.run(policy.balances())
-        report = measure(args, cpus, mock_cpus)
+        report.update(measure(args, cpus, mock_cpus))
+        if shared:
+            report["storage"] = asyncio.run(policy.storage_info())
+            policy.check_storage(report["storage"], fsync)
+        check_traffic(report)
         if shared:
             report["settlement"] = policy.reconcile(
                 before, report["http_200"], input_tokens
             )
-        print(json.dumps(report, indent=2))
+
+    if shared and fsync != "off":
+        # Reload the same ledger without provisioning balances or sending probes.
+        with valkey(command, cpus[-3:-2]):
+            policy.check_storage(asyncio.run(policy.storage_info()), fsync)
+            policy.reconcile(before, report["http_200"], input_tokens)
+        report["storage"]["clean_restart_verified"] = True
 
 
 if __name__ == "__main__":

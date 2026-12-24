@@ -5,5 +5,6 @@ cd "$(dirname "$0")/.."
 image=$(docker build -q -f benchmarks/Dockerfile .)
 exec docker run --rm --network none --read-only --cap-drop ALL \
   --security-opt no-new-privileges --tmpfs /tmp:rw,noexec,nosuid,size=96m \
+  --mount type=volume,destination=/var/tmp \
   --memory 5200m --memory-swap 5200m --pids-limit 384 \
   --ulimit nofile=8192:8192 "$image" "$@"

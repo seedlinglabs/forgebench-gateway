@@ -25,17 +25,53 @@ def today():
     return datetime.now(timezone.utc).date()
 
 
-async def initialize():
-    from redis.exceptions import ConnectionError
+async def _wait_for_load(client):
+    from redis.exceptions import BusyLoadingError, ConnectionError
 
+    # Valkey can answer INFO with aof_enabled=0 while loading an existing log.
+    for _ in range(300):
+        try:
+            info = await client.info("persistence")
+            if not info["loading"]:
+                return info
+        except (BusyLoadingError, ConnectionError):
+            pass
+        await asyncio.sleep(0.1)
+    raise SystemExit("Valkey timed out while connecting or loading the ledger.")
+
+
+async def initialize():
     async with primary() as client:
-        for _ in range(50):
-            try:
-                await client.ping()
-                break
-            except ConnectionError:
-                await asyncio.sleep(0.1)
+        await _wait_for_load(client)
         await provision_month(client, NAMESPACE, today().strftime("%Y-%m"))
+
+
+async def storage_info():
+    async with primary() as client:
+        info = await _wait_for_load(client)
+        fsync = "off"
+        if info["aof_enabled"]:
+            fsync = (await client.config_get("appendfsync"))["appendfsync"]
+        return {
+            "appendfsync": fsync,
+            "evicted_keys": (await client.info("stats"))["evicted_keys"],
+            "aof_last_write_status": info.get("aof_last_write_status"),
+            "aof_last_bgrewrite_status": info.get("aof_last_bgrewrite_status"),
+            "aof_rewrites": info.get("aof_rewrites"),
+            "aof_rewrite_in_progress": info.get("aof_rewrite_in_progress"),
+            "aof_delayed_fsync": info.get("aof_delayed_fsync"),
+        }
+
+
+def check_storage(info, expected):
+    if info["appendfsync"] != expected:
+        raise SystemExit(f"Expected appendfsync={expected}, got {info['appendfsync']}.")
+    if info["evicted_keys"]:
+        raise SystemExit(f"Valkey evicted {info['evicted_keys']} keys.")
+    if expected != "off":
+        for field in ("aof_last_write_status", "aof_last_bgrewrite_status"):
+            if info[field] != "ok":
+                raise SystemExit(f"Valkey reported {field}={info[field]}.")
 
 
 def configure(root: Path, model: str, token: str, shared: bool):

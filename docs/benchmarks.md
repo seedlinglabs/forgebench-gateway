@@ -5,6 +5,8 @@ synthetic. A p90 of 4 ms means 90% of requests took 4 ms or less.
 
 - [Local Chat with spending limits](#local-policy-comparison) compares
   authentication, authorization and shared budgets on the same inputs.
+- [Valkey persistence](#valkey-persistence) shows how
+  writing budget changes to disk affects full-response latency.
 - [Local Chat with a shared token](#local-chat) includes a ten-minute run.
 - [Streaming across hosts](#streaming-with-shared-budgets) measures time
   to first body with 338 kB conversations and 300 clients.
@@ -19,7 +21,8 @@ prompt at **500 requests/s** measured **0.966–0.987 ms p90**.
 The local tests ran on 24 December 2026 with ForgeBench Gateway 1.0.0rc3.
 The client timed each `POST /v1/chat/completions` from dispatch through
 the **last response byte**, including both loopback connections and a
-zero-delay mock. No time was subtracted. Each table row is one run.
+zero-delay mock. No time was subtracted. The tables below list individual runs except
+where we group them by Valkey persistence setting.
 Latency is in milliseconds. Sizes are mean JSON body bytes without headers.
 HTTP 200/s includes the time to drain outstanding requests.
 
@@ -36,11 +39,15 @@ The long prompt repeated a risk management scenario. The mock reported
 had a 256-token output cap. This is a many-requests-per-key test. Different
 key distributions, storage and durability settings can change the results.
 
-### Sustained load with four limits
+### Short Chat at 1,000 and 5,000 requests/s
 
 Short Chat ran in the order below. The driver issued 3,269,998 of
 3,270,000 scheduled calls. Every issued call returned HTTP 200.
 The two unissued calls were in the `token` and `key` runs.
+
+These 60- and 90-second runs measure latency at a fixed rate. Each budget
+run uses a fresh ledger. Valkey retains settled attempts. See how to
+[size storage for the full month](budgets.md#size-and-close-a-valkey-month).
 
 | Policy | Target/s | HTTP 200/s | Time | In (B) | Out (B) | HTTP 200 | p50 | p90 | p95 | p99 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -75,9 +82,47 @@ every budget run. Each increased by exactly 272 units per short call
 or 26,292 per long call. All **1,530,000** budgeted calls succeeded
 with no pending holds at the end of each run.
 
-Valkey persistence was off. SQLite stored client permissions. The
-[single-host budget example](budgets.md) uses SQLite for spending too,
-which these measurements do not cover.
+Valkey persistence was off for the runs above. SQLite stored client
+permissions. The [single-host budget example](budgets.md) uses SQLite
+for spending too, which these measurements do not cover.
+
+### Valkey persistence
+
+We repeated the short Chat test at **5,000 requests/s** with the same
+SQLite permissions, four limits and 256-token output cap. Only Valkey's
+append-only file (AOF) setting changed. The mock reported 72 input and
+16 output tokens. The request and response bodies averaged 529.8 and
+356 bytes.
+
+Each row covers three separate 90-second runs. Latencies are the median
+of each run's percentile, in milliseconds. The last column lists all three
+p90 values in ascending order. All issued requests returned HTTP 200.
+
+| AOF sync policy | Issued of 1,350,000 | p50 | p90 | p99 | Individual p90s |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Off | 1,349,998 | 1.55 | 3.16 | 5.70 | 3.03, 3.16, 3.92 |
+| Sync every second | 1,349,997 | 1.68 | 3.58 | 6.92 | 3.14, 3.58, 3.90 |
+| Sync every write | 1,349,996 | 4.98 | 9.41 | 19.12 | 8.72, 9.41, 9.91 |
+
+The first two p90 ranges overlap. Waiting for each write was slower in
+all three rounds. Each run used a new Docker volume on the Linux VM's
+disk and one Valkey instance without replicas. Disk performance matters.
+
+All four balances reconciled after every run, with zero pending holds.
+The six AOF runs also passed the balance check after a clean Valkey
+restart. Startup and restart time are outside the measurement. This
+check does not test a crash, power loss or failover.
+
+To repeat the nine runs in order, use the current source checkout.
+The RC3 ZIP predates the `--appendfsync` option. The gateway code was
+identical to RC3. See [test environment](#test-environment) for CPU and
+memory requirements.
+
+```sh
+for mode in off everysec always everysec always off always off everysec; do
+  sh benchmarks/run --policy budget --rate 5000 --duration 90 --appendfsync "$mode"
+done
+```
 
 ## Local Chat
 
@@ -133,8 +178,9 @@ sh benchmarks/run --rate 5000 --duration 600
 The [runner](../benchmarks/chat.py) validates a readiness reply before timing
 and rejects an incorrect token. It reports the target, scheduled and issued
 counts, successful requests/s, status codes, errors and full-response
-percentiles. It exits unsuccessfully for any failed request or less than 99%
-of the requested count or rate. Each disposable budget run supports up to
+percentiles. Require a zero exit status and `checks_passed: true`. A failed
+request, an incorrect balance or less than 99% of the requested count or
+rate fails the run. Each disposable budget run supports up to
 500,000 scheduled calls and must finish within a single UTC day.
 
 ### Test environment
@@ -150,8 +196,8 @@ numbers apply to the four-worker configuration.
   and a limit of 384 tasks.
 - Four Uvicorn workers on CPUs 0–3, client on 6–7, mock on 4–5. The policy
   runs reserve CPU 5 for Valkey and use CPU 4 for the mock in every mode.
-  Valkey 8.1.13 ran with 512 MiB, no eviction and persistence off for the
-  disposable fixture. This excludes durability costs.
+  Valkey 8.1.13 ran with 512 MiB and no eviction. Persistence was disabled
+  except in the [six AOF runs](#valkey-persistence).
 - CPython 3.12.14, Uvicorn 0.34.0, uvloop 0.24.0, httptools 0.9.0,
   aiohttp 3.14.5 and msgspec 0.23.0. One provider attempt, 75-second
   keep-alive and no access logging. Rate limits, concurrency caps, tool

@@ -162,3 +162,28 @@ the next month. Verify provisioning separately.
 Adding a cap partway through a period misses earlier spend. Removing a cap
 stops tracking that balance. A new namespace would also disconnect the
 gateway from its existing holds.
+
+## Size and close a Valkey month
+
+Each reservation adds a record to a monthly hash. Settlement updates that
+record and keeps it for replay checks. Saving a provider request ID adds
+index entries. Estimate capacity from the number of reservations across
+all clients, including retries that create new attempts.
+
+Measure memory growth with representative traffic. Include earlier months
+you still retain, the append-only log on disk and room for background
+rewrites. Use a durable primary with eviction disabled and no expiry on
+ledger keys. Alert before memory or disk space runs out. A failed write can
+block a new call or leave an existing hold pending. Restore capacity before
+[reconciling holds](guide.md#recover-a-pending-spend-reservation).
+Never delete or re-provision an active ledger to make room.
+
+After the UTC month ends, drain its requests, back up the ledger and
+reconcile outstanding holds. With the same primary and namespace configured,
+seal the closed month before archiving it.
+
+```sh
+python -m forgebench_gateway.gateway_core.valkey_policy seal --namespace NAME --month YYYY-MM
+```
+
+Sealing requires zero pending holds. It leaves the hash in place.

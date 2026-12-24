@@ -108,20 +108,30 @@ The Python implementation must still work on its own.
 
 Use a new version for each archive. Set the same version in
 [the gateway](pyproject.toml) and [the optional accelerator](gateway_accel/pyproject.toml).
-After reviewing and committing the release, run these commands from the
-repository root with Python 3.12 or 3.13.
+Check out the reviewed commit on the remote default branch or a retained
+release branch. If the change was squash-merged, use the resulting commit.
+Run these commands from the repository root with Python 3.12 or 3.13.
 
 ```sh
-commit="$(git rev-parse HEAD)"
-version="$(git show "$commit:pyproject.toml" | python -c 'import sys,tomllib; print(tomllib.loads(sys.stdin.read())["project"]["version"])')"
-prefix="forgebench-gateway-$version"
-git archive --format=zip --prefix="$prefix/" -o "$prefix.zip" "$commit"
-shasum -a 256 "$prefix.zip"
+(
+  set -eu
+  commit="$(git rev-parse HEAD)"
+  version="$(git show "$commit:pyproject.toml" | python -c 'import sys,tomllib; print(tomllib.loads(sys.stdin.read())["project"]["version"])')"
+  prefix="forgebench-gateway-$version"
+  mkdir "$prefix"
+  git archive --format=zip --prefix="$prefix/" -o "$prefix/$prefix.zip" "$commit"
+  cd "$prefix"
+  shasum -a 256 "$prefix.zip" > SHA256SUMS
+  shasum -a 256 -c SHA256SUMS
+  echo "$commit"
+)
 ```
 
-Keep the ZIP, its checksum and the full commit ID together. Hosts can then
-verify the exact archive they receive. Recreating the ZIP with another Git
-version or using a generated download can change its checksum.
+Attach the ZIP and `SHA256SUMS` from the new directory to the draft
+GitHub release. Record the full commit ID in the release notes.
+A host needs the original ZIP to verify the import. Regenerating it with
+another Git version or using an automatic source download can change the
+checksum.
 
 ## Before opening a pull request
 
