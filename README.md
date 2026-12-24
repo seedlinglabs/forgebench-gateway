@@ -33,17 +33,32 @@ with the provider key it keeps on the server.
 
 ## Performance
 
-| Synthetic workload | Load | p90 latency |
-| --- | --- | --- |
-| 513 B Chat request, 359 B reply | 5,000 requests/s on four cores | 0.64–0.66 ms for the full response |
-| 66 kB Chat request, 359 B reply | 500 requests/s on four cores | 0.93–0.96 ms for the full response |
-| 513 B Chat request, 10.5 kB reply | 5,000 requests/s on four cores | 1.15–1.38 ms for the full response |
-| 338 kB conversation, 18 tools, 150 streamed tokens | 300 clients with four shared budget limits | 12.17–12.68 ms to first body after subtracting the mock delay |
+### Local Chat · 5,000 requests/s on four vCPUs
 
-The buffered tests used a local mock with shared budgets off. The streaming
-test used eight workers and a mock in another availability zone. Its raw
-p90 was 414–416 ms, including 402–403 ms of simulated provider delay.
-[See the test data, timing and results](docs/benchmarks.md).
+All **3,000,000 requests** succeeded in ten minutes. The client measured
+the full response, including the local mock. Each request was about 514 bytes
+and each reply was about 359 bytes. Shared budgets were off.
+
+| Duration | p50 | p90 | p99 |
+| --- | ---: | ---: | ---: |
+| 10 minutes | 0.53 ms | 4.65 ms | 25.86 ms |
+| 2 minutes, two runs | 0.44 ms | 0.635–0.661 ms | 0.97–1.13 ms |
+
+### Streaming across availability zones · 49.3 requests/s
+
+The gateway and mock ran in different availability zones in the same AWS
+region. Across 300 clients, each request sent a 338 kB conversation with
+18 tools and received 150 streamed tokens.
+Each request checked four shared budgets. The rate reflects the clients’
+pauses between streams.
+
+| API | First body p90 | Fixed mock delay | p90 excluding that delay |
+| --- | ---: | ---: | ---: |
+| Messages | 415.68 ms | 403 ms | 12.68 ms |
+| Chat Completions | 414.17 ms | 402 ms | 12.17 ms |
+
+The streaming timer starts at the gateway and includes cross-zone network time.
+[See the workloads, percentiles and measurement method](docs/benchmarks.md).
 
 ## Try it offline
 
