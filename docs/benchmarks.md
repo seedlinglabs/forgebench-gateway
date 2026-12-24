@@ -144,9 +144,10 @@ and adds uvloop and httptools. The `forgebench-gateway` command starts a
 single process with HTTPX and standard-library JSON by default. These
 numbers apply to the four-worker configuration.
 
-- One ARM64 Linux VM with eight vCPUs and 8 GiB configured. The benchmark
-  [launcher](../benchmarks/run) sets a 5,200 MiB container limit shared
-  by all processes, with swap disabled and a limit of 384 tasks.
+- One ARM64 Linux VM on an Apple M4 Pro with eight vCPUs and 8 GiB
+  assigned to the VM. The benchmark [launcher](../benchmarks/run) sets a
+  5,200 MiB container limit shared by all processes, with swap disabled
+  and a limit of 384 tasks.
 - Four Uvicorn workers on CPUs 0–3, client on 6–7, mock on 4–5. The policy
   runs reserve CPU 5 for Valkey and use CPU 4 for the mock in every mode.
   Valkey 8.1.13 ran with 512 MiB, no eviction and persistence off for the
@@ -155,6 +156,7 @@ numbers apply to the four-worker configuration.
   aiohttp 3.14.5 and msgspec 0.23.0. One provider attempt, 75-second
   keep-alive and no access logging. Rate limits, concurrency caps, tool
   allowlists, PII scanning, trace redaction and telemetry export were off.
+  These standalone runs exclude hosted audit writes and control-plane sync.
 - [Maxim’s load generator and mock](https://github.com/maximhq/bifrost-benchmarking/tree/73e08b3d117807be10b6a825da53f9fe987ec3dc)
   with Go 1.25.14 and Vegeta 12.12.0. The [build](../benchmarks/Dockerfile)
   adds the bearer header and reports p90, p95 and body sizes. The upstream
@@ -183,10 +185,15 @@ columns are in milliseconds.
 | 3 · cross-zone | Messages | 34.38 | 19,940 | 414.956 | **14.956** |
 | 3 · cross-zone | Chat | 14.97 | 8,680 | 413.411 | **13.411** |
 
-All nodes were in one AWS region (Mumbai). Eight workers ran on two ARM
-nodes. The load generator stayed put. We moved the mock to a different
-host in the gateway's availability zone for run 2, then back across zones
-for run 3. Host scheduling and load may also contribute to the difference.
+All nodes were in one AWS region (Mumbai). Eight workers on two ARM nodes
+used aiohttp and msgspec. The load generator stayed put. We moved the mock
+to another host in the gateway's availability zone for run 2, then back
+across zones for run 3. Host scheduling and load may also contribute to
+the difference.
+
+Valkey ran on a separate node with a 250 MiB memory limit and persistence
+off. The run summaries omit the instance types and Valkey's availability
+zone. No hosted audit writer or control-plane synchronization ran.
 
 Each run used 300 clients on one team. Each client finished a stream,
 waited a random one to five seconds and sent the next request. Combined

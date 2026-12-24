@@ -34,23 +34,23 @@ with the provider key it keeps on the server.
 
 ## Benchmarks
 
-**5,000 requests/s with four shared budgets.** On four gateway vCPUs,
-short Chat requests took **3.44–4.04 ms p90** for the full response.
-Three 90-second runs used one SQLite client key and four Valkey spending
-limits. All 1,350,000 requests returned HTTP 200 and all balances
-reconciled. The mock ran on the same machine with no added delay. Valkey
-persistence was off.
+**Short Chat at 5,000 requests/s.** With one SQLite client key and four
+shared Valkey budgets, full responses took **3.44–4.04 ms p90**. Across
+three 90-second runs all 1,350,000 calls succeeded and balances reconciled.
+With a shared token on the same input, p90 was **0.57–0.62 ms**.
 
-With a shared token and budgets off, a ten-minute run at the same rate
-measured **0.583 ms p90**. Both tests used the optional transport and
-JSON libraries. [See the payloads, p99 and commands](docs/benchmarks.md).
+RC3 used four gateway vCPUs in an ARM64 Linux VM on an Apple M4 Pro.
+The mock ran locally with no added delay. Valkey persistence was off.
+A separate ten-minute run with the original prompt settings and budgets
+off measured **0.583 ms p90**. [See payloads, p99 and commands](docs/benchmarks.md).
 
-**Streaming a 338 kB conversation.** At 49–50 requests/s with four shared
-limits, time to first body at the gateway included a 400 ms mock delay.
-After subtracting that delay, p90 was **10.99 ms for Messages and 9.88 ms
-for Chat** with the mock in the same availability zone. Across zones in
-the same region, p90 was **14.96–14.97 ms and 13.41 ms**, respectively.
-[See the distributed setup](docs/benchmarks.md#streaming-with-shared-budgets).
+**Streaming a 338 kB conversation at 49–50 requests/s.** In an AWS test
+of RC2 with four shared limits, first body at the gateway included a
+400 ms mock delay. After subtracting that delay, p90 was **10.99 ms for
+Messages and 9.88 ms for Chat** with the mock in the same availability
+zone. Across zones in the same region, it was **14.96–14.97 ms and
+13.41 ms**, respectively. These standalone tests exclude hosted auditing
+and control-plane synchronization. [See the distributed setup](docs/benchmarks.md#streaming-with-shared-budgets).
 
 ## Try it offline
 
