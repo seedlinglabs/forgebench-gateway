@@ -270,7 +270,11 @@ def _replayable(target, path, body):
         messages = body["messages"]
         if not any(message.get("role") == "assistant" for message in messages):
             return body
-        return {**body, "messages": [replay_message(message) for message in messages]}
+        direct_openai = target.family == "openai"
+        return {
+            **body,
+            "messages": [replay_message(m, direct_openai=direct_openai) for m in messages],
+        }
     if target.family not in ("openai", "azure") or path != PATH_RESPONSES:
         return body
     # Azure takes plain input items without output status or annotations.

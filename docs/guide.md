@@ -85,7 +85,7 @@ When installing a wheel, use the wheel path with the extra names in brackets.
 For example, from the directory that contains the downloaded wheel, run
 
 ```sh
-python -m pip install "./forgebench_gateway-1.0.0rc3-py3-none-any.whl[metrics,valkey]"
+python -m pip install "./forgebench_gateway-1.0.0rc4-py3-none-any.whl[metrics,valkey]"
 ```
 
 For each `requirements-NAME.txt` below, the matching wheel extra is `NAME`.
@@ -611,7 +611,11 @@ another provider that supports the same content.
 
 The gateway drops unset SDK fields, empty `annotations` and parsed copies
 from assistant messages. It keeps the original text and argument strings.
-`openai_compatible/` aliases receive messages unchanged.
+On direct `openai/` Chat routes it also drops an assistant's
+`provider_specific_fields` if the value is `{}` or `{"refusal": null}`.
+Older proxies can add these to plain text replies. Other metadata still
+has to meet the target model's requirements. `openai_compatible/` aliases
+receive messages unchanged.
 
 For native Chat aliases, the gateway treats a top-level `null` for an optional
 SDK field such as `temperature`, `max_tokens` or `stream` as omitted. It leaves

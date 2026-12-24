@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "forgebench-gateway"
-version = "1.0.0rc3"
-description = "Standalone LLM gateway for Python processes and local HTTP services"
+version = "1.0.0rc4"
+description = "Self-hosted AI gateway with model routing, client permissions and shared spending limits"
 readme = "README.md"
 requires-python = ">=3.12,<3.14"
 classifiers = ["Private :: Do Not Upload"]

@@ -5,8 +5,10 @@ $5 daily budget and a $50 monthly budget. Its team has $20 a day and $100
 a month. The estimated cost of each call must fit all four limits. The client
 can also read its own balance.
 
-The gateway reads the rules from JSON at startup. It keeps keys and spend in
-separate SQLite files.
+The standalone gateway reads its limits from the JSON policy at startup.
+Changing a budget in the ForgeBench console does not update this file.
+A grant publisher can refresh key permissions while the gateway runs.
+In this example, keys and spend live in separate SQLite files.
 
 ## Create a client and ledger
 

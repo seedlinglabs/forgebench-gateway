@@ -30,7 +30,9 @@ with the provider key it keeps on the server.
 - **Limit tools by model alias.** Choose the function names each alias accepts.
 - **Choose how to deploy.** Run the HTTP service or [embed the ASGI app](docs/guide.md#call-from-python).
   On one host, store keys and spend in SQLite. Across hosts, share spend
-  through Valkey and [connect your own grant publisher](docs/guide.md#accept-grants-from-a-trusted-publisher).
+  through Valkey. [Your grant publisher](docs/guide.md#accept-grants-from-a-trusted-publisher)
+  can update key permissions while the gateway runs. Set budgets in the
+  policy file.
 
 ## Benchmarks
 
@@ -54,14 +56,15 @@ the median p90 across three runs per setting was **3.16 ms** with persistence
 off, **3.58 ms** with the append-only file synced every second and **9.41 ms**
 with it synced on every write. [See disk setup and restart checks](docs/benchmarks.md#valkey-persistence).
 
-**Streaming a 338 kB conversation at 49–50 requests/s.** An AWS test
-of RC2 used 300 clients on one team, with daily and monthly limits for
-each client and the team. We timed the first nonempty response body
-at the gateway. After subtracting the 400 ms mock delay, p90 was
+**Streaming a 338 kB conversation at 49–50 requests/s.** We tested
+standalone RC2 on AWS with 300 clients on one team. The gateway checked
+daily and monthly limits for each client and the team. We timed the first
+nonempty response body at the gateway. After subtracting the 400 ms mock
+delay, p90 was
 **10.99 ms for Messages and 9.88 ms for Chat** with the mock in the same
 availability zone. Across zones in the same region, p90 was **14.96–14.97 ms
-for Messages and 13.41 ms for Chat**. These standalone tests exclude hosted auditing
-and control-plane synchronization. [See the distributed setup](docs/benchmarks.md#streaming-with-shared-budgets).
+for Messages and 13.41 ms for Chat**. The ForgeBench control plane was
+outside the request path. [See the distributed setup](docs/benchmarks.md#streaming-with-shared-budgets).
 
 ## Try it offline
 
@@ -88,8 +91,10 @@ Streamed reply Echo from gpt-4o-mini: Say hello.
 
 Set `OPENAI_API_KEY` in the server environment. The example maps `chat` to
 one upstream model and creates a separate shared token for development.
-For per-client keys, start with the [budget walkthrough](docs/budgets.md)
-instead.
+A shared token has no per-client limits. Changing the base URL does not
+import keys, limits or prior spend. If you need those controls, configure
+[a client policy](docs/budgets.md) and reconcile balances before switching
+traffic.
 
 ```sh
 export FORGEBENCH_GATEWAY_MODELS='{"chat":"openai/gpt-4o-mini"}'

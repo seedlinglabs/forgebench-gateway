@@ -222,7 +222,7 @@ def _replay_call(call: Any, position: int) -> Any:
     return sent
 
 
-def replay_message(message: dict[str, Any]) -> dict[str, Any]:
+def replay_message(message: dict[str, Any], *, direct_openai: bool = False) -> dict[str, Any]:
     """Reuse an SDK assistant reply without sending its parsed copies or unset fields."""
     if message.get("role") != "assistant":
         return message
@@ -230,6 +230,10 @@ def replay_message(message: dict[str, Any]) -> dict[str, Any]:
         k: v for k, v in message.items()
         if k != "parsed" and not (k in _SDK_NULLS and v is None) and not (k == "annotations" and v == [])
     }
+    if direct_openai and "provider_specific_fields" in sent:
+        # Older proxies wrap an unset refusal even on plain text replies.
+        if sent["provider_specific_fields"] in ({}, {"refusal": None}):
+            del sent["provider_specific_fields"]
     if isinstance(calls := sent.get("tool_calls"), list):
         sent["tool_calls"] = [_replay_call(call, i) for i, call in enumerate(calls)]
     return sent

@@ -12,7 +12,12 @@ from forgebench_gateway.standalone_demo import SETTINGS, reply
 class GatewayTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.sent = []
-        app = create_app(environ=SETTINGS, mock_provider=self.provider)
+        models = json.loads(SETTINGS["FORGEBENCH_GATEWAY_MODELS"])
+        models["search"] = "openai/gpt-5-search-api"
+        app = create_app(
+            environ={**SETTINGS, "FORGEBENCH_GATEWAY_MODELS": json.dumps(models)},
+            mock_provider=self.provider,
+        )
         await self.enterAsyncContext(app.router.lifespan_context(app))
         self.client = await self.enterAsyncContext(
             httpx.AsyncClient(
@@ -46,6 +51,26 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("set-cookie", response.headers)
         self.assertEqual(len(self.sent), 2)
         self.assertNotIn("cookie", self.sent[1].headers)
+
+    async def test_search_replays_plain_text_from_a_proxy(self):
+        assistant = {"role": "assistant", "content": "Hello"}
+        user = self.chat["messages"][0]
+        for fields in ({}, {"refusal": None}, {"refusal": "Declined"}):
+            with self.subTest(fields=fields):
+                self.sent.clear()
+                history = [user, {**assistant, "provider_specific_fields": fields}, user]
+                response = await self.client.post(
+                    "/v1/chat/completions",
+                    headers={"Authorization": "Bearer " + SETTINGS["FORGEBENCH_GATEWAY_TOKEN"]},
+                    json={"model": "search", "messages": history},
+                )
+                if fields.get("refusal"):
+                    self.assertEqual(response.status_code, 400)
+                    self.assertEqual(self.sent, [])
+                else:
+                    self.assertEqual(response.status_code, 200)
+                    (request,) = self.sent
+                    self.assertEqual(json.loads(request.content)["messages"], [user, assistant, user])
 
     async def test_stream_resolves_alias_and_uses_provider_credentials(self):
         response = await self.client.post(
