@@ -1,0 +1,2 @@
+# Optional offline Chat token counter. No network access at startup or during counting.
+tiktoken==0.12.0

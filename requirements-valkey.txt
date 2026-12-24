@@ -1,0 +1,2 @@
+# Optional shared spend primary for standalone file policies
+redis==5.2.1

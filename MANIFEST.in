@@ -1,0 +1,5 @@
+include CONTRIBUTING.md THIRD_PARTY_NOTICES.md
+include docs/clients.md docs/guide.md docs/providers.md
+include gateway_accel/char_counts.c gateway_accel/pyproject.toml
+include requirements-test.txt
+recursive-include tests *.py

@@ -1,0 +1,387 @@
+{
+  "litellm_tag": "v1.105.1",
+  "providers": {
+    "anthropic": {
+      "claude-fable-5": {
+        "mode": "chat"
+      },
+      "claude-fable-5-1": {
+        "mode": "chat"
+      },
+      "claude-haiku-4-5": {
+        "mode": "chat"
+      },
+      "claude-haiku-4-5-20251001": {
+        "mode": "chat"
+      },
+      "claude-opus-4-5": {
+        "mode": "chat"
+      },
+      "claude-opus-4-5-20251101": {
+        "mode": "chat"
+      },
+      "claude-opus-4-6": {
+        "mode": "chat"
+      },
+      "claude-opus-4-7": {
+        "mode": "chat"
+      },
+      "claude-opus-4-8": {
+        "mode": "chat"
+      },
+      "claude-opus-5": {
+        "mode": "chat"
+      },
+      "claude-opus-5-5": {
+        "mode": "chat"
+      },
+      "claude-sonnet-4-5": {
+        "mode": "chat"
+      },
+      "claude-sonnet-4-5-20250929": {
+        "mode": "chat"
+      },
+      "claude-sonnet-4-6": {
+        "mode": "chat"
+      },
+      "claude-sonnet-5": {
+        "mode": "chat"
+      },
+      "claude-sonnet-5-5": {
+        "mode": "chat"
+      }
+    },
+    "gemini": {
+      "deep-research-max-preview-04-2026": {
+        "mode": "chat"
+      },
+      "deep-research-preview-04-2026": {
+        "mode": "chat"
+      },
+      "deep-research-pro-preview-12-2025": {
+        "mode": "chat"
+      },
+      "gemini-2.5-flash": {
+        "mode": "chat"
+      },
+      "gemini-2.5-flash-lite": {
+        "mode": "chat"
+      },
+      "gemini-2.5-flash-preview-tts": {
+        "mode": "audio_speech"
+      },
+      "gemini-2.5-pro": {
+        "mode": "chat"
+      },
+      "gemini-3-flash-preview": {
+        "mode": "chat"
+      },
+      "gemini-3.1-flash-lite": {
+        "mode": "chat"
+      },
+      "gemini-3.1-pro-preview": {
+        "mode": "chat"
+      },
+      "gemini-3.1-pro-preview-customtools": {
+        "mode": "chat"
+      },
+      "gemini-3.5-flash": {
+        "mode": "chat"
+      },
+      "gemini-3.5-flash-lite": {
+        "mode": "chat"
+      },
+      "gemini-3.5-transcribe": {
+        "mode": "audio_transcription"
+      },
+      "gemini-3.6-flash": {
+        "mode": "chat"
+      },
+      "gemini-3.7-flash": {
+        "mode": "chat"
+      },
+      "gemini-3.8-flash": {
+        "mode": "chat"
+      },
+      "gemini-flash-latest": {
+        "mode": "chat"
+      },
+      "gemini-flash-lite-latest": {
+        "mode": "chat"
+      },
+      "gemini-gemma-2-27b-it": {
+        "mode": "chat"
+      },
+      "gemini-gemma-2-9b-it": {
+        "mode": "chat"
+      },
+      "gemini-omni-1.1-flash": {
+        "mode": "chat"
+      },
+      "gemini-pro-latest": {
+        "mode": "chat"
+      },
+      "gemini-robotics-er-2-preview": {
+        "mode": "chat"
+      },
+      "gemini-robotics-er-2-streaming-preview": {
+        "mode": "chat"
+      }
+    },
+    "openai": {
+      "chat-latest": {
+        "mode": "chat"
+      },
+      "daybreak-blue-latest": {
+        "mode": "chat"
+      },
+      "daybreak-red-latest": {
+        "mode": "chat"
+      },
+      "gpt-4.1": {
+        "mode": "chat"
+      },
+      "gpt-4.1-2025-04-14": {
+        "mode": "chat"
+      },
+      "gpt-4.1-mini": {
+        "mode": "chat"
+      },
+      "gpt-4.1-mini-2025-04-14": {
+        "mode": "chat"
+      },
+      "gpt-4.1-nano": {
+        "mode": "chat"
+      },
+      "gpt-4o": {
+        "mode": "chat"
+      },
+      "gpt-4o-2024-08-06": {
+        "mode": "chat"
+      },
+      "gpt-4o-2024-11-20": {
+        "mode": "chat"
+      },
+      "gpt-4o-audio-preview-2024-12-17": {
+        "mode": "chat"
+      },
+      "gpt-4o-audio-preview-2025-06-03": {
+        "mode": "chat"
+      },
+      "gpt-4o-mini": {
+        "mode": "chat"
+      },
+      "gpt-4o-mini-2024-07-18": {
+        "mode": "chat"
+      },
+      "gpt-4o-mini-audio-preview-2024-12-17": {
+        "mode": "chat"
+      },
+      "gpt-4o-mini-search-preview": {
+        "mode": "chat"
+      },
+      "gpt-4o-mini-transcribe": {
+        "mode": "audio_transcription"
+      },
+      "gpt-4o-mini-transcribe-2025-03-20": {
+        "mode": "audio_transcription"
+      },
+      "gpt-4o-mini-transcribe-2025-12-15": {
+        "mode": "audio_transcription"
+      },
+      "gpt-4o-mini-tts": {
+        "mode": "audio_speech"
+      },
+      "gpt-4o-search-preview": {
+        "mode": "chat"
+      },
+      "gpt-4o-transcribe": {
+        "mode": "audio_transcription"
+      },
+      "gpt-4o-transcribe-diarize": {
+        "mode": "audio_transcription"
+      },
+      "gpt-5": {
+        "mode": "chat"
+      },
+      "gpt-5-2025-08-07": {
+        "mode": "chat"
+      },
+      "gpt-5-mini": {
+        "mode": "chat"
+      },
+      "gpt-5-mini-2025-08-07": {
+        "mode": "chat"
+      },
+      "gpt-5-nano": {
+        "mode": "chat"
+      },
+      "gpt-5-nano-2025-08-07": {
+        "mode": "chat"
+      },
+      "gpt-5-pro": {
+        "mode": "responses"
+      },
+      "gpt-5-pro-2025-10-06": {
+        "mode": "responses"
+      },
+      "gpt-5-search-api": {
+        "mode": "chat"
+      },
+      "gpt-5-search-api-2025-10-14": {
+        "mode": "chat"
+      },
+      "gpt-5.1": {
+        "mode": "chat"
+      },
+      "gpt-5.1-2025-11-13": {
+        "mode": "chat"
+      },
+      "gpt-5.2": {
+        "mode": "chat"
+      },
+      "gpt-5.2-2025-12-11": {
+        "mode": "chat"
+      },
+      "gpt-5.2-pro": {
+        "mode": "responses"
+      },
+      "gpt-5.2-pro-2025-12-11": {
+        "mode": "responses"
+      },
+      "gpt-5.3-codex": {
+        "mode": "responses"
+      },
+      "gpt-5.4": {
+        "mode": "chat"
+      },
+      "gpt-5.4-2026-03-05": {
+        "mode": "chat"
+      },
+      "gpt-5.4-mini": {
+        "mode": "chat"
+      },
+      "gpt-5.4-mini-2026-03-17": {
+        "mode": "chat"
+      },
+      "gpt-5.4-nano": {
+        "mode": "chat"
+      },
+      "gpt-5.4-nano-2026-03-17": {
+        "mode": "chat"
+      },
+      "gpt-5.4-pro": {
+        "mode": "responses"
+      },
+      "gpt-5.4-pro-2026-03-05": {
+        "mode": "responses"
+      },
+      "gpt-5.5": {
+        "mode": "chat"
+      },
+      "gpt-5.5-2026-04-23": {
+        "mode": "chat"
+      },
+      "gpt-5.5-cyber": {
+        "mode": "chat"
+      },
+      "gpt-5.5-pro": {
+        "mode": "responses"
+      },
+      "gpt-5.5-pro-2026-04-23": {
+        "mode": "responses"
+      },
+      "gpt-5.6": {
+        "mode": "chat"
+      },
+      "gpt-5.6-cyber": {
+        "mode": "chat"
+      },
+      "gpt-5.6-luna": {
+        "mode": "chat"
+      },
+      "gpt-5.6-sol": {
+        "mode": "chat"
+      },
+      "gpt-5.6-terra": {
+        "mode": "chat"
+      },
+      "gpt-6-astra": {
+        "mode": "chat"
+      },
+      "gpt-6-luna": {
+        "mode": "chat"
+      },
+      "gpt-6-sol": {
+        "mode": "chat"
+      },
+      "gpt-6.1-sol": {
+        "mode": "chat"
+      },
+      "gpt-audio": {
+        "mode": "chat"
+      },
+      "gpt-audio-1.5": {
+        "mode": "chat"
+      },
+      "gpt-audio-2025-08-28": {
+        "mode": "chat"
+      },
+      "gpt-audio-mini": {
+        "mode": "chat"
+      },
+      "gpt-audio-mini-2025-12-15": {
+        "mode": "chat"
+      },
+      "gpt-daybreak-blue-latest": {
+        "mode": "responses"
+      },
+      "gpt-daybreak-red-latest": {
+        "mode": "responses"
+      },
+      "gpt-live-transcribe": {
+        "mode": "audio_transcription"
+      },
+      "gpt-realtime-whisper": {
+        "mode": "audio_transcription"
+      },
+      "gpt-rosalind-research": {
+        "mode": "chat"
+      },
+      "gpt-transcribe": {
+        "mode": "audio_transcription"
+      },
+      "o3": {
+        "mode": "chat"
+      },
+      "o3-2025-04-16": {
+        "mode": "chat"
+      },
+      "o3-pro": {
+        "mode": "responses"
+      },
+      "o3-pro-2025-06-10": {
+        "mode": "responses"
+      },
+      "o4-mini": {
+        "mode": "chat"
+      },
+      "tts-1": {
+        "mode": "audio_speech"
+      },
+      "tts-1-1106": {
+        "mode": "audio_speech"
+      },
+      "tts-1-hd": {
+        "mode": "audio_speech"
+      },
+      "tts-1-hd-1106": {
+        "mode": "audio_speech"
+      },
+      "whisper-1": {
+        "mode": "audio_transcription"
+      }
+    }
+  },
+  "source": "https://raw.githubusercontent.com/BerriAI/litellm/v1.105.1/model_prices_and_context_window.json"
+}

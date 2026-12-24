@@ -1,0 +1,324 @@
+"""Opt-in standalone token pricing for text inference.
+
+Use the same integer monetary unit for every store and rate. TextRates
+assumes flat input and output prices. MessagesRates distinguishes native
+Anthropic cache reads and writes. OpenAIChatRates and
+OpenAIResponsesRates price cached input on their respective endpoints.
+Separate tool and media charges are excluded. Actual spend can exceed
+reservations. Reconcile pending holds offline.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+from .budget import BudgetStore, Hold, _amount, budget_admit
+from .errors import GatewayError, LimitExceeded
+from .results import PATH_MESSAGES, PATH_RESPONSES, PATH_RESPONSES_COMPACT
+
+if TYPE_CHECKING:
+    from ..providers.execution import Call, Finish, Outcome
+
+
+@dataclass(frozen=True, slots=True)
+class TextRates:
+    input_per_token: int
+    output_per_token: int
+    reserve_max_output: bool = field(default=False, kw_only=True, compare=False)
+
+    def __post_init__(self) -> None:
+        _amount(self.input_per_token)
+        _amount(self.output_per_token)
+        if type(self.reserve_max_output) is not bool:
+            raise ValueError("Expected a boolean for reserve_max_output")
+
+    def cost(self, prompt: int, completion: int) -> int:
+        _amount(prompt)
+        _amount(completion)
+        return prompt * self.input_per_token + completion * self.output_per_token
+
+
+@dataclass(frozen=True, slots=True)
+class MessagesRates:
+    """Per-token Anthropic Messages prices. Short writes last 5m, long writes 1h."""
+
+    normal: int
+    read: int
+    short: int
+    long: int
+    output: int
+
+    def __post_init__(self) -> None:
+        for n in (self.normal, self.read, self.short, self.long, self.output):
+            _amount(n)
+
+    def cost(self, prompt: int, completion: int) -> int:
+        """Reserve at the most expensive input rate until cache usage is known."""
+        _amount(prompt)
+        _amount(completion)
+        return (
+            prompt * max(self.normal, self.read, self.short, self.long)
+            + completion * self.output
+        )
+
+    def settle(
+        self, usage: dict, prompt: int, completion: int, evidence: dict | None
+    ) -> int | None:
+        read = usage.get("cache_read_input_tokens", 0)
+        writes = usage.get("cache_creation_input_tokens", 0)
+        if any(type(n) is not int or n < 0 for n in (read, writes)):
+            return None
+        normal = prompt - read - writes
+        if normal < 0 or not isinstance(evidence, dict):
+            return None
+        five, hour = "ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens"
+        if "cache_creation" in evidence:
+            mix = evidence["cache_creation"]
+            if not isinstance(mix, dict) or mix.keys() - {five, hour}:
+                return None
+            short, long = mix.get(five, 0), mix.get(hour, 0)
+            if any(type(n) is not int or n < 0 for n in (short, long)):
+                return None
+            if short + long != writes:
+                return None
+        elif writes and self.short != self.long:
+            return None
+        else:
+            short, long = writes, 0
+        return (
+            normal * self.normal
+            + read * self.read
+            + short * self.short
+            + long * self.long
+            + completion * self.output
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class _OpenAITextRates:
+    normal: int
+    read: int
+    output: int
+
+    def __post_init__(self) -> None:
+        for n in (self.normal, self.read, self.output):
+            _amount(n)
+
+    def cost(self, prompt: int, completion: int) -> int:
+        _amount(prompt)
+        _amount(completion)
+        return prompt * max(self.normal, self.read) + completion * self.output
+
+    def _charge(self, prompt: int, completion: int, read: object, reasoning: object) -> int | None:
+        if type(read) is not int or not 0 <= read <= prompt:
+            return None
+        # Reasoning is already included in the output count.
+        if type(reasoning) is not int or not 0 <= reasoning <= completion:
+            return None
+        return (prompt - read) * self.normal + read * self.read + completion * self.output
+
+
+@dataclass(frozen=True, slots=True)
+class OpenAIChatRates(_OpenAITextRates):
+    """Native OpenAI Chat text only. Missing cache counts leave the hold pending."""
+
+    def settle(self, usage: dict, prompt: int, completion: int) -> int | None:
+        inputs = usage.get("prompt_tokens_details")
+        outputs = usage.get("completion_tokens_details", {})
+        if not isinstance(inputs, dict) or not isinstance(outputs, dict):
+            return None
+        for details in (inputs, outputs):
+            audio = details.get("audio_tokens", 0)
+            if type(audio) is not int or audio != 0:
+                return None
+        return self._charge(
+            prompt, completion, inputs.get("cached_tokens"), outputs.get("reasoning_tokens", 0)
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class OpenAIResponsesRates(_OpenAITextRates):
+    """Native OpenAI Responses and compaction text only. Require a witnessed cache count."""
+
+    def settle(self, evidence: dict | None, prompt: int, completion: int) -> int | None:
+        if not isinstance(evidence, dict):
+            return None
+        return self._charge(
+            prompt, completion, evidence.get("cached_tokens"), evidence.get("reasoning_tokens", 0)
+        )
+
+
+_Rate = TextRates | MessagesRates | OpenAIChatRates | OpenAIResponsesRates
+
+
+@dataclass(frozen=True, slots=True)
+class PricedTextFinish:
+    """Settlement for a reservation made against an exact text catalog price."""
+
+    finish: Finish
+
+    async def __call__(self, outcome: Outcome) -> None:
+        await self.finish(outcome)
+
+
+def scoped_text_budget_admit(
+    stores: Mapping[str, BudgetStore],
+    rates: Mapping[tuple[str, str], _Rate],
+    attempt_id: Callable[[Call], str],
+) -> Callable[[str, Call], Awaitable[Finish]]:
+    """Pass to create_app(client_admit=...). Supply a stable opaque ID per send.
+
+    Keys are exact (provider, upstream_model) pairs. Build a new hook to
+    change rates so outstanding attempts settle at their original prices.
+    """
+    prices = dict(rates)
+    if any(not isinstance(rate, _Rate) for rate in prices.values()):
+        raise ValueError("Expected explicit text rates")
+
+    def lookup(client_id: str, call: Call) -> _Rate | None:
+        return prices.get((call.provider, call.upstream_model))
+
+    return _text_admit(stores, lookup, attempt_id)
+
+
+def client_text_budget_admit(
+    stores: Mapping[str, BudgetStore],
+    rates: Mapping[tuple[str, str, str], _Rate],
+    attempt_id: Callable[[Call], str],
+) -> Callable[[str, Call], Awaitable[Finish]]:
+    """Pass as client_admit with a distinct store per client and period.
+
+    Supply exact (client_id, provider, upstream_model) triples only. Missing
+    prices deny admission. Rebuild the hook to change the catalog.
+    """
+    prices = dict(rates)
+    for key, rate in prices.items():
+        if (
+            not isinstance(key, tuple)
+            or len(key) != 3
+            or any(type(part) is not str or not part.strip() for part in key)
+        ):
+            raise ValueError("Expected client, provider and upstream model")
+        if not isinstance(rate, _Rate):
+            raise ValueError("Expected explicit text rates")  # noqa: TRY004 - catalog validation API
+
+    def lookup(client_id: str, call: Call) -> _Rate | None:
+        return prices.get((client_id, call.provider, call.upstream_model))
+
+    return _text_admit(stores, lookup, attempt_id)
+
+
+def client_endpoint_text_budget_admit(
+    stores: Mapping[str, BudgetStore],
+    rates: Mapping[tuple[str, str, str, str], _Rate],
+    attempt_id: Callable[[Call], str],
+) -> Callable[[str, Call], Awaitable[Finish]]:
+    """Pass as client_admit with a distinct store per client and period.
+
+    Supply exact (client_id, path, provider, upstream_model) keys only. Missing
+    prices deny admission. Rebuild the hook to change the catalog.
+    """
+    prices = dict(rates)
+    for key, rate in prices.items():
+        if (
+            not isinstance(key, tuple)
+            or len(key) != 4
+            or any(type(part) is not str or not part.strip() for part in key)
+        ):
+            raise ValueError("Expected client, path, provider and upstream model")
+        if not isinstance(rate, _Rate):
+            raise ValueError("Expected explicit text rates")  # noqa: TRY004 - catalog validation API
+
+    def lookup(client_id: str, call: Call) -> _Rate | None:
+        return prices.get((client_id, call.path, call.provider, call.upstream_model))
+
+    return _text_admit(stores, lookup, attempt_id)
+
+
+def _text_admit(
+    stores: Mapping[str, BudgetStore],
+    lookup: Callable[[str, Call], _Rate | None],
+    attempt_id: Callable[[Call], str],
+) -> Callable[[str, Call], Awaitable[Finish]]:
+    async def admit(client_id: str, call: Call) -> Finish:
+        store = stores.get(client_id)
+        if store is None:
+            raise GatewayError(403, "Gateway budget unavailable")
+        rate = lookup(client_id, call)
+        if rate is None:
+            raise GatewayError(503, "Text pricing unavailable")
+
+        def quote(call: Call) -> Hold:
+            if isinstance(rate, MessagesRates) and (
+                call.path != PATH_MESSAGES or call.provider != "anthropic"
+            ):
+                raise GatewayError(503, "Text pricing unavailable")
+            if isinstance(rate, OpenAIChatRates) and (
+                call.path != "/v1/chat/completions" or call.provider != "openai"
+            ):
+                raise GatewayError(503, "Text pricing unavailable")
+            if isinstance(rate, OpenAIResponsesRates) and (
+                call.path not in (PATH_RESPONSES, PATH_RESPONSES_COMPACT) or call.provider != "openai"
+            ):
+                raise GatewayError(503, "Text pricing unavailable")
+            bound = call.prompt_bound
+            if (
+                call.path not in (
+                    "/v1/chat/completions", PATH_MESSAGES, PATH_RESPONSES, PATH_RESPONSES_COMPACT,
+                )
+                or bound.unbounded
+                or bound.images
+                or bound.pdf_pages
+                or bound.audio_seconds
+                or bound.audio_tokens
+                or bound.audio_out
+            ):
+                raise GatewayError(503, "Text pricing unavailable")
+            reserve_max = isinstance(rate, TextRates) and rate.reserve_max_output
+            completion = call.requested_output_tokens if reserve_max else call.estimated_completion_tokens
+            if completion is None:
+                raise GatewayError(400, "Provide one positive output limit and a valid choice count")
+            estimate = rate.cost(call.estimated_prompt_tokens, completion)
+            # Keep maximum-output holds representable across both policy stores.
+            if reserve_max and estimate > 2**53 - 1:
+                raise LimitExceeded("Gateway budget exceeded", code="insufficient_quota")
+            return Hold(attempt_id(call), estimate)
+
+        def measure(call: Call, outcome: Outcome) -> int | None:
+            if outcome.unsent:
+                return 0
+            if outcome.usage_unverified or (call.stream and not outcome.usage_final):
+                return None
+            usage = outcome.usage
+            if not isinstance(usage, dict):
+                return None
+            prompt = usage.get("prompt_tokens")
+            completion = usage.get("completion_tokens")
+            if any(type(n) is not int or n < 0 for n in (prompt, completion)):
+                return None
+            total = usage.get("total_tokens", prompt + completion)
+            if type(total) is not int or total != prompt + completion:
+                return None
+            if isinstance(rate, MessagesRates):
+                return rate.settle(
+                    usage,
+                    prompt,
+                    completion,
+                    getattr(outcome, "messages_evidence", None),
+                )
+            if isinstance(rate, OpenAIChatRates):
+                return rate.settle(usage, prompt, completion)
+            if isinstance(rate, OpenAIResponsesRates):
+                return rate.settle(getattr(outcome, "responses_evidence", None), prompt, completion)
+            return rate.cost(prompt, completion)
+
+        finish = await budget_admit(store, quote, measure)(call)
+        if call.path == PATH_RESPONSES_COMPACT or (
+            call.path == PATH_RESPONSES and call.provider == "azure"
+        ):
+            return PricedTextFinish(finish)
+        return finish
+
+    return admit

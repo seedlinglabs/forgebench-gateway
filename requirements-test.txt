@@ -1,0 +1,3 @@
+# Only needed for the optional client compatibility checks.
+openai==1.109.1
+anthropic==0.125.0
