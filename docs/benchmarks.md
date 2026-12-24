@@ -13,10 +13,14 @@ synthetic. A p90 of 4 ms means 90% of requests took 4 ms or less.
 
 ## Local policy comparison
 
-At **5,000 requests/s**, short Chat with four spending limits measured
-**3.44–4.04 ms p90** and **5.97–9.04 ms p99** across three 90-second
-runs. At **1,000 requests/s**, p90 was **0.904–0.943 ms**. The long
-prompt at **500 requests/s** measured **0.966–0.987 ms p90**.
+With four spending limits and Valkey persistence off, short Chat at
+**5,000 requests/s** measured **3.44–4.04 ms p90** and **5.97–9.04 ms p99**
+across three 90-second runs. At **1,000 requests/s**, p90 was
+**0.904–0.943 ms**. The long prompt at **500 requests/s** measured
+**0.966–0.987 ms p90**.
+
+At the same short Chat rate of **5,000 requests/s**, [syncing the budget
+log on every write](#valkey-persistence) measured **8.72–9.91 ms p90**.
 
 The local tests ran on 24 December 2026 with ForgeBench Gateway 1.0.0rc3.
 The client timed each `POST /v1/chat/completions` from dispatch through

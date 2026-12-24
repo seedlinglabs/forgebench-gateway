@@ -178,9 +178,10 @@ block a new call or leave an existing hold pending. Restore capacity before
 [reconciling holds](guide.md#recover-a-pending-spend-reservation).
 Never delete or re-provision an active ledger to make room.
 
-After the UTC month ends, drain its requests, back up the ledger and
-reconcile outstanding holds. With the same primary and namespace configured,
-seal the closed month before archiving it.
+After the UTC month ends, drain its requests and back up the ledger.
+Reconcile holds using the original client and team scopes and limits.
+To seal the month before archiving it, use the same Valkey connection
+environment variable as the gateway and pass its budget namespace.
 
 ```sh
 python -m forgebench_gateway.gateway_core.valkey_policy seal --namespace NAME --month YYYY-MM
