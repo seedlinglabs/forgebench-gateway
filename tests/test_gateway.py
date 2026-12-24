@@ -14,10 +14,16 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
         self.sent = []
         app = create_app(environ=SETTINGS, mock_provider=self.provider)
         await self.enterAsyncContext(app.router.lifespan_context(app))
-        self.client = await self.enterAsyncContext(httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app), base_url="http://gateway",
-        ))
-        self.chat = {"model": "chat", "messages": [{"role": "user", "content": "Hello"}]}
+        self.client = await self.enterAsyncContext(
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app),
+                base_url="http://gateway",
+            )
+        )
+        self.chat = {
+            "model": "chat",
+            "messages": [{"role": "user", "content": "Hello"}],
+        }
 
     def provider(self, request):
         self.sent.append(request)
@@ -35,13 +41,17 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
             json={**self.chat, "stream": True},
         )
         self.assertEqual(response.status_code, 200)
-        request, = self.sent
-        self.assertEqual(request.headers["authorization"], "Bearer " + SETTINGS["OPENAI_API_KEY"])
+        (request,) = self.sent
+        self.assertEqual(
+            request.headers["authorization"], "Bearer " + SETTINGS["OPENAI_API_KEY"]
+        )
         body = json.loads(request.content)
         self.assertEqual(body["model"], "gpt-4o-mini")
         self.assertTrue(body["stream_options"]["include_usage"])
 
-        events = [line[6:] for line in response.iter_lines() if line.startswith("data: ")]
+        events = [
+            line[6:] for line in response.iter_lines() if line.startswith("data: ")
+        ]
         self.assertEqual(events.pop(), "[DONE]")
         text = "".join(
             choice["delta"].get("content", "")

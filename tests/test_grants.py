@@ -21,7 +21,9 @@ REQUEST = {"model": "chat", "messages": [{"role": "user", "content": "Hello"}]}
 
 class GrantTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.clock = self.enterContext(patch.object(client_keys, "time", return_value=100))
+        self.clock = self.enterContext(
+            patch.object(client_keys, "time", return_value=100)
+        )
         self.keys = LeasedClientKeys(max_age_seconds=7)
         self.sent = []
         settings = dict(SETTINGS)

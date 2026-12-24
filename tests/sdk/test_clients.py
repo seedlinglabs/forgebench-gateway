@@ -55,7 +55,12 @@ def responses_reply():
                     "role": "assistant",
                     "status": "completed",
                     "content": [
-                        {"type": "output_text", "text": "Hello", "annotations": [], "logprobs": []}
+                        {
+                            "type": "output_text",
+                            "text": "Hello",
+                            "annotations": [],
+                            "logprobs": [],
+                        }
                     ],
                 }
             ],
@@ -82,7 +87,12 @@ def messages_reply():
             "stop_sequence": None,
             "usage": {"input_tokens": 7, "output_tokens": 3},
             "content": [
-                {"type": "tool_use", "id": "tool_test", "name": "lookup", "input": {"term": "hello"}}
+                {
+                    "type": "tool_use",
+                    "id": "tool_test",
+                    "name": "lookup",
+                    "input": {"term": "hello"},
+                }
             ],
         },
     )
@@ -96,7 +106,9 @@ class ClientTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_external_keys(self):
         keys = LeasedClientKeys(max_age_seconds=60)
-        keys.publish({registration_digest(TOKEN): GRANT}, revision=1, issued_at=int(time.time()))
+        keys.publish(
+            {registration_digest(TOKEN): GRANT}, revision=1, issued_at=int(time.time())
+        )
         await self.check_clients(keys)
 
     async def check_clients(self, keys):
@@ -114,7 +126,9 @@ class ClientTest(unittest.IsolatedAsyncioTestCase):
         await self.enterAsyncContext(app.router.lifespan_context(app))
 
         def http():
-            return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), trust_env=False)
+            return httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), trust_env=False
+            )
 
         client = await self.enterAsyncContext(
             openai.AsyncOpenAI(
@@ -133,15 +147,21 @@ class ClientTest(unittest.IsolatedAsyncioTestCase):
             )
         )
         for sdk in (client, writer):
-            self.assertEqual({m.id for m in (await sdk.models.list()).data}, set(MODELS))
+            self.assertEqual(
+                {m.id for m in (await sdk.models.list()).data}, set(MODELS)
+            )
 
         chat = await client.chat.completions.create(model="chat", messages=MESSAGES)
         self.assertEqual(chat.model, "chat")
-        stream = await client.chat.completions.create(model="chat", messages=MESSAGES, stream=True)
+        stream = await client.chat.completions.create(
+            model="chat", messages=MESSAGES, stream=True
+        )
         parts = [c.delta.content or "" async for chunk in stream for c in chunk.choices]
         self.assertEqual("".join(parts), chat.choices[0].message.content)
 
-        response = await client.responses.create(model="chat", input="Hello", store=False)
+        response = await client.responses.create(
+            model="chat", input="Hello", store=False
+        )
         self.assertEqual((response.model, response.output_text), ("chat", "Hello"))
         message = await writer.messages.create(
             model="writer",
@@ -180,6 +200,10 @@ class ClientTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(body["model"], "claude-sonnet-4-5")
             self.assertEqual(body["tools"][0]["name"], "lookup")
             return messages_reply()
-        self.assertEqual(request.headers["authorization"], "Bearer " + SETTINGS["OPENAI_API_KEY"])
+        self.assertEqual(
+            request.headers["authorization"], "Bearer " + SETTINGS["OPENAI_API_KEY"]
+        )
         self.assertEqual(body["model"], "gpt-4o-mini")
-        return responses_reply() if request.url.path == "/v1/responses" else reply(request)
+        return (
+            responses_reply() if request.url.path == "/v1/responses" else reply(request)
+        )
