@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import ssl
+from functools import lru_cache
 
 import aiohttp
 import httpx
@@ -153,6 +154,11 @@ class _Stream(httpx.AsyncByteStream):
             self._slots = None
 
 
+@lru_cache(maxsize=256)
+def _target(url: str) -> URL:
+    return URL(url, encoded=True)
+
+
 class AiohttpTransport(httpx.AsyncBaseTransport):
     """One event loop and one direct origin. Only native GET and byte POST are supported."""
 
@@ -191,7 +197,7 @@ class AiohttpTransport(httpx.AsyncBaseTransport):
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         if request.method not in ("GET", "POST") or "transfer-encoding" in request.headers:
             raise httpx.UnsupportedProtocol("Expected a buffered gateway request")
-        target = URL(str(request.url), encoded=True)
+        target = _target(str(request.url))
         if target.raw_path_qs.encode("ascii") != request.url.raw_path:
             raise httpx.LocalProtocolError("Provider request target changed")
         data = _Payload(request) if request.method == "POST" else None

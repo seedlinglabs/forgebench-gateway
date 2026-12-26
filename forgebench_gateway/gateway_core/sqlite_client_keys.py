@@ -52,11 +52,11 @@ def _access(row: sqlite3.Row) -> ClientAccess:
 
 
 class _Reader:
-    def __init__(self, uri: str, identity: tuple[int, ...]):
+    def __init__(self, uri: str, identity: tuple[int, ...], timeout: float = 2):
         # Each executor thread owns its reader. The last reference can go
         # away on a different thread when the registry is shut down.
         self.db = sqlite3.connect(
-            uri + "?mode=ro", uri=True, timeout=2, isolation_level=None, check_same_thread=False
+            uri + "?mode=ro", uri=True, timeout=timeout, isolation_level=None, check_same_thread=False
         )
         self.close = finalize(self, self.db.close)
         self.db.row_factory = sqlite3.Row
@@ -107,6 +107,8 @@ class _PendingReads:
 
 
 class SQLiteClientKeys:
+    _MAX_CACHED = 100_000
+
     def __init__(self, path: str | Path, *, create: bool = True):
         path = Path(path)
         if not path.is_absolute():
@@ -183,9 +185,48 @@ class SQLiteClientKeys:
                 self._readers.reader = None
             raise
 
+    def _version(self) -> tuple | None:
+        """Return a token that changes with every commit or file replacement.
+
+        PRAGMA data_version reads SQLite's own change counter, so an equal token
+        proves cached grants still match the database. It never waits for a lock.
+        None means unknown. The caller must then read the database.
+        """
+        watcher = getattr(self._readers, "watcher", None)
+        try:
+            identity = self._identity()
+            if watcher is None or watcher.identity != identity:
+                if watcher is not None:
+                    watcher.close()
+                watcher = self._readers.watcher = _Reader(self._uri, identity, timeout=0)
+            with closing(watcher.db.execute("PRAGMA data_version")) as cursor:
+                return watcher, cursor.fetchone()[0]
+        except (sqlite3.Error, OSError):
+            if watcher is not None:
+                watcher.close()
+            self._readers.watcher = None
+            return None
+
     async def lookup(self, digest: bytes) -> ClientAccess | None:
+        """Return current grants. Read off the loop unless this worker has verified ones."""
         if type(digest) is not bytes or len(digest) != 32:
             return None
+        version = self._version()
+        cached = getattr(self._readers, "grants", None)
+        if version is None or cached is None or cached[0] != version:
+            # Tag results with a version taken before their read. A commit in
+            # between changes the version and discards them.
+            cached = self._readers.grants = version, {}
+        elif (access := cached[1].get(digest)) is not None:
+            return access
+        grants = cached[1]
+        access = await self._queued(digest)
+        # Unknown keys are not cached. An attacker can choose them.
+        if access is not None and len(grants) < self._MAX_CACHED:
+            grants[digest] = access
+        return access
+
+    async def _queued(self, digest: bytes) -> ClientAccess | None:
         loop = asyncio.get_running_loop()
         reads = getattr(self._readers, "pending", None)
         if reads is None or reads.loop is not loop:

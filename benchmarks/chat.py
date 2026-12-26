@@ -39,7 +39,11 @@ def gateway():
     FAMILIES["openai"] = replace(
         FAMILIES["openai"], api_base="http://127.0.0.1:8000/v1"
     )
-    return from_environment()
+    app = from_environment()
+    if os.environ.get("BENCH_GC"):
+        import gc
+        gc.collect(); gc.freeze(); gc.set_threshold(50_000, 20, 100)
+    return app
 
 
 @contextmanager
@@ -254,8 +258,7 @@ def run(args, cpus, ledger, report):
         sys.executable,
         "-m",
         "uvicorn",
-        "chat:gateway",
-        "--factory",
+        *(["floor:app"] if os.environ.get("BENCH_FLOOR") else ["chat:gateway", "--factory"]),
         "--port",
         "8080",
         "--workers",
@@ -267,6 +270,7 @@ def run(args, cpus, ledger, report):
         "--no-access-log",
         "--log-level",
         "warning",
+        *(["--no-proxy-headers"] if os.environ.get("BENCH_NOPROXY") else []),
         "--timeout-keep-alive",
         "75",
     ]

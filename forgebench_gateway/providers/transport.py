@@ -29,7 +29,7 @@ from collections import OrderedDict
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from functools import cache, cached_property
+from functools import cache, cached_property, lru_cache
 from http.cookiejar import CookieJar, DefaultCookiePolicy
 from ipaddress import ip_address
 from typing import AsyncIterator, Awaitable, Callable, Iterable, Mapping, Optional, Protocol
@@ -444,6 +444,12 @@ async def _drain_close(closing: asyncio.Future):
     return closing.result()
 
 
+@lru_cache(maxsize=256)
+def _url(url: str) -> httpx.URL:
+    """Parse each provider endpoint once. httpx.URL is immutable."""
+    return httpx.URL(url)
+
+
 def _request(
     url: str, headers: Mapping[str, str], content: bytes, timeout: float, *, pin: str | None = None,
 ) -> tuple[httpx.AsyncClient, httpx.Request]:
@@ -452,7 +458,7 @@ def _request(
     if pin is None:
         parts = urlsplit(url)
         pool = client(f"{parts.scheme}://{parts.netloc}")
-        return pool, pool.build_request("POST", url, headers=headers, content=content, timeout=deadlines)
+        return pool, pool.build_request("POST", _url(url), headers=headers, content=content, timeout=deadlines)
 
     # Authorization is the caller's responsibility. Dial exactly its validated
     # literal with no lookup, redirects or environment proxy. Keep the original

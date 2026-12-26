@@ -54,6 +54,8 @@ async def storage_info():
             fsync = (await client.config_get("appendfsync"))["appendfsync"]
         return {
             "appendfsync": fsync,
+            "scripts": {k: v for k, v in (await client.info("commandstats")).items() if "eval" in k},
+            "used_cpu": {k: v for k, v in (await client.info("cpu")).items() if k in ("used_cpu_sys", "used_cpu_user")},
             "evicted_keys": (await client.info("stats"))["evicted_keys"],
             "aof_last_write_status": info.get("aof_last_write_status"),
             "aof_last_bgrewrite_status": info.get("aof_last_bgrewrite_status"),

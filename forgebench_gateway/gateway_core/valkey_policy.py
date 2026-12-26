@@ -83,6 +83,10 @@ def shared_stores(data: dict, *, environ: Mapping[str, str] | None = None) -> di
                 raise ValueError(f"Invalid {field} for shared idempotency")
             options[key] = value
     pool = primary(budget_only=minutes is None and replay is None and concurrency is None, environ=environ)
+    if os.environ.get("BENCH_PIPE"):  # experiment only
+        from .valkey_pipeline import PipelinedScripts
+
+        pool = PipelinedScripts(pool)
     kwargs = {"_owned_valkey_client": pool}
     if concurrency is not None:
         kwargs["concurrency_store"] = ValkeySlots(pool, concurrency)

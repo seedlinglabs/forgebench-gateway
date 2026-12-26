@@ -16,6 +16,7 @@ from pathlib import Path
 from time import time
 
 from fastapi import FastAPI, HTTPException, Request
+from starlette.routing import Match, Route as StarletteRoute
 from fastapi.responses import JSONResponse, Response
 
 from .gateway_core import chat_cache as chat_reuse
@@ -146,6 +147,16 @@ async def _lifespan(app: FastAPI):
     finally:
         if started:
             probe_status.pop(loop)
+
+
+class _RawRoute(StarletteRoute):
+    """Record the matched route in the scope, as FastAPI does. Handlers read its path."""
+
+    def matches(self, scope):
+        match, child_scope = super().matches(scope)
+        if match is not Match.NONE:
+            child_scope["route"] = self
+        return match, child_scope
 
 
 class _ProviderScope:
@@ -775,8 +786,13 @@ def create_app(
     gemini.install(app, invoke)
     chat_params = partial(discovery.shared_chat_params, routes, admission, chat_policy.withheld_params)
     estimates.install(app, authenticate, chat_params)
-    for path in sorted(native.PATHS):
-        app.add_api_route(path, invoke, methods=["POST"])
+    if admission.has_minutes:
+        for path in sorted(native.PATHS):
+            app.add_api_route(path, invoke, methods=["POST"])
+    else:
+        # The handler reads the request itself and always returns a response, so
+        # FastAPI's parameter solving and serialization would do nothing here.
+        app.router.routes[:0] = [_RawRoute(path, invoke, methods=["POST"]) for path in sorted(native.PATHS)]
 
     discovery.install_details(app, authenticate, routes, policy, chat_params, estimates.advertised_rates)
 
