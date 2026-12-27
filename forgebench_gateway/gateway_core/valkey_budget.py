@@ -28,6 +28,7 @@ from typing import Protocol
 from .budget import BudgetConflict, BudgetExceeded, BudgetSnapshot, Hold, _amount
 from .budget_evidence import valid_id
 from .errors import GatewayError
+from .settlement import BudgetUnavailable
 
 _MAX = 2**53 - 1
 _MONTH_FIELD = b"budget:month:v1"
@@ -222,7 +223,7 @@ async def _result(pending: Awaitable[object]) -> object:
     except Exception:  # noqa: BLE001 - injected drivers have no shared error type
         # Do not expose driver details, infer a denial, or compensate for a
         # possibly committed write. asyncio cancellation propagates unchanged.
-        raise GatewayError(503, "Gateway budget unavailable") from None
+        raise BudgetUnavailable(503, "Gateway budget unavailable") from None
     if type(result) is bytes:
         return result.decode("ascii", errors="replace")
     return result

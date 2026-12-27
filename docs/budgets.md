@@ -116,6 +116,9 @@ unavailable.
   limit. With several calls in flight, the shortfalls add up. `remaining` can
   go negative. New reservations must fit every applicable balance.
 - An interrupted stream or missing usage can leave a pending hold.
+- If the ledger is locked, full or unreachable once the provider has answered,
+  the client still gets its reply, after at most about two seconds. See
+  [late settlements](#late-settlements).
 - Text budgets use the configured input and output rates. Messages cache
   reads and writes count at the input rate. Long prompts use the same rates
   as short ones. Compare these settings with your provider's invoice.
@@ -125,6 +128,34 @@ unavailable.
   same primary and budget namespace. Switching stores does not transfer
   balances or pending holds. The SQLite key registry is local to one host.
   To manage grants across hosts, [connect a trusted publisher](guide.md#accept-grants-from-a-trusted-publisher).
+- With SQLite, each worker writes the reservations and charges that are waiting
+  in one transaction, and workers take turns. Each call needs two commits, so
+  keep the ledger on a local disk with fast syncs. Leave its journal mode as it is.
+
+## Late settlements
+
+A reservation is on disk before a request is sent. If the final charge cannot
+be written when the reply is ready, the gateway delivers the reply and repeats
+the settlement until the store accepts it. This applies to SQLite and Valkey,
+and to buffered replies and streams. Until then:
+
+- The whole estimate stays reserved, so no limit can be passed. `pending`
+  includes it and `committed` does not.
+- The reply has no `x-litellm-response-cost` header.
+- Repeating its idempotency key returns the stored reply.
+
+The `forgebench_gateway.gateway_core.settlement` logger warns before the reply
+goes out, with the attempt ID and the known spend, and reports at `INFO` when
+the attempt settles. At shutdown it has five seconds to finish and logs an
+`ERROR` for each attempt that is left. After that, or if the process is killed
+first, the reservation stays pending. Use the logged spend to
+[settle it](guide.md#recover-a-pending-spend-reservation).
+
+New calls still need a reservation, so they return HTTP 503 while the ledger is
+unavailable. The call also fails if the store answers but its record contradicts
+the reservation, for example after someone replaced the ledger. Creating a stored
+response fails too, because its handle only becomes valid in the transaction that
+settles it.
 
 ## Restart without resetting spend
 

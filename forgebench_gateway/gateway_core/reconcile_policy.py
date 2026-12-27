@@ -111,7 +111,7 @@ def _reconcile(action, data):
         if actual is None:
             db.execute("BEGIN")
         else:
-            db.execute("PRAGMA synchronous = FULL")
+            db.execute("PRAGMA synchronous = EXTRA")
             # Keep discovery and validation in the same transaction as settlement.
             db.execute("BEGIN IMMEDIATE")
         _check_reconciliation_ledger(db, path)

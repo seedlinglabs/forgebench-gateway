@@ -25,6 +25,8 @@ from uuid import uuid4
 from .budget import BudgetConflict, BudgetExceeded, BudgetSnapshot, Hold, _amount
 from .budget_evidence import Capture, valid_id
 from .errors import ConfigurationError
+from .settlement import settle
+from .sqlite_writer import begin, submit
 
 
 @dataclass(frozen=True, slots=True)
@@ -199,8 +201,8 @@ def prepare_ledger(path: Path, *, new: bool = False, expected: str | None = None
     uri = path.as_uri() + "?mode=rw"
     with closing(sqlite3.connect(uri, uri=True)) as db, db:
         db.execute("PRAGMA trusted_schema = OFF")
-        db.execute("PRAGMA synchronous = FULL")
-        db.execute("BEGIN IMMEDIATE")
+        # A pinned ledger is only read, so a busy one cannot stop a worker from starting.
+        begin(db, path, write=expected is None)
         if new:
             _initialize(db)
         else:
@@ -252,7 +254,7 @@ class SQLiteBudgetGroup:
         uri = Path(self._stores[0].path).as_uri() + "?mode=ro"
         with closing(sqlite3.connect(uri, uri=True)) as db:
             db.execute("PRAGMA trusted_schema = OFF")
-            db.execute("BEGIN")
+            begin(db, self._stores[0].path, write=False)
             if self._ledger_id is not None:
                 _check_ledger(db, self._ledger_id)
             # A rejected first reservation rolls back lazy schema creation
@@ -269,12 +271,7 @@ class SQLiteBudgetGroup:
             _amount(actual)
             await _run(self._stores, hold, reserve=False, actual=actual, group=True, ledger_id=self._ledger_id)
         elif self._evidence and (match := self._evidence.match(hold.attempt)):
-            worker = asyncio.create_task(asyncio.to_thread(self._record_request, hold, *match))
-            try:
-                await asyncio.shield(worker)
-            except asyncio.CancelledError:
-                await _drain(worker)
-                raise
+            await self._record_request(hold, *match)
 
     async def reserve_operation(
         self, hold: Hold, *, create: OperationWrite, abort: OperationWrite,
@@ -312,43 +309,48 @@ class SQLiteBudgetGroup:
             ledger_id=self._ledger_id, operation=finish,
         )
 
-    def _record_request(self, hold: Hold, provider: str, request_id: str) -> bool:
+    async def _record_request(self, hold: Hold, provider: str, request_id: str) -> bool:
         """Best effort only. Never create a ledger or change any balances."""
         if not valid_id(provider, request_id):
             return False
-        uri = Path(self._stores[0].path).as_uri() + "?mode=rw"
+
+        def write(db):
+            if self._ledger_id is not None:
+                _check_ledger(db, self._ledger_id)
+            scopes = {store.scope for store in self._stores}
+            _check_group(
+                db, hold, scopes, _group_terms(hold, scopes), reserve=False, evidence=True,
+            )
+            for store in self._stores:
+                _, entry = store._read_scope(db, hold, register=False)
+                if entry != (str(hold.estimate), None):
+                    return False
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS budget_requests (
+                    attempt TEXT NOT NULL PRIMARY KEY,
+                    provider TEXT NOT NULL, request_id TEXT NOT NULL
+                )
+            """)
+            db.execute(
+                "INSERT INTO budget_requests(attempt, provider, request_id) VALUES (?, ?, ?) "
+                "ON CONFLICT(attempt) DO NOTHING",
+                (hold.attempt, provider, request_id),
+            )
+            return True
+
         try:
-            with closing(sqlite3.connect(uri, uri=True, timeout=0.1)) as db, db:
-                db.execute("PRAGMA trusted_schema = OFF")
-                db.execute("BEGIN IMMEDIATE")
-                if self._ledger_id is not None:
-                    _check_ledger(db, self._ledger_id)
-                scopes = {store.scope for store in self._stores}
-                _check_group(
-                    db, hold, scopes, _group_terms(hold, scopes), reserve=False, evidence=True,
-                )
-                for store in self._stores:
-                    _, entry = store._read_scope(db, hold, register=False)
-                    if entry != (str(hold.estimate), None):
-                        return False
-                db.execute("""
-                    CREATE TABLE IF NOT EXISTS budget_requests (
-                        attempt TEXT NOT NULL PRIMARY KEY,
-                        provider TEXT NOT NULL, request_id TEXT NOT NULL
-                    )
-                """)
-                db.execute(
-                    "INSERT INTO budget_requests(attempt, provider, request_id) VALUES (?, ?, ?) "
-                    "ON CONFLICT(attempt) DO NOTHING",
-                    (hold.attempt, provider, request_id),
-                )
-                return True
+            job = asyncio.wrap_future(submit(self._stores[0].path, write, reserve=False, existing=True))
+            try:
+                return await asyncio.shield(job)
+            except asyncio.CancelledError:
+                await _drain(job)
+                raise
         except (BudgetConflict, KeyError, ValueError, TypeError, OSError, sqlite3.Error):
             # An interrupted dispatch already has a durable pending hold.
             return False
 
 
-async def _drain(worker: asyncio.Task[bool]) -> bool:
+async def _drain(worker: asyncio.Future[bool]) -> bool:
     while not worker.done():
         try:
             return await asyncio.shield(worker)
@@ -368,30 +370,35 @@ async def _run(
     operation: OperationWrite | None = None,
     abort: OperationWrite | None = None,
 ) -> bool:
-    # A worker already inside SQLite cannot be cancelled by the event loop.
-    worker = asyncio.create_task(
-        asyncio.to_thread(
-            _write_scopes, stores, hold, reserve, actual, group=group,
-            ledger_id=ledger_id, operation=operation,
+    def write(reserve, actual, operation):
+        return submit(
+            stores[0].path,
+            lambda db: _write_job(
+                db, stores, hold, reserve, actual, group=group, ledger_id=ledger_id, operation=operation,
+            ),
+            reserve=reserve, existing=ledger_id is not None,
         )
-    )
+
+    job = write(reserve, actual, operation)
+    worker = asyncio.wrap_future(job)
     try:
         return await asyncio.shield(worker)
     except asyncio.CancelledError:
+        if reserve and job.cancel():
+            raise  # It was still waiting for its turn.
+        # A write already inside SQLite cannot be cancelled by the event loop.
         try:
             fresh = await _drain(worker)
         except (Exception, asyncio.CancelledError):
             fresh = False
         # Only this caller's fresh reservation can be released. Wait for the
-        # refund even if the caller is cancelled again while it runs.
+        # refund even if the caller is cancelled again while it runs. If it is
+        # late, it continues on its own and the money stays held until then.
         if reserve and fresh:
-            refund = asyncio.create_task(
-                asyncio.to_thread(
-                    _write_scopes, stores, hold, False, 0, group=group,
-                    ledger_id=ledger_id, operation=abort,
-                )
-            )
-            await _drain(refund)
+            async def refund():
+                await asyncio.wrap_future(write(False, 0, abort))
+
+            await _drain(asyncio.create_task(settle(refund, hold.attempt, 0)))
         raise
 
 
@@ -406,61 +413,82 @@ def _write_scopes(
     ledger_id: str | None = None,
     operation: OperationWrite | None = None,
 ) -> bool:
+    """Write once in a separate transaction. Serving goes through sqlite_writer."""
     path = stores[0].path
     must_exist = existing_only or ledger_id is not None
     if must_exist:
         path = Path(path).as_uri() + "?mode=rw"
-    with closing(sqlite3.connect(path, timeout=5.0, uri=must_exist)) as db, db:
+    with closing(sqlite3.connect(path, uri=must_exist)) as db, db:
         db.execute("PRAGMA trusted_schema = OFF")
-        db.execute("PRAGMA synchronous = FULL")
-        db.execute("BEGIN IMMEDIATE")
-        if ledger_id is not None:
-            _check_ledger(db, ledger_id)
-        elif existing_only:
-            _check_reconciliation_ledger(db, Path(stores[0].path))
-        else:
-            _initialize(db)
-        if reserve:
-            _ensure_attempt_kind(db)
-        register = not existing_only
-        terms = None
-        kind = "single"
-        if group:
-            kind = "operation" if operation is not None else "group"
-            if ledger_id is None:
-                _initialize_groups(db)
-            scopes = {store.scope for store in stores}
-            terms = _group_terms(hold, scopes, operation=operation is not None)
-            register = not _check_group(db, hold, scopes, terms, reserve=reserve)
-        else:
-            _check_single_scope(db, stores[0].scope, hold)
-        states = [store._read_scope(db, hold, register=register) for store in stores]
-        if reserve and any(entry is not None for _, entry in states):
-            # Matching legacy history in the requested scopes blocks dispatch
-            # without creating a binding or adding scopes.
+        begin(db, stores[0].path)
+        done = _write_job(
+            db, stores, hold, reserve, actual, existing_only=existing_only, group=group,
+            ledger_id=ledger_id, operation=operation,
+        )
+        if reserve and not done:
             db.rollback()
+        return done
+
+
+def _write_job(
+    db: sqlite3.Connection,
+    stores: tuple[SQLiteBudget, ...],
+    hold: Hold,
+    reserve: bool,
+    actual: int | None,
+    *,
+    existing_only: bool = False,
+    group: bool = False,
+    ledger_id: str | None = None,
+    operation: OperationWrite | None = None,
+) -> bool:
+    """Apply one write inside the caller's transaction. Undo a reservation that returns False."""
+    if ledger_id is not None:
+        _check_ledger(db, ledger_id)
+    elif existing_only:
+        _check_reconciliation_ledger(db, Path(stores[0].path))
+    else:
+        _initialize(db)
+    if reserve:
+        _ensure_attempt_kind(db)
+    register = not existing_only
+    terms = None
+    kind = "single"
+    if group:
+        kind = "operation" if operation is not None else "group"
+        if ledger_id is None:
+            _initialize_groups(db)
+        scopes = {store.scope for store in stores}
+        terms = _group_terms(hold, scopes, operation=operation is not None)
+        register = not _check_group(db, hold, scopes, terms, reserve=reserve)
+    else:
+        _check_single_scope(db, stores[0].scope, hold)
+    states = [store._read_scope(db, hold, register=register) for store in stores]
+    if reserve and any(entry is not None for _, entry in states):
+        # Matching legacy history in the requested scopes blocks dispatch
+        # without creating a binding or adding scopes. The caller rolls back.
+        return False
+    if operation is not None and not reserve:
+        # These attempts have always been atomic. A partial settlement
+        # cannot be a legitimate replay of an operation transition.
+        previous = {entry for _, entry in states}
+        if previous == {(str(hold.estimate), str(actual))}:
             return False
-        if operation is not None and not reserve:
-            # These attempts have always been atomic. A partial settlement
-            # cannot be a legitimate replay of an operation transition.
-            previous = {entry for _, entry in states}
-            if previous == {(str(hold.estimate), str(actual))}:
-                return False
-            if previous != {(str(hold.estimate), None)}:
-                raise BudgetConflict
-        for store, (available, entry) in zip(stores, states):
-            store._write_scope(db, hold, reserve, actual, available, entry, kind=kind)
-        if reserve and terms is not None:
-            if db.execute(
-                "INSERT INTO budget_groups(attempt, estimate, scopes) VALUES (?, ?, ?)",
-                (hold.attempt, *terms),
-            ).rowcount != 1:
-                raise BudgetConflict
-        if operation is not None:
-            if operation(db) is not True:
-                raise BudgetConflict
-            return True
-        return reserve
+        if previous != {(str(hold.estimate), None)}:
+            raise BudgetConflict
+    for store, (available, entry) in zip(stores, states):
+        store._write_scope(db, hold, reserve, actual, available, entry, kind=kind)
+    if reserve and terms is not None:
+        if db.execute(
+            "INSERT INTO budget_groups(attempt, estimate, scopes) VALUES (?, ?, ?)",
+            (hold.attempt, *terms),
+        ).rowcount != 1:
+            raise BudgetConflict
+    if operation is not None:
+        if operation(db) is not True:
+            raise BudgetConflict
+        return True
+    return reserve
 
 
 def _group_terms(
