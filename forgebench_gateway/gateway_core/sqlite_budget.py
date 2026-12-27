@@ -25,6 +25,7 @@ from uuid import uuid4
 from .budget import BudgetConflict, BudgetExceeded, BudgetSnapshot, Hold, _amount
 from .budget_evidence import Capture, valid_id
 from .errors import ConfigurationError
+from .settlement import settle
 from .sqlite_writer import begin, submit
 
 
@@ -397,7 +398,7 @@ async def _run(
             async def refund():
                 await asyncio.wrap_future(write(False, 0, abort))
 
-            await _drain(asyncio.create_task(refund()))
+            await _drain(asyncio.create_task(settle(refund, hold.attempt, 0)))
         raise
 
 

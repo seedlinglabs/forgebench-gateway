@@ -5,6 +5,7 @@ windows a call must fit, orders minute admission around an optional budget hook,
 and turns the admission snapshot into X-RateLimit response headers.
 """
 
+import logging
 from collections.abc import Awaitable, Callable, Collection, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -21,6 +22,8 @@ from .gateway_core.rate_limit import (
 )
 from .gateway_core.text_pricing import PricedTextFinish
 from .providers import execution, unit_execution
+
+logger = logging.getLogger(__name__)
 
 Call = execution.Call | unit_execution.UnitCall
 Finish = execution.Finish | unit_execution.UnitFinish
@@ -172,6 +175,9 @@ async def shared_reserve(store: SharedMinuteStore, hook: ClientHook | None, clie
             actual = actual_tokens(call, outcome)
             if actual is not None and key is not None:
                 await store.settle(key, actual)
+        except GatewayError:
+            # The provider has answered. Keep the estimate for its minute, not the reply from the client.
+            logger.warning("Cannot correct a token charge. Its estimate counts until the minute ends")
         finally:
             if budget_finish is not None:
                 await budget_finish(outcome)

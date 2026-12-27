@@ -18,7 +18,7 @@ from time import time
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 
-from .gateway_core import chat_cache as chat_reuse
+from .gateway_core import chat_cache as chat_reuse, settlement
 from .gateway_core.tokens import TEXT_COUNTER_BACKEND
 from .gateway_core.access_policy import AccessPolicy, team_grants
 from .gateway_core.budget import BudgetSnapshot, capture_settlement
@@ -136,7 +136,7 @@ async def _lifespan(app: FastAPI):
     try:
         async with client if client is not None else nullcontext(), pools.lifespan():
             batches = getattr(app.state, "managed_batches", None)
-            async with batches.lifespan(pools) if batches is not None else nullcontext():
+            async with settlement.app_lifetime(), batches.lifespan(pools) if batches is not None else nullcontext():
                 probe_status[loop] = "healthy"
                 started = True
                 try:

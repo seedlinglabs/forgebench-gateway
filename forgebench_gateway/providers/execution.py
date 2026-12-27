@@ -706,7 +706,7 @@ async def chat_with_reuse(
             call = Call.from_request(CHAT, payload["model"], family.name, False, upstream)
             result = await execute(call, reserve, send)
     finally:
-        # Assignment occurs only after settlement succeeds. On any exception
+        # Assignment occurs only after the reply may go out. On any exception
         # (including cancellation), release waiters without publishing.
         if owner is not None:
             reuse.cache.finish(cache_key, owner, payload, result)

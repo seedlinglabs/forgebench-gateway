@@ -12,6 +12,7 @@ from threading import Lock
 from typing import Protocol, TypeVar
 
 from .errors import GatewayError, LimitExceeded
+from .settlement import settle
 
 
 def _amount(value: int) -> None:
@@ -164,7 +165,8 @@ def budget_admit(
     """Build standalone admit or unit_admit with caller-defined accounting.
 
     Return None from measure whenever exact usage is unavailable. A failed
-    measurement also leaves funds held for explicit reconciliation.
+    measurement also leaves funds held for explicit reconciliation. If the store
+    is unavailable, finish returns and the settlement continues (see settlement).
     """
     async def admit(call: Call) -> Callable[[Outcome], Awaitable[None]]:
         hold = quote(call)
@@ -187,8 +189,9 @@ def budget_admit(
             if receipt is not None:
                 receipt.finishes += 1
             actual = measure(call, outcome)
-            await store.settle(hold, actual)
-            if receipt is not None:
+            settled = await settle(lambda: store.settle(hold, actual), hold.attempt, actual)
+            # A late settlement completes no receipt, so its reply carries no cost header.
+            if settled and receipt is not None:
                 receipt.actual = actual
                 receipt.outcome = outcome
 
