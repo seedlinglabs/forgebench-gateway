@@ -820,6 +820,7 @@ def from_environment(
 def main() -> None:
     """Serve the gateway described by the environment on http://127.0.0.1:8000."""
     import argparse
+    import gc
     import sys
 
     import uvicorn
@@ -846,6 +847,9 @@ def main() -> None:
     if args.check:
         print("Gateway configuration loaded.")
         return
+    # Loaded once and kept. Collecting it again would pause requests in flight.
+    gc.collect()
+    gc.freeze()
     uvicorn.run(app, host="127.0.0.1", port=8000, access_log=False)
 
 

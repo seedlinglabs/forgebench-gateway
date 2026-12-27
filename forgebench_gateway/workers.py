@@ -10,6 +10,7 @@ import argparse
 import asyncio
 import contextlib
 import errno
+import gc
 import logging
 import mmap
 import os
@@ -290,6 +291,10 @@ def _worker_server():
             await super().startup(sockets=sockets)
             if self.lifespan.should_exit:
                 return
+            # The provider catalog and modules live as long as the worker. Leave them
+            # out of later collections, which otherwise pause every request for 20 ms or more.
+            gc.collect()
+            gc.freeze()
             loop = asyncio.get_running_loop()
             loop.add_reader(self.inbox, self.receive)
             loop.add_reader(self.control, self.parent_gone)
