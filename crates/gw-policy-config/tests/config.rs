@@ -1,0 +1,148 @@
+//! Behaviour that the comparison with Python can't show.
+#![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
+
+use gw_policy_config::*;
+use std::time::Duration;
+
+const MODELS: &str = "FORGEBENCH_GATEWAY_MODELS";
+
+fn load_from(settings: &[(&str, &str)]) -> Result<Config, String> {
+    let base = [
+        (MODELS, r#"{"chat": "openai/gpt-4o-mini"}"#),
+        ("FORGEBENCH_GATEWAY_TOKEN", "gateway-token"),
+        ("OPENAI_API_KEY", "provider-key"),
+    ];
+    let env = |name: &str| {
+        let found = settings.iter().chain(&base).find(|(known, _)| *known == name);
+        found.map(|(_, value)| (*value).to_owned())
+    };
+    load(&env).map_err(|error| error.0)
+}
+
+#[test]
+fn defaults() {
+    let config = load_from(&[]).unwrap();
+    assert!(config.notices.is_empty());
+    assert!(config.budget.is_none() && config.limits.minutes.is_none());
+    assert_eq!(config.process.request_timeout, Duration::from_secs(300));
+    assert_eq!(config.process.max_attempts, 1);
+    assert_eq!(config.process.response_contract, ResponseContract::Enforce);
+    assert!(config.access.registered.contains("/v1/chat/completions"));
+    let Route::Single(target) = &config.routes["chat"] else { panic!("one target") };
+    assert_eq!(target.key.expose(), "provider-key");
+}
+
+#[test]
+fn retired_settings_are_named_in_a_notice() {
+    let config = load_from(&[
+        ("FORGEBENCH_GATEWAY_HTTP_TRANSPORT", "aiohttp"),
+        ("FORGEBENCH_GATEWAY_JSON_DECODER", "native"),
+        ("FORGEBENCH_GATEWAY_TEXT_COUNTER", "native"),
+        // Python's aiohttp transport refuses proxies. The native client supports them.
+        ("HTTPS_PROXY", "http://user:proxy-password@proxy.example"),
+    ])
+    .unwrap();
+    assert_eq!(config.notices.len(), 3);
+    assert!(config.notices.iter().all(|line| line.contains("has no effect")));
+    assert!(!format!("{config:?}").contains("proxy-password"));
+    for name in ["HTTP_TRANSPORT", "JSON_DECODER", "TEXT_COUNTER"] {
+        let name = format!("FORGEBENCH_GATEWAY_{name}");
+        let error = load_from(&[(&name, "mistyped")]).unwrap_err();
+        assert!(error.starts_with(&name) && !error.contains("mistyped"), "{error}");
+    }
+}
+
+#[test]
+fn settings_that_python_reads_late_only_warn() {
+    let config = load_from(&[
+        ("VOICE_MAX_UPLOAD_BYTES", "mistyped"),
+        ("VOICE_MAX_AUDIO_SECONDS", " 60 "),
+        ("GATEWAY_RESPONSE_CONTRACT", "mistyped"),
+    ])
+    .unwrap();
+    assert_eq!(config.process.voice_max_upload_bytes, None);
+    assert_eq!(config.process.voice_max_audio_seconds, Some(60));
+    assert_eq!(config.process.response_contract, ResponseContract::Enforce);
+    assert_eq!(config.notices.len(), 2);
+    assert!(!config.notices.concat().contains("mistyped"));
+}
+
+#[test]
+fn lowercase_proxy_wins_and_empty_turns_it_off() {
+    let set =
+        [("HTTP_PROXY", "http://upper"), ("http_proxy", ""), ("NO_PROXY", "a"), ("no_proxy", "b")];
+    let proxies = load_from(&set).unwrap().process.proxies;
+    assert_eq!(proxies.http, None);
+    assert_eq!(proxies.no_proxy.as_deref(), Some("b"));
+}
+
+#[test]
+fn order_and_groups_follow_the_configuration() {
+    let entry = |n: u8, tag: &str| {
+        format!(r#"{{"key_env": "FORGEBENCH_DEPLOYMENT_KEY_{n}", "routing_tag": "{tag}"}}"#)
+    };
+    let entries = [entry(1, "b"), entry(2, "a"), entry(3, "b")].join(",");
+    let pool = format!(
+        r#"{{"model": "openai/gpt-4o", "strategy": "round_robin", "deployments": [{entries}]}}"#
+    );
+    let models = format!(r#"{{"z": "openai/gpt-4o", "a": "openai/gpt-4o", "pool": {pool}}}"#);
+    let keys = [
+        ("FORGEBENCH_DEPLOYMENT_KEY_1", "k1"),
+        ("FORGEBENCH_DEPLOYMENT_KEY_2", "k2"),
+        ("FORGEBENCH_DEPLOYMENT_KEY_3", "k3"),
+    ];
+    let settings: Vec<_> = keys.into_iter().chain([(MODELS, models.as_str())]).collect();
+    // Tags need a policy with teams.
+    assert!(load_from(&settings).unwrap_err().contains("team_deployment_tags"));
+
+    let untagged =
+        models.replace(r#", "routing_tag": "a""#, "").replace(r#", "routing_tag": "b""#, "");
+    let settings: Vec<_> = keys.into_iter().chain([(MODELS, untagged.as_str())]).collect();
+    let config = load_from(&settings).unwrap();
+    assert_eq!(config.alias_order, ["z", "a", "pool"]);
+    let Route::Pool(pool) = &config.routes["pool"] else { panic!("a pool") };
+    assert_eq!(pool.groups(), [(None, vec![0, 1, 2])]);
+    let mut tagged = pool.clone();
+    for (entry, tag) in tagged.deployments.iter_mut().zip(["b", "a", "b"]) {
+        entry.routing_tag = Some(tag.into());
+    }
+    assert_eq!(tagged.groups(), [(Some("b"), vec![0, 2]), (Some("a"), vec![1])]);
+}
+
+#[test]
+fn values_outside_the_native_range_are_refused_by_name() {
+    let error = load_from(&[("FORGEBENCH_GATEWAY_RPM", "99999999999999999999")]).unwrap_err();
+    assert_eq!(error, "Use an integer below 2^64 for FORGEBENCH_GATEWAY_RPM");
+}
+
+#[test]
+fn deep_and_long_input_is_refused_without_a_crash() {
+    for text in ["[".repeat(200_000), format!("{{\"a\": {}}}", "9".repeat(5000))] {
+        assert!(load_from(&[(MODELS, &text)]).unwrap_err().starts_with(MODELS));
+    }
+}
+
+#[test]
+fn the_process_environment_must_be_utf8() {
+    use std::os::unix::ffi::OsStringExt;
+    let exe = std::env::current_exe().unwrap();
+    if std::env::var_os("GW_CHILD").is_some() {
+        let error = load_process().unwrap_err().0;
+        assert_eq!(error, "FORGEBENCH_GATEWAY_TOKEN must be valid UTF-8");
+        return;
+    }
+    let status = std::process::Command::new(exe)
+        .args(["--exact", "the_process_environment_must_be_utf8"])
+        .env("GW_CHILD", "1")
+        .env("FORGEBENCH_GATEWAY_TOKEN", std::ffi::OsString::from_vec(vec![0xff]))
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
+fn the_catalog_is_readable() {
+    assert!(catalog().is_chat("openai", "gpt-4o-mini"));
+    assert_eq!(catalog().mode("openai", "nothing"), None);
+    assert!(catalog().models("anthropic").count() > 10);
+}
