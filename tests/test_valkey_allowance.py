@@ -20,7 +20,7 @@ except ImportError:
 
 from budget_model import Ledger, VirtualLoop, run
 
-from forgebench_gateway.gateway_core import budget_evidence, valkey_budget
+from forgebench_gateway.gateway_core import budget_evidence, reconcile_valkey_policy, valkey_budget
 from forgebench_gateway.gateway_core.budget import BudgetConflict, BudgetExceeded, Hold
 from forgebench_gateway.gateway_core.errors import ConfigurationError, GatewayError
 from forgebench_gateway.gateway_core.policy import load_policy
@@ -1018,6 +1018,83 @@ class PolicyTest(unittest.IsolatedAsyncioTestCase):
                     label(world.now())[:7] + "-" + label(world.now())[8:10] + ":client:a": (10**9, 110, 0),
                 })
                 self.assertEqual(pool.closed, pool.calls)
+
+
+class ReconcileTest(unittest.TestCase):
+    def test_allowances_are_explained(self):
+        loop = asyncio.new_event_loop()
+        self.addCleanup(loop.close)
+        world = World(loop, time() - loop.time())
+        month = label(world.now())[:7]
+        key = f"test:month:{month}".encode()
+
+        class Connection(Client):
+            """The few redis-py calls that the command uses."""
+
+            async def __aenter__(self):
+                self.results = []
+                return self
+
+            async def __aexit__(self, *_):
+                pass
+
+            def pipeline(self, transaction):
+                return self
+
+            def pttl(self, _key):
+                self.results.append(-1)
+                return self
+
+            def hlen(self, _key):
+                self.results.append(len(world.ledger.data[key]))
+                return self
+
+            def hget(self, _key, field):
+                self.results.append(world.ledger.data[key][field])
+                return self
+
+            def hscan(self, _key, *, cursor, match, count):
+                table = world.ledger.data[key]
+                self.results.append((0, {k: v for k, v in table.items() if k.startswith(b"a:")}))
+                return self
+
+            async def execute(self):
+                return self.results
+
+            async def hmget(self, _key, fields):
+                return [world.ledger.data[key].get(field.encode()) for field in fields]
+
+        limits = [{"client:a": 10**6, "team:t": 10**6}] * 2
+        exact = store(Client(world), "a", limits)
+        prefix = label(world.now())
+        crashed, call = Hold(prefix + TAG + "0" * 24, 500), Hold(prefix + "1" * 32, 20)
+
+        async def leave():
+            await provision_month(Client(world), "test", month)
+            await exact.reserve(crashed)
+            await exact.reserve(call)
+
+        asyncio.run(leave())
+        with mock.patch.object(reconcile_valkey_policy, "primary", lambda: Connection(world)):
+            command = reconcile_valkey_policy._run
+            page = command("pending", {"namespace": "test", "month": month})
+            self.assertIn("allowance", page["note"])
+            records = {record["attempt"]: record for record in page["records"]}
+            self.assertTrue(records[crashed.attempt]["allowance"])
+            self.assertNotIn("allowance", records[call.attempt])
+            shown = command("inspect", records[crashed.attempt])
+            self.assertEqual((shown["status"], shown["allowance"], shown["note"]), ("pending", True, page["note"]))
+            self.assertEqual(command("inspect", records[call.attempt]), {"status": "pending"})
+            evidence = {"evidence": "exact_spend", "reference": "ticket"}
+            with self.assertRaises(ValueError):
+                command("apply", records[call.attempt] | {"allowance": True, "actual": 3} | evidence)
+            for attempt, actual in ((call.attempt, 3), (crashed.attempt, 321)):
+                self.assertEqual(
+                    command("apply", records[attempt] | {"actual": actual} | evidence), {"status": "settled"},
+                )
+            page = command("pending", {"namespace": "test", "month": month})
+            self.assertEqual(page, {"cursor": "0", "pending": 0, "records": []})
+        self.assertEqual({balance[1:] for balance in world.ledger.balances().values()}, {(324, 0)})
 
 
 if __name__ == "__main__":

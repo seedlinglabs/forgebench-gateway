@@ -3,6 +3,14 @@
 Stop writers, back up the primary and pipe a private JSON record on stdin.
 The operator must independently verify and preserve the final spend evidence.
 The command never initializes or resets missing state and never ages out claims.
+
+A record with "allowance": true holds money for many calls of one client, not
+for one call (see valkey_budget_allowances). Settle every other record first.
+Then apply the total spend of the calls it covered that have no record of their
+own. The worker's log names the allowance with its known spend and lists calls
+that are not included. After a crash without a log, use your own usage records.
+Leave it pending if you cannot establish the exact total. It never covers calls
+that were admitted without it.
 """
 
 import asyncio
@@ -14,10 +22,21 @@ from datetime import date
 from .budget import Hold
 from .errors import GatewayError
 from .reconcile_budget import _run_cli, _settlement_amount
+from .valkey_allowance import TAG
 from .valkey_budget import _MONTH_FIELD, ValkeyCalendarBudget, _integer, _month_key, _month_marker
 from .valkey_policy import primary, validate_namespace
 
 _ATTEMPT = re.compile(r"[0-9]{4}-[0-9]{2}:[0-9]{2}:[0-9a-f]{32}")
+_ALLOWANCE = (
+    "This hold is a worker's allowance for many calls, not one call. It is left over from a crash, or from a "
+    "shutdown without Valkey. Settle all other records first. Then apply the total spend of its calls that have "
+    "no record of their own: the known spend in the worker's log plus the calls that the log says it does not include. "
+    "Run this command with --help for details."
+)
+
+
+def _is_allowance(attempt):
+    return attempt[11:].startswith(TAG)
 
 
 def _limits(data):
@@ -56,7 +75,7 @@ async def _pending_record(conn, key, namespace, month, field, raw):
     # Confirm this exact group and estimate atomically before offering the operator a record.
     if await ledger.inspect(Hold(attempt, result["estimate"])) is not None:
         raise ValueError
-    return result
+    return result | {"allowance": True} if _is_allowance(attempt) else result
 
 
 async def _pending(data):
@@ -81,7 +100,8 @@ async def _pending(data):
             ]
             if len(records) > count or (start == next_cursor == 0 and len(records) != count):
                 raise ValueError
-            return {"cursor": str(next_cursor), "pending": count, "records": records}
+            page = {"cursor": str(next_cursor), "pending": count, "records": records}
+            return page | {"note": _ALLOWANCE} if any("allowance" in r for r in records) else page
         except Exception:
             # Never expose driver diagnostics or print a partially validated page.
             raise ValueError from None
@@ -96,10 +116,11 @@ async def _reconcile(action, data):
     namespace = validate_namespace(data.pop("namespace"))
     daily, monthly = _limits(data)
     actual = _settlement_amount(data) if action == "apply" else None
+    allowance = data.pop("allowance", False)  # Copied from a pending record.
     if data.keys() != {"attempt", "estimate"}:
         raise ValueError
     hold = Hold(**data)
-    if not _ATTEMPT.fullmatch(hold.attempt):
+    if not _ATTEMPT.fullmatch(hold.attempt) or allowance not in (False, _is_allowance(hold.attempt)):
         raise ValueError
     async with primary() as connection:
         ledger = ValkeyCalendarBudget(connection, namespace, daily=daily, monthly=monthly)
@@ -109,7 +130,10 @@ async def _reconcile(action, data):
             await ledger.settle(hold, actual)
             return {"status": "settled"}
         value, hint = await ledger.inspect_request(hold)
-        return {"status": "pending", **hint} if value is None else {"status": "settled", "actual": value}
+        if value is not None:
+            return {"status": "settled", "actual": value}
+        note = {"allowance": True, "note": _ALLOWANCE} if _is_allowance(hold.attempt) else {}
+        return {"status": "pending", **hint, **note}
 
 
 def _run(action, data):
