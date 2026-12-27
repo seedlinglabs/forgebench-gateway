@@ -63,9 +63,8 @@ impl Translator for FoundryChat {
     }
 }
 
-/// Foundry wants `api-key: KEY`, which [`AuthStyle`] can't express yet. Requests are refused with
-/// 401 until this is changed. See INTERFACE_NOTES.md.
-const AUTH: AuthStyle = AuthStyle::Bearer;
+/// Foundry takes its key in `api-key`.
+const AUTH: AuthStyle = AuthStyle::ApiKey;
 
 /// Options of a text-only provider. `stream_options` changes nothing there.
 pub(crate) const TEXT_OPTIONS: &[&str] = &[

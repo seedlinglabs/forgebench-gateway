@@ -66,7 +66,7 @@ pub fn provider_headers(out: &Outbound, target: &Target) -> Headers {
     let key = target.key.expose();
     headers.push(match out.auth {
         // Until gw-types has a style for it. See INTERFACE_NOTES.md.
-        AuthStyle::Bearer if target.family == Family("azureai") => ("api-key".into(), key.into()),
+        AuthStyle::ApiKey => ("api-key".into(), key.into()),
         AuthStyle::Bearer => ("authorization".into(), format!("Bearer {key}")),
         other => panic!("unexpected credential style {other:?}"),
     });

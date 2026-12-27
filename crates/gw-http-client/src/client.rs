@@ -365,6 +365,7 @@ impl Client {
             AuthStyle::Bearer => "authorization: Bearer ",
             AuthStyle::DeepgramToken => "authorization: Token ",
             AuthStyle::XApiKey => "x-api-key: ",
+            AuthStyle::ApiKey => "api-key: ",
             AuthStyle::GoogApiKey => "x-goog-api-key: ",
             AuthStyle::XiApiKey => "xi-api-key: ",
         };

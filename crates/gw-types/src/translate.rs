@@ -12,6 +12,8 @@ pub enum AuthStyle {
     Bearer,
     /// `x-api-key: KEY`
     XApiKey,
+    /// `api-key: KEY`
+    ApiKey,
     /// `x-goog-api-key: KEY`
     GoogApiKey,
     /// `xi-api-key: KEY`

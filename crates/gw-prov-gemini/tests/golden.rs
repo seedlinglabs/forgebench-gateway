@@ -59,6 +59,7 @@ fn sent(prepared: &Prepared, key: &str) -> Sent {
         out.headers.iter().map(|(n, v)| ((*n).to_owned(), v.clone())).collect();
     headers.push(match out.auth {
         AuthStyle::Bearer => ("authorization".into(), format!("Bearer {key}")),
+        AuthStyle::ApiKey => ("api-key".into(), key.into()),
         AuthStyle::GoogApiKey => ("x-goog-api-key".into(), key.into()),
         other => panic!("{other:?}"),
     });

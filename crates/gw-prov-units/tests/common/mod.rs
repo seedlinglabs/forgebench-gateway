@@ -64,6 +64,7 @@ pub fn headers(out: &Outbound, key: &str) -> Vec<(String, String)> {
     let mut all: Vec<_> = out.headers.iter().map(|(n, v)| ((*n).to_owned(), v.clone())).collect();
     all.push(match out.auth {
         AuthStyle::Bearer => ("authorization".into(), format!("Bearer {key}")),
+        AuthStyle::ApiKey => ("api-key".into(), key.into()),
         AuthStyle::GoogApiKey => ("x-goog-api-key".into(), key.into()),
         other => panic!("{other:?}"),
     });

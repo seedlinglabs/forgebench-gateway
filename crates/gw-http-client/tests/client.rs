@@ -442,6 +442,7 @@ async fn the_exact_request() {
         (AuthStyle::Bearer, "authorization: Bearer k"),
         (AuthStyle::DeepgramToken, "authorization: Token k"),
         (AuthStyle::XApiKey, "x-api-key: k"),
+        (AuthStyle::ApiKey, "api-key: k"),
         (AuthStyle::GoogApiKey, "x-goog-api-key: k"),
         (AuthStyle::XiApiKey, "xi-api-key: k"),
     ] {
