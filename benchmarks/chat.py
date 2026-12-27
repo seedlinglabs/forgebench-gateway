@@ -58,7 +58,7 @@ def gateway():
         FORGEBENCH_GATEWAY_MODELS=json.dumps({MODEL: f"openai/{MODEL}"}),
         OPENAI_API_KEY="synthetic-provider",
         FORGEBENCH_GATEWAY_HTTP_TRANSPORT="aiohttp",
-        FORGEBENCH_GATEWAY_JSON_DECODER="msgspec",
+        FORGEBENCH_GATEWAY_JSON_DECODER=os.environ.get("BENCH_DECODER", "msgspec"),
         FORGEBENCH_GATEWAY_MAX_ATTEMPTS="1",
     )
     FAMILIES["openai"] = replace(
