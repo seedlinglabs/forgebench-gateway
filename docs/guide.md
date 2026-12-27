@@ -1242,7 +1242,13 @@ for TLS, timeouts and proxies.
   (60 by default) is killed and replaced. Its open requests are lost. If no
   worker can start, the command exits with status 1.
 - **Replace one worker.** Send `SIGTERM` to a worker process. It finishes its
-  requests and a new one starts.
+  requests, passes its connections to the other workers and a new one starts.
+  TLS connections are closed instead.
+- **Metrics.** `GET /metrics` reaches any one worker and reports only that
+  worker. Successive scrapes can go backwards, so don't use them for totals.
+  To scrape each worker, run single-process servers on separate ports.
+- **Load balancers.** Set `--keep-alive` above the idle timeout of the load
+  balancer. Otherwise it can send a request on a connection that is closing.
 
 ### Correlating requests with LiteLLM clients
 

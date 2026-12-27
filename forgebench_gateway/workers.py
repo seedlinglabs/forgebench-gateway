@@ -44,6 +44,10 @@ HAND_OVER_AT = 3
 TICK = 0.1
 STALLED_AFTER = 1.0
 MAX_BACKOFF = 30.0
+# Seconds a worker may take to start before it counts as stuck.
+START_LIMIT = 60.0
+# Seconds a stopping worker waits for the rest of a request or TLS handshake that has begun.
+FINISH_READING = 2.0
 
 
 @dataclass(frozen=True)
@@ -76,9 +80,11 @@ class Board:
 
     def __init__(self, workers: int):
         self.workers = workers
-        # Row `workers` of the sent table belongs to the parent.
+        # Row `workers` of the sent table belongs to the parent. So does the row of stalled workers.
         self.width = -(-workers // LINE) * LINE
-        self.sent = (workers + 1) * LINE
+        self.stalled = (workers + 1) * LINE
+        self.sent = self.stalled + self.width
+        # The parent writes this line: 1 to stop, 2 to stop at once.
         self.stop = workers * LINE
         words = self.sent + (workers + 1) * self.width
         self.words = memoryview(mmap.mmap(-1, words * 8)).cast("q")
@@ -92,6 +98,10 @@ class Board:
     def total_taken(self, target: int) -> int:
         line = target * LINE
         return self.words[line + GOT] + self.words[line + TAKEN]
+
+    def usable(self, target: int) -> bool:
+        words, line = self.words, target * LINE
+        return words[line + STATE] == READY and not words[line + FULL] and not words[self.stalled + target]
 
     def queued(self, target: int) -> int:
         return self.total_sent(target) - self.total_taken(target)
@@ -188,17 +198,21 @@ def _balanced(base: type, worker: "WorkerServer") -> type:
     from uvicorn.protocols.http.h11_impl import H11Protocol
 
     words, depth, conns = worker.board.words, worker.line + DEPTH, worker.line + CONNS
+    state = worker.line + STATE
 
     class Balanced(base):
         # Idle: the last response is complete and no byte of another request was read.
         idle = True
         used = False
         partial = False
+        # A connection that has not sent a request yet has no keep-alive timer.
+        fresh = True
         message = NEW
 
         def connection_made(self, transport):
             super().connection_made(transport)
             words[conns] = len(self.connections)
+            self.fresh = self.message[:1] == NEW
             if self.message[:1] == IDLE:
                 self.timeout_keep_alive_task = self.loop.call_later(
                     self.timeout_keep_alive, self.timeout_keep_alive_handler
@@ -216,10 +230,12 @@ def _balanced(base: type, worker: "WorkerServer") -> type:
                 return super().data_received(data)
             if words[depth] >= HAND_OVER_AT and worker.hand_over(self, data):
                 return
+            if words[state] == DRAINING and len(data) < MAX_MESSAGE and worker.pass_on(self, REQUEST + data):
+                return
             self.start(data)
 
         def start(self, data):
-            self.idle = False
+            self.idle = self.fresh = False
             self.used = True
             words[depth] += 1
             try:
@@ -279,7 +295,9 @@ def _worker_server():
             yield
 
         def handle_exit(self, sig, frame):
-            self.force_exit = self.should_exit
+            # A service manager may signal this process as well as the parent. Only the
+            # parent knows whether that is a second stop.
+            self.force_exit = self.board.words[self.board.stop] > 1
             self.should_exit = True
 
         async def _serve(self, sockets=None):
@@ -299,7 +317,9 @@ def _worker_server():
             loop.add_reader(self.inbox, self.receive)
             loop.add_reader(self.control, self.parent_gone)
             self.board.words[self.line + STATE] = READY
-            self.control.send(b"r")
+            with contextlib.suppress(OSError):
+                # If the parent has gone, the control reader stops this worker.
+                self.control.send(b"r")
             if self.should_exit:
                 # Stopped while starting. Uvicorn would skip the application's shutdown.
                 await self.shutdown()
@@ -350,14 +370,14 @@ def _worker_server():
 
         def hand_over(self, protocol, data):
             """Pass a request that has just arrived to a worker with less waiting work."""
-            if len(data) >= MAX_MESSAGE:
+            if not self.others or len(data) >= MAX_MESSAGE:
                 return False
             words, others = self.board.words, self.others
             # Rotate, so that equal workers take turns. Look at four at most.
             others.append(others.pop(0))
             low, target = words[self.line + DEPTH] - HAND_OVER_AT + 1, None
             for i, line in others[:4]:
-                if words[line + STATE] == READY and not words[line + FULL]:
+                if self.board.usable(i):
                     load = words[line + DEPTH] + self.board.queued(i)
                     if load < low:
                         low, target = load, i
@@ -394,7 +414,7 @@ def _worker_server():
 
         def even_out(self):
             words = self.board.words
-            ready = [(words[line + BUSY], i) for i, line in self.others if words[line + STATE] == READY]
+            ready = [(words[line + BUSY], i) for i, line in self.others if self.board.usable(i)]
             used = [c for c in self.server_state.connections if getattr(c, "used", False)]
             if ready and used:
                 low, target = min(ready)
@@ -416,14 +436,24 @@ def _worker_server():
                 self.receive()
                 for c in list(state.connections - told):
                     idle = getattr(c, "idle", False)
-                    if idle and self.pass_on(c):
+                    if idle and self.pass_on(c, NEW if c.fresh else IDLE):
                         continue
                     # A connection that was just accepted may have a request on its way.
-                    if not idle or c.cycle is not None or elapsed > 0.3:
+                    # Of another, perhaps only the first bytes have arrived.
+                    wait = 0.3 if idle else FINISH_READING
+                    unanswered = c.fresh if idle else hasattr(c, "idle") and (
+                        c.cycle is None or c.cycle.response_complete
+                    )
+                    # Uvicorn would close it after its response, without telling the client,
+                    # which may already have sent another request. Pass it on instead.
+                    movable = hasattr(c, "idle") and not idle and self.can_move(c)
+                    if movable and elapsed <= self.options.graceful_timeout / 2:
+                        continue
+                    if not unanswered or elapsed > wait:
                         told.add(c)
                         c.shutdown()
                 words[self.line + BEAT] += 1
-                if not (state.connections or state.tasks or self.attaching):
+                if not (state.connections or state.tasks or self.attaching and elapsed <= FINISH_READING):
                     break
                 if elapsed > self.options.graceful_timeout:
                     break
@@ -439,13 +469,17 @@ def _worker_server():
                 await asyncio.wait(left, timeout=self.options.settle_timeout)
             await self.lifespan.shutdown()
 
-        def pass_on(self, protocol):
+        def can_move(self, protocol):
+            return (
+                protocol.scheme == "http" and not self.board.words[self.board.stop]
+                and any(self.board.usable(i) for i, _ in self.others)
+            )
+
+        def pass_on(self, protocol, message):
             """Give an idle connection to another worker when only this one stops."""
-            words = self.board.words
-            for i, line in self.others:
-                if words[line + STATE] == READY and self.move(protocol, i, IDLE if protocol.cycle else NEW):
-                    return True
-            return False
+            if self.others:
+                self.others.append(self.others.pop(0))
+            return any(self.board.usable(i) and self.move(protocol, i, message) for i, _ in self.others)
 
     return WorkerServer
 
@@ -532,6 +566,7 @@ class Supervisor:
         line = worker.index * LINE
         for field in (STATE, DEPTH, CONNS, BUSY, FULL):
             self.board.words[line + field] = 0
+        self.board.words[self.board.stalled + worker.index] = 0
         worker.started, worker.quiet, worker.kill_at, worker.beat = now, 0.0, None, -1
         signals = {signal.SIGTERM, signal.SIGINT}
         ends = ()
@@ -626,12 +661,7 @@ class Supervisor:
     # Connections
 
     def usable(self, worker: Worker) -> bool:
-        line = worker.index * LINE
-        words = self.board.words
-        return (
-            worker.pid != 0 and words[line + STATE] == READY and not words[line + FULL]
-            and worker.quiet < STALLED_AFTER
-        )
+        return worker.pid != 0 and self.board.usable(worker.index)
 
     def place(self, message: bytes, sock: socket.socket) -> bool:
         """Queue a connection for the least loaded worker that has room."""
@@ -644,7 +674,8 @@ class Supervisor:
             held = [words[w.index * LINE + CONNS] + self.board.queued(w.index) for w in order]
             # Weigh recent CPU use and open connections against their averages.
             by_busy = 1 / (sum(busy) / len(busy) + 50)
-            by_held = 1 / (sum(held) / len(held) + 1)
+            # A worker killed between a send and its count can leave a sum below zero.
+            by_held = 1 / (max(0, sum(held)) / len(held) + 1)
             score = {w: b * by_busy + h * by_held for w, b, h in zip(order, busy, held)}
             order.sort(key=score.__getitem__)
         for worker in order:
@@ -653,8 +684,8 @@ class Supervisor:
                 return True
         return False
 
-    def accept(self, now: float) -> None:
-        for _ in range(64):
+    def accept(self, now: float, most: int = 64) -> None:
+        for _ in range(most):
             try:
                 # macOS drops a connection that it cannot give a descriptor.
                 if not _has_spare_fd(self.listener):
@@ -715,11 +746,13 @@ class Supervisor:
     def stop(self) -> None:
         if self.stopping:
             log.warning("Second stop signal. Requests in progress are cancelled")
+            self.board.words[self.board.stop] = 2
         else:
             log.info("Stopping. Requests in progress have %g seconds", self.options.graceful_timeout)
             self.stopping = True
             if self.listening:
-                self.accept(time.monotonic())
+                # Closing the port resets every connection that still waits in the kernel.
+                self.accept(time.monotonic(), self.options.backlog + 64)
             self.pause_accept(float("inf"))
             self.listener.close()
             self.board.words[self.board.stop] = 1
@@ -745,7 +778,10 @@ class Supervisor:
             # Count only time this process also ran, so a suspended host stalls nobody.
             worker.quiet = 0.0 if state != READY or words[line + BEAT] != worker.beat else worker.quiet + elapsed
             worker.beat = words[line + BEAT]
+            words[self.board.stalled + worker.index] = worker.quiet >= STALLED_AFTER
             stuck = 0 < self.options.stuck_timeout < worker.quiet
+            if state == STARTING and self.options.stuck_timeout > 0 and worker.kill_at is None:
+                stuck = now - worker.started > max(START_LIMIT, self.options.stuck_timeout)
             if stuck or worker.kill_at is not None and now >= worker.kill_at:
                 log.error("Worker %d %s. Killing it", worker.pid, "is stuck" if stuck else "did not stop in time")
                 os.kill(worker.pid, signal.SIGKILL)
@@ -760,7 +796,13 @@ class Supervisor:
             and any(map(self.usable, self.workers))
         ):
             if not self.listening:
-                self.listener.listen(self.options.backlog)
+                try:
+                    self.listener.listen(self.options.backlog)
+                except OSError as exc:
+                    # Linux reports a port that another launcher took meanwhile only now.
+                    log.error("Could not listen on port %d: %s", self.options.port, exc.strerror)
+                    self.code = 1
+                    return self.stop()
                 self.listening = True
                 log.info("Serving on %s port %d", *self.listener.getsockname()[:2])
             self.selector.register(self.listener, selectors.EVENT_READ, "accept")
@@ -821,7 +863,12 @@ class Supervisor:
 
 
 def _reason(code: int) -> str:
-    return f"signal {signal.Signals(-code).name}" if code < 0 else f"exit code {code}"
+    if code >= 0:
+        return f"exit code {code}"
+    try:
+        return f"signal {signal.Signals(-code).name}"
+    except ValueError:
+        return f"signal {-code}"  # Most real-time signals have no name.
 
 
 def serve(options: Options) -> int:
@@ -833,6 +880,8 @@ def serve(options: Options) -> int:
         # macOS refuses values above a kernel limit. The old limit then stays.
         with contextlib.suppress(OSError, ValueError):
             resource.setrlimit(resource.RLIMIT_NOFILE, (hard, hard))
+    if os.environ.get("FORGEBENCH_GATEWAY_METRICS_TOKEN") and options.workers > 1:
+        log.warning("GET /metrics reports only the worker that answers, not the whole gateway")
     try:
         supervisor = Supervisor(options)
     except OSError as exc:
