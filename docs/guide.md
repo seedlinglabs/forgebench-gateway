@@ -451,6 +451,25 @@ Shared provider code uses process-wide settings for
 and TLS trust paths (`SSL_CERT_FILE`, `SSL_CERT_DIR`) also apply process-wide.
 Set these before launching Python. An app cannot override them.
 
+### Provider connections over HTTPS
+
+Provider certificates and host names are always verified. For a private CA, set
+`SSL_CERT_FILE` to a bundle that contains it. There is no switch to turn
+verification off.
+
+A new HTTPS connection costs two extra network round trips, and long prompts
+then wait for TCP to speed up. The `aiohttp` transport keeps up to 500
+connections for each provider in each worker and reuses the newest first. An
+idle one is not reused after 120 seconds. Allow about 220 KiB of memory for
+each idle connection, and enough file descriptors (`ulimit -n`) for 500
+connections per provider and worker, plus clients.
+
+On Linux, set `net.ipv4.tcp_slow_start_after_idle=0` for the gateway, for
+example with `docker run --sysctl net.ipv4.tcp_slow_start_after_idle=0`. By
+default the kernel slows a connection down again while it waits for a long
+answer. In a test with a 40 ms round trip, this setting cut the time to send a
+66 kB prompt on an idle connection by 80 ms, and a 1 MB prompt by 160 ms.
+
 ## Configure one model
 
 Set these variables in the environment that starts your Python app or

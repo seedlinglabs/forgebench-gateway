@@ -57,7 +57,24 @@ def _trace_config():
     return config
 
 
-class _Payload(aiohttp.BytesPayload):
+# The TLS layer keeps a buffer as large as the largest write for the life of its connection.
+TLS_WRITE_BYTES = 128 * 1024
+
+
+class _Body(aiohttp.BytesPayload):
+    """Encrypt a large body in slices, so that an idle connection does not hold its size in memory."""
+
+    async def write_with_length(self, writer, content_length):
+        body, size = self._value, TLS_WRITE_BYTES
+        if len(body) > size and (transport := writer.transport) is not None and transport.get_extra_info("ssl_object"):
+            body = memoryview(body)[:content_length]
+            while len(body) > size:
+                await writer.write(body[:size], drain=False)
+                body = body[size:]
+        await writer.write(body[:content_length])
+
+
+class _Payload(_Body):
     """Report a complete send only after the writer accepts the entire request."""
 
     def __init__(self, request: httpx.Request):
@@ -202,7 +219,7 @@ def _client_timeout(connect: float | None) -> aiohttp.ClientTimeout:
 
 
 class _Connector(aiohttp.TCPConnector):
-    """Mark failures to obtain a connection, for sessions without trace hooks."""
+    """Reuse the newest idle connection, and mark failures to obtain one for sessions without trace hooks."""
 
     async def connect(self, req, traces, timeout):
         try:
@@ -210,6 +227,16 @@ class _Connector(aiohttp.TCPConnector):
         except (TimeoutError, aiohttp.ClientConnectorError) as exc:
             exc.forgebench_unacquired = True
             raise
+
+    def _release(self, key, protocol, *, should_close=False):
+        # aiohttp takes idle connections from the left and returns them on the
+        # right. The oldest is the likeliest to be closed by the provider just as
+        # a request is written to it, and a POST that may have been sent is not
+        # repeated. The newest also keeps more of its TCP congestion window.
+        super()._release(key, protocol, should_close=should_close)
+        idle = self._conns.get(key)
+        if idle and idle[-1][0] is protocol:
+            idle.appendleft(idle.pop())
 
 
 def _unacquired(exc: BaseException) -> bool:
@@ -332,7 +359,7 @@ class AiohttpTransport(httpx.AsyncBaseTransport):
     async def post(self, request: BufferedPost) -> httpx.Response:
         """Send a request whose caller owns the deadline, so only connecting needs timers."""
         response, stream = await self._exchange(
-            "POST", request.target, request.headers, aiohttp.BytesPayload(request.content),
+            "POST", request.target, request.headers, _Body(request.content),
             pool=request.connect, connect=request.connect,
         )
         if 200 <= response.status < 300 and "Content-Encoding" not in response.headers:

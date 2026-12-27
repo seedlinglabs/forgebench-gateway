@@ -1,0 +1,9 @@
+#!/bin/bash
+# matrix OUT ROUNDS [TLS...]: every size and API, arms interleaved, under the shared lab lock when LAB_LOCK is set.
+cd "$(dirname "$0")"; out=$1; rounds=$2; shift 2; modes=${*:-off 1.3}
+cell() { api=$1 size=$2 rate=$3; shift 3; for x in "$@"; do ./run ${x%/*} $api $size $rate 8 tls=${x#*/} warm=3 2>>"$out.err" | tail -1 >> "$out"; done; }
+export -f cell; export out
+for ((r = 0; r < rounds; r++)); do for s in "chat 400 1000" "messages 400 1000" "chat 66000 400" "messages 66000 400" "chat 338000 150" "messages 338000 150" "chat 1000000 50" "messages 1000000 50"; do
+  t=(); for m in $modes; do if ((r % 2)); then t=(bifrost/$m forge/$m "${t[@]}"); else t+=(forge/$m bifrost/$m); fi; done
+  ${LAB_LOCK:+lockf -t 1800 $LAB_LOCK} bash -c "cell $s ${t[*]}"
+done; done
