@@ -332,3 +332,7 @@ Send traffic back to Python and stop native with `SIGTERM`. No data migration is
 - Hosted test names were matched to features by file name. Their contents were not reviewed one by one.
 - The Rust in INTERFACES.md has not been compiled. This machine has no Rust toolchain, and Docker was out of scope. Compiling it is the first step in WAVES.md.
 - Hosted usage was found by reading imports. Code that builds import names at run time would be missed.
+
+## Added ruling request (28 December): implausible provider usage
+
+A provider that reports an absurd token count, by fault or on purpose, is charged at face value in Python and in the prototypes, so one bad reply can use up a client's budget. Proposal: when reported usage is more than a configurable multiple of the request's own bounds (input above one token per body byte, or output above the requested limit), keep the hold and log it instead of settling. This changes Python's behaviour, so it needs the owner's approval. Until then P13 and P12 keep Python's rule and leave one place where the check can be added.
