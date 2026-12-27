@@ -1,0 +1,33 @@
+# Third-party notices
+
+This crate is a port of Python modules (`anthropic_chat.py`, `vertex_chat.py`, `cloud_messages.py`,
+`foundry_chat.py`, `azure_chat.py`, parts of `openai_chat.py`) that adapt or were checked against
+LiteLLM 1.105.1, https://github.com/BerriAI/litellm. It includes the model lists and output limits,
+the request mappings, the Vertex body transform and the schema cleaning rules.
+
+`src/regex.rs` follows the checks of Python's `re` module (Python Software Foundation License).
+`src/tables.rs` is derived from the Unicode Character Database through Python's `unicodedata`.
+
+## LiteLLM
+
+MIT License
+
+Copyright (c) 2023 Berri AI
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
