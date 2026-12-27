@@ -168,25 +168,72 @@ Adding a cap partway through a period misses earlier spend. Removing a cap
 stops tracking that balance. A new namespace would also disconnect the
 gateway from its existing holds.
 
-## Reduce Valkey round trips (experimental)
+## Reduce Valkey round trips
 
 Set `"valkey_budget_allowances": true` in a policy that uses
-`valkey_budget_namespace`. Each worker then reserves a small allowance for
-each busy client and admits buffered text and embeddings calls from it.
-Streams, speech and clients with fewer than about four calls a second per
-worker still reserve each call.
+`valkey_budget_namespace`. The default is `false`. Each worker then reserves
+a small allowance for each busy client and admits buffered text and
+embeddings calls from it. Streams, speech and clients with fewer than about
+four calls a second per worker still reserve each call.
 
 - Every allowance is an ordinary reservation of at most 1% of the smallest
   remaining limit, so estimates still fit every limit across workers.
 - `committed` lags by up to about six seconds, or longer during a Valkey
   outage. `pending` includes idle allowances. Close to a limit, a call can be
   refused while that idle money is on its way back.
+- If calls cost more than their allowance holds, the worker reports the
+  overrun at once, as it does without allowances. It also gives every
+  unfinished call a hold of its own in the same step, even with no money left.
 - Calls settled from an allowance have no record of their own in the ledger.
-  Calls with unknown usage still get one, with any provider request ID.
-- A crashed worker leaves its allowances pending. The last part of their
-  attempt IDs starts with `a110ca7e`. Reconcile them from the provider's usage.
+  Calls with unknown usage get one, with any provider request ID. So do calls
+  that finish more than about five seconds after their allowance closes.
 - Keep worker clocks within 30 seconds of the primary. Calls reserve
   individually during the last 30 seconds of each UTC day.
+
+You can turn this on or off with a rolling restart. Workers with and without
+allowances, including older versions, can share a ledger. Allow at least
+five seconds after the last call for a worker to stop.
+
+If a worker cannot open an allowance, calls reserve individually. The
+`forgebench_gateway.gateway_core.valkey_allowance` logger warns once per
+client and outage, and reports recovery at `INFO`. It also logs any hold that
+stays unsettled for several seconds.
+
+### Reconcile an allowance
+
+A worker that crashes, or stops while Valkey is unreachable, leaves its
+allowances pending. The money stays reserved, so the client can spend less but
+never more. An unresolved allowance also prevents sealing the month.
+
+[`reconcile_valkey_policy pending`](guide.md#recover-a-pending-spend-reservation)
+marks these records with `"allowance": true`. The last part of their attempt
+IDs starts with `a110ca7e`. One allowance covers many calls of one client,
+so no single provider request explains it.
+
+1. Stop all writers and back up the ledger. Settle every other pending record
+   for that client and day first.
+2. Search the worker logs for the allowance ID. After a failed shutdown they
+   show its known spend, and list each call that this amount does not include.
+   Add the verified cost of those calls. A call with its own record in the
+   ledger is not part of the allowance.
+3. After a crash there is no such log. If you keep complete usage records,
+   price the client's calls for that UTC day and subtract the client's daily
+   `committed` balance. The rest belongs to its pending allowances. With more
+   than one, apply it all to one of them and `confirmed_non_spend` to the others.
+4. If you cannot establish the exact amount, leave the allowance pending.
+
+### Share one Valkey connection
+
+Set `"valkey_pipeline": true` with any Valkey namespace to send all of a
+worker's budget, limit, concurrency and idempotency operations over one
+connection per event loop. Operations that arrive together leave in one write.
+This needs `hiredis`, which `requirements-valkey.txt` installs. Startup fails
+if it is missing.
+
+The default is `false`, which uses a pool of up to 128 connections. With one
+connection, a lost or late reply fails every operation in flight on that worker
+instead of one. The setting does not change the data in Valkey, so you can also
+change it with a rolling restart.
 
 ## Size and close a Valkey month
 

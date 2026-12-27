@@ -96,7 +96,7 @@ For each `requirements-NAME.txt` below, the matching wheel extra is `NAME`.
 | `requirements-tokenizer.txt` | Enable local Chat token estimates with `FORGEBENCH_GATEWAY_TOKENIZER_DIR`. See the vocabulary requirements below. |
 | `requirements-metrics.txt` | Set `FORGEBENCH_GATEWAY_METRICS_TOKEN` to a separate operator secret. Scrape `GET /metrics` directly on each worker with `Authorization: Bearer <operator-token>`. Metrics are disabled by default. |
 | `requirements-stored.txt` | Provides `cryptography` for stored Responses and managed OpenAI Files and Batches. Enable them in a managed policy with a pinned SQLite spend ledger. |
-| `requirements-valkey.txt` | Provides the `redis` Python client for shared policy state. Set `FORGEBENCH_GATEWAY_VALKEY_URL` to your Valkey primary and configure the corresponding policy namespaces. |
+| `requirements-valkey.txt` | Provides the `redis` Python client and the `hiredis` parser for shared policy state. Set `FORGEBENCH_GATEWAY_VALKEY_URL` to your Valkey primary and configure the corresponding policy namespaces. |
 | `requirements-bedrock.txt` | Adds the EventStream decoder for `"stream": true` Chat Completions on `bedrock/...` aliases. Set `BEDROCK_REGION` and `BEDROCK_API_KEY`. Buffered Converse works with the base dependencies. |
 
 The metrics scrape reports inference request counts, active requests, time to first response
@@ -184,6 +184,7 @@ and a shared budget store.
   `model_prices`, and a durable, non-evicting primary. Provision each UTC spend
   month before use with `python -m forgebench_gateway.gateway_core.valkey_policy provision --namespace NAME --month YYYY-MM`.
   Use the SQLite spend ledger for stored Responses and managed Files and Batches.
+  For busy deployments, see how to [reduce Valkey round trips](budgets.md#reduce-valkey-round-trips).
 
 When `team_budgets` is set, every ID in `client_budgets` must appear in
 `client_teams`. Remove obsolete entries or correct mismatched IDs before
@@ -359,7 +360,8 @@ with `{"namespace":"NAME","month":"YYYY-MM"}` for the original UTC month.
 Pass each returned cursor back as a string until it is `"0"`. Pages can be
 empty or repeat records. Keep each complete record, including private client
 and team limits, for `inspect` and `apply`. Use the same evidence fields as for
-SQLite.
+SQLite. A record with `"allowance": true` covers many calls. See
+[how to reconcile an allowance](budgets.md#reconcile-an-allowance).
 
 ### Compact a text conversation
 

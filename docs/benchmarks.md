@@ -179,6 +179,10 @@ sh benchmarks/run --rate 5000 --duration 120
 sh benchmarks/run --rate 5000 --duration 600
 ```
 
+The published runs reserve each call and use the default connection pool.
+To measure the [optional settings](budgets.md#reduce-valkey-round-trips), add
+`--valkey-budget-allowances` or `--valkey-pipeline` to a `--policy budget` run.
+
 The [runner](../benchmarks/chat.py) validates a readiness reply before timing
 and rejects an incorrect token. It reports the target, scheduled and issued
 counts, successful requests/s, status codes, errors and full-response
