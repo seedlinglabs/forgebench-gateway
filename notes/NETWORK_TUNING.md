@@ -12,3 +12,12 @@ Linux shrinks a TCP connection's sending window after a short idle time (`net.ip
 - It is a host or network namespace setting. In Kubernetes it needs an allowed unsafe sysctl or a node setting. It is not something the gateway can set for itself without privileges.
 - To verify on a real network before recommending it: real provider edges, loss, and shared egress. A larger burst after idle can lose packets on a congested link.
 - Early forwarding (../blood/early) is not worth shipping by default. Opt-in only, HTTP/1.1 provider under the operator's control, bodies near 1 MB.
+
+# Data path experiments, 28 December (noisy VM, ranking more reliable than size)
+
+- **Packing** connections onto as few workers as the load needs cut CPU by about 6% (short), 25% (66 kB) and 16% (1 MB), because fewer threads wake up. The combined build made 1 MB latency worse (p90 3.8 to 4.7 ms), so measure the tail before adopting. It is the opposite of spreading load evenly, which the Python launcher needs because its workers are slower.
+- **A bitmap for header names** halves request head parsing. Carries over to Rust.
+- **Peek, then splice** helps only large replies that need no rewriting.
+- **io_uring** is not worth it: slower at normal load, blocked by default container rules.
+- Pinning, busy polling and spinning cost far more CPU than they return.
+- Avoiding the budget round trip (allowances) remains the largest saving for short requests: about 33% of CPU.
