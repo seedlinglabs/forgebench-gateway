@@ -1,0 +1,603 @@
+//! Minutes, then the budget, then the minute charge. And the one object that holds all three.
+
+use crate::proof::{outcome_of_abandoned, settled_outcome};
+use crate::stores::{Ledger, MinuteLimits};
+use crate::tasks::{Log, Tasks};
+use gw_store_local::{RateHeaders, actual_tokens, rate_tokens};
+use gw_types::{
+    Admission, AttemptCx, BoxFuture, Call, Caller, Cap, Charge, ErrorKind, GatewayError, Hold,
+    MinuteAnswer, MinuteReceipt, Outcome, Price, Proof, Receipt, Reservation, Settlement,
+    StoreError, UnitKind, Units,
+};
+use std::collections::HashMap;
+use std::fmt;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+use std::time::Duration;
+
+/// Longest wait for the early note of a stream's request ID. A slow store must not delay the
+/// client's first byte. The note is repeated at settlement if it is missing.
+const NOTE_LIMIT: Duration = Duration::from_millis(100);
+
+/// **The policy for a store that fails to settle after the provider has answered.**
+///
+/// The hold stays pending in both cases, so no money is freed. The owner's ruling (work in
+/// `wt-sqlite-settle`) chooses the value that the application passes in [`Budget::unsettled`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Unsettled {
+    /// Python today: the client gets 503 instead of the reply, and a stream is cut.
+    #[default]
+    Withhold,
+    /// The client gets its reply, without a cost header. The same settlement is tried again in
+    /// the background. A ledger accepts a repeat of it, so it can't charge twice.
+    DeliverAndRetry,
+}
+
+/// Waits between background settlements, about a minute in all.
+const RETRIES: [Duration; 7] = [
+    Duration::from_millis(250),
+    Duration::from_millis(500),
+    Duration::from_secs(1),
+    Duration::from_secs(4),
+    Duration::from_secs(10),
+    Duration::from_secs(20),
+    Duration::from_secs(25),
+];
+
+/// The money side of admission.
+#[derive(Clone)]
+pub struct Budget {
+    /// The exact store.
+    pub store: Arc<dyn Ledger>,
+    /// Another view of the same ledger for buffered text and embeddings, for
+    /// `ValkeyBudgets::buffered`. A hold is settled in the view that reserved it.
+    pub buffered: Option<Arc<dyn Ledger>>,
+    /// Caps by client ID. A client without an entry is refused.
+    pub caps: HashMap<String, Arc<[Cap]>>,
+    /// Prices of the policy.
+    pub price: Arc<dyn Price>,
+    /// What happens if a settlement fails.
+    pub unsettled: Unsettled,
+    /// Save the provider's request ID before a stream starts (`valkey_stream_request_ids`).
+    pub early_notes: bool,
+}
+
+/// How many holds were made and how each ended. The three ways to end add up to `held`.
+#[derive(Default, Debug)]
+pub struct Counters {
+    held: AtomicU64,
+    exact: AtomicU64,
+    pending: AtomicU64,
+    failed: AtomicU64,
+    abandoned: AtomicU64,
+}
+
+/// One reading of the [`Counters`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Counts {
+    /// Admitted sends.
+    pub held: u64,
+    /// Settled with a known amount, zero included. All sends count here if there is no budget.
+    pub exact: u64,
+    /// Left pending, because the usage is unknown.
+    pub pending: u64,
+    /// The store could not record the end. Pending until reconciled.
+    pub failed: u64,
+    /// Of `held`: ended by a disconnect, a panic or a shutdown, not by the request itself.
+    pub abandoned: u64,
+}
+
+impl Counters {
+    /// A consistent reading only while nothing runs.
+    pub fn read(&self) -> Counts {
+        Counts {
+            held: self.held.load(SeqCst),
+            exact: self.exact.load(SeqCst),
+            pending: self.pending.load(SeqCst),
+            failed: self.failed.load(SeqCst),
+            abandoned: self.abandoned.load(SeqCst),
+        }
+    }
+}
+
+/// Called once for each hold when it ends, with what was settled and charged. For metrics.
+pub type OnSettled = Arc<dyn Fn(&Call, &Outcome, Option<Units>) + Send + Sync>;
+
+pub(crate) struct Shared {
+    pub on_settled: Option<OnSettled>,
+    pub minutes: Option<Arc<dyn MinuteLimits>>,
+    pub budget: Option<Budget>,
+    pub counters: Counters,
+    pub tasks: Tasks,
+    pub log: Log,
+}
+
+/// Decides whether a send may happen, and holds what it may cost.
+#[derive(Clone)]
+pub struct Admitter(pub(crate) Arc<Shared>);
+
+fn limit_unavailable() -> GatewayError {
+    GatewayError::local(ErrorKind::Unavailable, 503, "Gateway rate limit unavailable")
+}
+
+fn budget_unavailable() -> GatewayError {
+    GatewayError::local(ErrorKind::Unavailable, 503, "Gateway budget unavailable")
+}
+
+/// From `hold` and `charge`, a missing record means that this client has no limit at all.
+fn minutes_failed(error: StoreError) -> GatewayError {
+    match error {
+        StoreError::Missing => denied("Gateway rate limit unavailable"),
+        _ => limit_unavailable(),
+    }
+}
+
+fn too_fast(retry_after: Option<u64>) -> GatewayError {
+    GatewayError {
+        retry_after: retry_after.map(|seconds| seconds.to_string()),
+        ..GatewayError::limit("rate_limit_exceeded", "Gateway rate limit exceeded")
+    }
+}
+
+fn denied(what: &str) -> GatewayError {
+    // A grant that lacks a limit has the shape of a limit, without `detail`.
+    GatewayError::local(ErrorKind::Limit, 403, what)
+}
+
+/// A settlement error came after the send. Nothing about it is certain.
+fn settlement_failed(message: &str) -> GatewayError {
+    GatewayError::unavailable(message)
+}
+
+impl Admitter {
+    pub(crate) fn new(
+        minutes: Option<Arc<dyn MinuteLimits>>,
+        budget: Option<Budget>,
+        tasks: Tasks,
+        log: Log,
+        on_settled: Option<OnSettled>,
+    ) -> Self {
+        Self(Arc::new(Shared {
+            on_settled,
+            minutes,
+            budget,
+            counters: Counters::default(),
+            tasks,
+            log,
+        }))
+    }
+
+    /// Hold minutes and money for one send. `rates` records what was checked, for the headers.
+    ///
+    /// The work runs to its end even if this future is dropped, and what nobody received is
+    /// given back: a caller that went away can't have sent anything.
+    pub async fn admit(
+        &self,
+        caller: &Caller,
+        call: &Call,
+        rates: &mut RateHeaders,
+    ) -> Result<Held, GatewayError> {
+        let (shared, call) = (self.0.clone(), Arc::new(call.clone()));
+        let client = caller.client.clone();
+        let asked = rate_tokens(&call);
+        let work = async move { shared.admit(client.as_deref(), call).await };
+        let Some((answer, held)) = self.0.tasks.run(work).await else {
+            return Err(budget_unavailable());
+        };
+        if let Some(answer) = answer {
+            rates.record(&answer, asked);
+        }
+        held
+    }
+
+    /// Holds so far and how they ended.
+    pub fn counts(&self) -> Counts {
+        self.0.counters.read()
+    }
+
+    pub(crate) fn counts_minutes(&self) -> bool {
+        self.0.minutes.is_some()
+    }
+
+    pub(crate) fn priced(&self) -> bool {
+        self.0.budget.is_some()
+    }
+}
+
+type Admitted = (Option<MinuteAnswer>, Result<Held, GatewayError>);
+
+impl Shared {
+    async fn admit(self: Arc<Self>, client: Option<&str>, call: Arc<Call>) -> Admitted {
+        let Some(minutes) = &self.minutes else {
+            let money = self.reserve(client, &call).await;
+            return (None, money.map(|money| self.held(call, money, None)));
+        };
+        let (name, asked) = (client.unwrap_or_default(), rate_tokens(&call));
+        if self.budget.is_none() {
+            // Nobody else has to agree, so one write is enough.
+            let answer = match minutes.charge(name, &call.alias, asked).await {
+                Ok(answer) => answer,
+                Err(error) => return (None, Err(minutes_failed(error))),
+            };
+            let receipt = match &answer {
+                MinuteAnswer::Refused { retry_after, .. } => {
+                    let error = too_fast(*retry_after);
+                    return (Some(answer), Err(error));
+                }
+                MinuteAnswer::Held { receipt, .. } => receipt.clone(),
+            };
+            return (Some(answer), Ok(self.held(call, None, receipt)));
+        }
+        let held = minutes.hold(name, &call.alias, asked).await;
+        let (receipt, windows) = match held {
+            Ok(MinuteAnswer::Held { receipt, windows }) => (receipt, windows),
+            Ok(MinuteAnswer::Refused { retry_after, windows }) => {
+                let refused = MinuteAnswer::Refused { retry_after, windows };
+                return (Some(refused), Err(too_fast(retry_after)));
+            }
+            Err(error) => return (None, Err(minutes_failed(error))),
+        };
+        let bounded = |w: &gw_types::Window| w.bounds.rpm.is_some() || w.bounds.tpm.is_some();
+        let missing = receipt.is_none() && (windows.is_empty() || windows.iter().any(bounded));
+        let answer = Some(MinuteAnswer::Held { receipt: None, windows });
+        if missing {
+            return (answer, Err(limit_unavailable()));
+        }
+        let money = match self.reserve(client, &call).await {
+            Ok(money) => money,
+            Err(error) => {
+                if let Some(receipt) = &receipt
+                    && minutes.release(receipt).await.is_err()
+                {
+                    (self.log)("A minute hold could not be returned. It ends within a minute.");
+                }
+                return (answer, Err(error));
+            }
+        };
+        if let Some(receipt) = &receipt
+            && minutes.commit(receipt).await.is_err()
+        {
+            // Nothing can have been sent, so the money goes back whatever happened to the
+            // minute. The store drops a minute whose commit failed.
+            if let Some(money) = money {
+                let _ = money.settle(&self, &call, outcome_of_abandoned(None), None).await;
+            }
+            return (answer, Err(limit_unavailable()));
+        }
+        (answer, Ok(self.held(call, money, receipt)))
+    }
+
+    fn held(
+        self: &Arc<Self>,
+        call: Arc<Call>,
+        money: Option<Money>,
+        receipt: Option<MinuteReceipt>,
+    ) -> Held {
+        self.counters.held.fetch_add(1, SeqCst);
+        let open =
+            Open { shared: self.clone(), call, money, receipt, noted: false, settling: false };
+        Held { open: Some(open), cx: None }
+    }
+
+    async fn reserve(
+        &self,
+        client: Option<&str>,
+        call: &Call,
+    ) -> Result<Option<Money>, GatewayError> {
+        let Some(budget) = &self.budget else { return Ok(None) };
+        let caps = client.and_then(|client| budget.caps.get(client));
+        let caps = caps.ok_or_else(|| denied("Gateway budget unavailable"))?.clone();
+        let estimate = budget.price.estimate(call)?;
+        let text = matches!(call.units, None | Some((UnitKind::Tokens, _)));
+        let store = match &budget.buffered {
+            Some(view) if text && !call.stream => view,
+            _ => &budget.store,
+        };
+        let hold = Hold { attempt: store.new_attempt(), estimate, caps };
+        match store.reserve(&hold).await {
+            Ok(true) => Ok(Some(Money { store: store.clone(), hold })),
+            Ok(false) | Err(StoreError::Conflict) => Err(GatewayError::local(
+                ErrorKind::Unsupported,
+                409,
+                "Budget attempt already reserved",
+            )),
+            Err(StoreError::Exceeded) => {
+                Err(GatewayError::limit("insufficient_quota", "Gateway budget exceeded"))
+            }
+            // The hold may exist. It stays pending, because nothing here can prove otherwise.
+            Err(_) => {
+                (self.log)(&format!(
+                    "Budget reservation of {estimate} is uncertain. Nothing was sent. Attempt {}",
+                    hold.attempt.0
+                ));
+                Err(budget_unavailable())
+            }
+        }
+    }
+}
+
+impl Shared {
+    fn retry(self: &Arc<Self>, store: Arc<dyn Ledger>, hold: Hold, actual: Units) {
+        let shared = self.clone();
+        self.tasks.spawn(async move {
+            for wait in RETRIES {
+                tokio::select! {
+                    () = tokio::time::sleep(wait) => {}
+                    () = shared.tasks.stopped() => {} // One last try before the end.
+                }
+                match store.settle(&hold, actual).await {
+                    Ok(()) => return,
+                    Err(StoreError::Unavailable) if !shared.tasks.is_stopped() => {}
+                    Err(_) => break,
+                }
+            }
+            (shared.log)(&format!(
+                "Budget settlement of {actual} failed. Reconcile attempt {}",
+                hold.attempt.0
+            ));
+        });
+    }
+}
+
+/// One hold in one ledger. It can only be settled by giving it up.
+struct Money {
+    store: Arc<dyn Ledger>,
+    hold: Hold,
+}
+
+impl Money {
+    async fn settle(
+        self,
+        shared: &Arc<Shared>,
+        call: &Call,
+        outcome: Outcome,
+        note: Option<(&'static str, String)>,
+    ) -> Result<Option<Units>, StoreError> {
+        let charge = match (outcome.proof, &shared.budget) {
+            (Proof::Unsent, _) => Charge::Exact(Units::ZERO),
+            (Proof::Unknown, _) | (_, None) => Charge::Pending,
+            (_, Some(budget)) => budget.price.charge(call, &outcome),
+        };
+        let Self { store, hold } = self;
+        match charge {
+            Charge::Exact(actual) => {
+                let Err(error) = store.settle(&hold, actual).await else {
+                    return Ok(Some(actual));
+                };
+                // Every other error is a certain refusal, and would be the same next time.
+                let policy = shared.budget.as_ref().map(|budget| budget.unsettled);
+                if error == StoreError::Unavailable && policy == Some(Unsettled::DeliverAndRetry) {
+                    shared.retry(store, hold, actual);
+                    return Ok(None);
+                }
+                (shared.log)(&format!(
+                    "Budget settlement of {actual} failed. Reconcile attempt {}",
+                    hold.attempt.0
+                ));
+                Err(error)
+            }
+            Charge::Pending => {
+                if let Some((provider, id)) = note {
+                    store.note_request(&hold, provider, &id).await;
+                } else if store.leave_pending(&hold).await.is_err() {
+                    (shared.log)(&format!(
+                        "Attempt {} of {} may be missing from the ledger until its allowance closes.",
+                        hold.attempt.0, hold.estimate
+                    ));
+                }
+                Ok(None)
+            }
+        }
+    }
+}
+
+/// Everything one admitted send holds.
+struct Open {
+    shared: Arc<Shared>,
+    call: Arc<Call>,
+    money: Option<Money>,
+    receipt: Option<MinuteReceipt>,
+    /// The request ID is already beside the hold.
+    noted: bool,
+    settling: bool,
+}
+
+impl Open {
+    /// The only way out. Minutes first, then money, even if the minutes fail.
+    async fn settle(
+        mut self,
+        cx: Option<Arc<AttemptCx>>,
+        outcome: Outcome,
+        counted: Option<u64>,
+    ) -> Result<Settled, GatewayError> {
+        let outcome = settled_outcome(&self.call, cx.as_deref(), outcome);
+        let (shared, call) = (self.shared.clone(), self.call.clone());
+        let attempt = self.money.as_ref().map(|money| money.hold.attempt.0.clone());
+        self.settling = true;
+        let mut watch = Unfinished(Some((shared.clone(), attempt.unwrap_or_default())));
+        let mut minutes = Ok(());
+        if let (Some(store), Some(receipt)) = (&shared.minutes, self.receipt.take())
+            && let Some(actual) = actual_tokens(&call, &outcome.proof).or(counted)
+        {
+            minutes = store.settle(&receipt, actual).await;
+        }
+        let note = cx.filter(|_| !self.noted).and_then(|cx| {
+            cx.evidence.request_id().map(|(provider, id)| (provider, id.to_owned()))
+        });
+        let charged = match self.money.take() {
+            Some(money) => money.settle(&shared, &call, outcome, note).await,
+            None => Ok(None),
+        };
+        let ended = match (&charged, shared.budget.is_some()) {
+            (Err(_), _) => &shared.counters.failed,
+            (Ok(None), true) => &shared.counters.pending,
+            _ => &shared.counters.exact,
+        };
+        watch.0 = None;
+        ended.fetch_add(1, SeqCst);
+        if let Some(report) = &shared.on_settled {
+            report(&call, &outcome, charged.as_ref().ok().copied().flatten());
+        }
+        match (charged, minutes) {
+            (Err(_), _) => Err(settlement_failed("Gateway budget unavailable")),
+            (_, Err(_)) => Err(settlement_failed("Gateway rate limit unavailable")),
+            (Ok(charged), Ok(())) => Ok(Settled { charged, outcome }),
+        }
+    }
+}
+
+impl Drop for Open {
+    /// Reached with money still inside only if the runtime ended before the settlement ran.
+    fn drop(&mut self) {
+        if self.settling {
+            return; // `Unfinished` reports it.
+        }
+        if let Some(money) = self.money.take() {
+            self.shared.counters.failed.fetch_add(1, SeqCst);
+            (self.shared.log)(&format!(
+                "The gateway ended before attempt {} of {} was settled. Reconcile it.",
+                money.hold.attempt.0, money.hold.estimate
+            ));
+        }
+    }
+}
+
+/// Watches a settlement, so that even a store that panics leaves a line and a count.
+struct Unfinished(Option<(Arc<Shared>, String)>);
+impl Drop for Unfinished {
+    fn drop(&mut self) {
+        if let Some((shared, attempt)) = self.0.take() {
+            shared.counters.failed.fetch_add(1, SeqCst);
+            (shared.log)(&format!("Budget settlement did not finish. Reconcile attempt {attempt}"));
+        }
+    }
+}
+
+/// The end of one hold.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Settled {
+    /// `None` if the hold stays pending, or if there is no budget.
+    pub charged: Option<Units>,
+    /// What was settled, after the last checks.
+    pub outcome: Outcome,
+}
+
+/// Money and minutes held for one send.
+///
+/// It ends exactly once. [`finish`](Self::finish) takes it by value, and a value that is dropped
+/// anywhere, by a disconnect, an early return or a panic, settles itself in the background: at
+/// zero if the attached [`AttemptCx`] proves that nothing was sent, else it stays pending with
+/// the provider's request ID beside it. No code path can forget it, and none can settle it twice.
+#[must_use]
+pub struct Held {
+    open: Option<Open>,
+    cx: Option<Arc<AttemptCx>>,
+}
+
+impl Held {
+    /// Attach the send. From here on, only `cx` can prove that nothing was sent.
+    pub fn attach(&mut self, cx: Arc<AttemptCx>) {
+        self.cx = Some(cx);
+    }
+
+    /// Save the provider's request ID now, if the policy asks for it. Best effort.
+    pub async fn note_early(&mut self) {
+        let Some(open) = &mut self.open else { return };
+        if !open.shared.budget.as_ref().is_some_and(|budget| budget.early_notes) {
+            return;
+        }
+        let id = self.cx.as_ref().and_then(|cx| cx.evidence.request_id());
+        if let (Some(money), Some((provider, id))) = (&open.money, id) {
+            let note = money.store.note_request(&money.hold, provider, id);
+            open.noted = tokio::time::timeout(NOTE_LIMIT, note).await.is_ok();
+        }
+    }
+
+    /// Settle. Once polled, this runs to its end even if the caller is cancelled. Before that,
+    /// dropping the future is the same as dropping the value.
+    pub async fn finish(self, outcome: Outcome) -> Result<Settled, GatewayError> {
+        self.finish_counted(outcome, None).await
+    }
+
+    /// The same, with the tokens that a reply reported although they prove no price. Only the
+    /// minute limit follows them.
+    pub async fn finish_counted(
+        mut self,
+        outcome: Outcome,
+        counted: Option<u64>,
+    ) -> Result<Settled, GatewayError> {
+        let Some(open) = self.open.take() else {
+            return Err(settlement_failed("Gateway budget unavailable"));
+        };
+        let tasks = open.shared.tasks.clone();
+        let result = tasks.run(open.settle(self.cx.take(), outcome, counted)).await;
+        result.unwrap_or_else(|| Err(settlement_failed("Gateway budget unavailable")))
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let Some(open) = self.open.take() else { return };
+        open.shared.counters.abandoned.fetch_add(1, SeqCst);
+        let (cx, tasks) = (self.cx.take(), open.shared.tasks.clone());
+        let outcome = outcome_of_abandoned(cx.as_deref());
+        tasks.spawn(async move {
+            // A failure was already logged with its attempt ID.
+            let _ = open.settle(cx, outcome, None).await;
+        });
+    }
+}
+
+impl fmt::Debug for Held {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Held").field("open", &self.open.is_some()).finish_non_exhaustive()
+    }
+}
+
+/// The shared trait, for callers such as stored responses that do their own sending.
+///
+/// It can't see the send afterwards, so it knows neither request IDs nor whether an abandoned
+/// send began. A dropped reservation therefore always stays pending.
+impl Admission for Admitter {
+    fn admit<'a>(
+        &'a self,
+        caller: &'a Caller,
+        call: &'a Call,
+        _cx: &'a AttemptCx,
+    ) -> BoxFuture<'a, Result<Reservation, GatewayError>> {
+        Box::pin(async move {
+            let held = Admitter::admit(self, caller, call, &mut RateHeaders::default()).await?;
+            Ok(Reservation::new(Box::new(Plain(Some(held)))))
+        })
+    }
+}
+
+struct Plain(Option<Held>);
+
+impl Settlement for Plain {
+    fn finish(
+        mut self: Box<Self>,
+        outcome: Outcome,
+    ) -> BoxFuture<'static, Result<Receipt, GatewayError>> {
+        Box::pin(async move {
+            let Some(held) = self.0.take() else {
+                return Err(settlement_failed("Gateway budget unavailable"));
+            };
+            let settled = held.finish(outcome).await?;
+            Ok(Receipt { charged: settled.charged, sends: 1 })
+        })
+    }
+
+    fn lost(&mut self) {
+        if let Some(mut held) = self.0.take()
+            && let Some(open) = held.open.take()
+        {
+            open.shared.counters.abandoned.fetch_add(1, SeqCst);
+            let outcome = Outcome { proof: Proof::Unknown, ..outcome_of_abandoned(None) };
+            let tasks = open.shared.tasks.clone();
+            tasks.spawn(async move {
+                let _ = open.settle(None, outcome, None).await;
+            });
+        }
+    }
+}

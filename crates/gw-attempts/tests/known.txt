@@ -1,0 +1,26 @@
+# Cases that differ, by cause. Only the first two groups change a ledger row.
+
+# A counter above 64 bits. Python charges it, gw-wire keeps the hold (its README).
+anthropic/chat/reply/usage-huge-count
+anthropic/messages/reply/usage-huge-count
+
+# Ruling 9.4 and 9.5: a connection that never opened costs nothing. rulings.toml doesn't list
+# the cases that were harvested from the hosted tests.
+anthropic_compatible/messages/hosted/customer-messages-one-send-even-on-thinking-signature-error.1
+openai_compatible_responses/responses/hosted/customer-responses-stream-requires-sse-and-never-retries.5
+
+# Good events in front of a bad one are kept, so that the result doesn't depend on the network
+# (READMEs of P16, P20 and P21). The client sees them instead of a plain 502. Same money.
+anthropic_compatible/messages/stream/bad-utf8
+anthropic_compatible/messages/hosted/customer-messages-invalid-stream-cannot-settle.3
+anthropic_compatible/messages/hosted/customer-messages-invalid-stream-cannot-settle.4
+anthropic_compatible/messages/hosted/customer-messages-invalid-stream-cannot-settle.5
+anthropic_compatible/messages/hosted/customer-messages-invalid-stream-cannot-settle.6
+anthropic_compatible/messages/hosted/customer-messages-invalid-stream-cannot-settle.7
+bedrock/chat/stream/bad-checksum
+openai_compatible_responses/responses/hosted/customer-responses-stream-rejects-ambiguous-or-non-text-events.11
+openai_compatible_responses/responses/stream/bad-utf8
+
+# Signed Gemini history is converted by the application (P14), before the translator.
+anthropic/chat/history/specific-fields
+azure/chat/history/specific-fields

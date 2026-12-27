@@ -1,0 +1,256 @@
+//! `tests/budget_model.py` in Rust: the calendar budget script on plain maps, with a trace that
+//! the Python original can replay.
+
+use super::{Hooks, Point};
+use gw_attempts::Ledger;
+use gw_types::*;
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering::SeqCst};
+use std::sync::{Arc, Mutex};
+
+pub const DAY: i64 = 86_400;
+
+/// How a store fails.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Trouble {
+    None,
+    /// The command never arrives.
+    Down,
+    /// The command runs, and its reply is lost.
+    ReplyLost,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Entry {
+    pub estimate: u128,
+    pub actual: Option<u128>,
+    /// `DAY:client:ID` and so on, with their caps.
+    pub scopes: Vec<(String, u128)>,
+    pub note: Option<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Sum {
+    pub cap: u128,
+    pub used: u128,
+    pub held: u128,
+}
+
+#[derive(Default)]
+pub struct Tables {
+    pub attempts: BTreeMap<String, Entry>,
+    pub scopes: BTreeMap<String, Sum>,
+    /// `(time, operation, attempt, estimate, actual, scopes, answer)` of every command that ran.
+    pub trace: Vec<serde_json::Value>,
+}
+
+#[derive(Clone)]
+pub struct Model {
+    pub tables: Arc<Mutex<Tables>>,
+    pub base: Arc<AtomicI64>,
+    /// Virtual time moves the clock.
+    start: tokio::time::Instant,
+    /// Reservations that the gateway heard about.
+    pub confirmed: Arc<AtomicU64>,
+    pub trouble: Arc<Mutex<Trouble>>,
+    /// Fail only settlements.
+    pub settle_fails: Arc<AtomicBool>,
+    pub reserve_fails: Arc<AtomicBool>,
+    pub hooks: Hooks,
+    next: Arc<AtomicU64>,
+}
+
+/// `YYYY-MM-DD` of a Unix time.
+pub fn date(seconds: i64) -> String {
+    let days = seconds.div_euclid(DAY) + 719_468;
+    let era = days.div_euclid(146_097);
+    let doe = days.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let (day, month) = (doy - (153 * mp + 2) / 5 + 1, if mp < 10 { mp + 3 } else { mp - 9 });
+    format!("{:04}-{month:02}-{day:02}", yoe + era * 400 + i64::from(month <= 2))
+}
+
+impl Model {
+    pub fn new(now: i64, hooks: Hooks) -> Self {
+        Self {
+            tables: Arc::default(),
+            base: Arc::new(AtomicI64::new(now)),
+            start: tokio::time::Instant::now(),
+            confirmed: Arc::default(),
+            trouble: Arc::new(Mutex::new(Trouble::None)),
+            settle_fails: Arc::default(),
+            reserve_fails: Arc::default(),
+            hooks,
+            next: Arc::default(),
+        }
+    }
+
+    pub fn now(&self) -> i64 {
+        self.base.load(SeqCst) + self.start.elapsed().as_secs() as i64
+    }
+
+    fn run(&self, op: &str, hold: &Hold, actual: Option<u128>) -> Result<bool, StoreError> {
+        let trouble = *self.trouble.lock().unwrap();
+        let blocked = match op {
+            "reserve" => self.reserve_fails.load(SeqCst),
+            _ => self.settle_fails.load(SeqCst),
+        };
+        if trouble == Trouble::Down || blocked {
+            return Err(StoreError::Unavailable);
+        }
+        let mut tables = self.tables.lock().unwrap();
+        let now = self.now();
+        let day = hold.attempt.0[..10].to_owned();
+        let estimate = hold.estimate.0;
+        let mut scopes = Vec::new();
+        for cap in hold.caps.iter() {
+            for (period, limit) in [(&day[..], cap.daily), (&day[..7], cap.monthly)] {
+                if let Some(limit) = limit {
+                    scopes.push((format!("{period}:{}", cap.scope), limit.0));
+                }
+            }
+        }
+        let answer = tables.step(op, &hold.attempt.0, estimate, actual, &scopes, now);
+        tables.trace.push(serde_json::json!([
+            now,
+            op,
+            hold.attempt.0,
+            estimate.to_string(),
+            actual.map(|n| n.to_string()),
+            scopes.iter().map(|(name, cap)| (name, cap.to_string())).collect::<Vec<_>>(),
+            answer
+        ]));
+        if trouble == Trouble::ReplyLost {
+            return Err(StoreError::Unavailable);
+        }
+        match answer {
+            "fresh" | "settled" => {
+                self.confirmed.fetch_add(u64::from(op == "reserve"), SeqCst);
+                Ok(true)
+            }
+            "replay" => Ok(false),
+            "exceeded" => Err(StoreError::Exceeded),
+            "conflict" => Err(StoreError::Conflict),
+            "missing" => Err(StoreError::Missing),
+            _ => Err(StoreError::Unavailable),
+        }
+    }
+
+    /// (estimate, actual) in the order of admission.
+    pub fn rows(&self) -> Vec<(u128, Option<u128>)> {
+        let tables = self.tables.lock().unwrap();
+        let mut rows: Vec<_> = tables.attempts.iter().collect();
+        rows.sort_by_key(|(id, _)| id[11..].to_owned());
+        rows.into_iter().map(|(_, e)| (e.estimate, e.actual)).collect()
+    }
+}
+
+impl Tables {
+    fn step(
+        &mut self,
+        op: &str,
+        attempt: &str,
+        estimate: u128,
+        actual: Option<u128>,
+        scopes: &[(String, u128)],
+        now: i64,
+    ) -> &'static str {
+        let sums: Vec<Sum> = scopes
+            .iter()
+            .map(|(name, cap)| {
+                self.scopes.get(name).copied().unwrap_or(Sum { cap: *cap, ..Sum::default() })
+            })
+            .collect();
+        if sums.iter().zip(scopes).any(|(sum, (_, cap))| sum.cap != *cap) {
+            return "unavailable";
+        }
+        if let Some(entry) = self.attempts.get(attempt) {
+            if entry.estimate != estimate || entry.scopes != scopes {
+                return "conflict";
+            }
+            match (op, entry.actual) {
+                ("reserve", _) => return "replay",
+                (_, Some(prior)) if Some(prior) == actual => return "settled",
+                (_, Some(_)) => return "conflict",
+                _ => {}
+            }
+        } else {
+            if op != "reserve" {
+                return "missing";
+            }
+            // The month's table only takes attempts of the current month.
+            if date(now)[..7] != attempt[..7] {
+                return "unavailable";
+            }
+            let full = |sum: &Sum| estimate + sum.held + sum.used > sum.cap;
+            if sums.iter().any(full) {
+                return "exceeded";
+            }
+        }
+        for ((name, _), mut sum) in scopes.iter().zip(sums) {
+            if op == "reserve" {
+                sum.held += estimate;
+            } else {
+                sum.held -= estimate;
+                sum.used += actual.unwrap();
+            }
+            self.scopes.insert(name.clone(), sum);
+        }
+        let entry = Entry { estimate, actual, scopes: scopes.to_vec(), note: None };
+        self.attempts.insert(attempt.to_owned(), entry);
+        if op == "reserve" { "fresh" } else { "settled" }
+    }
+}
+
+impl BudgetStore for Model {
+    fn new_attempt(&self) -> AttemptId {
+        let day = date(self.now());
+        AttemptId(format!("{day}:{:032x}", self.next.fetch_add(1, SeqCst)))
+    }
+    fn reserve<'a>(&'a self, hold: &'a Hold) -> BoxFuture<'a, Result<bool, StoreError>> {
+        Box::pin(async move {
+            self.hooks.at(Point::Reserve).await;
+            self.run("reserve", hold, None)
+        })
+    }
+    fn settle<'a>(
+        &'a self,
+        hold: &'a Hold,
+        actual: Units,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        Box::pin(async move {
+            self.hooks.at(Point::Settle).await;
+            self.run("settle", hold, Some(actual.0)).map(drop)
+        })
+    }
+    fn note_request<'a>(
+        &'a self,
+        hold: &'a Hold,
+        provider: &'a str,
+        id: &'a str,
+    ) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            let mut tables = self.tables.lock().unwrap();
+            if let Some(entry) = tables.attempts.get_mut(&hold.attempt.0) {
+                entry.note = Some(format!("{provider}:{id}"));
+            }
+        })
+    }
+    fn balances<'a>(
+        &'a self,
+        _: &'a [Cap],
+    ) -> BoxFuture<'a, Result<Vec<(&'static str, Balance)>, StoreError>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+    fn close(&self, _: std::time::Duration) -> BoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
+}
+impl Ledger for Model {}
+
+pub fn caps(client: &str, daily: u64) -> Arc<[Cap]> {
+    let scope = format!("client:{client}");
+    Arc::new([Cap { scope, daily: Some(Units(daily.into())), monthly: None }])
+}

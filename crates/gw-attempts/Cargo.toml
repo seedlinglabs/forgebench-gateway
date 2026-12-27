@@ -1,0 +1,48 @@
+[package]
+name = "gw-attempts"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.93"
+description = "Admission, sending, settlement and replies of the native ForgeBench gateway"
+license = "LicenseRef-Proprietary"
+publish = false
+
+[dependencies]
+bytes = "1"
+gw-policy-rules = { path = "../gw-policy-rules" }
+gw-prov-responses = { path = "../gw-prov-responses" }
+gw-prov-units = { path = "../gw-prov-units" }
+gw-store-local = { path = "../gw-store-local" }
+gw-store-sqlite = { path = "../gw-store-sqlite" }
+gw-store-valkey-money = { path = "../gw-store-valkey-money" }
+gw-types = { path = "../gw-types" }
+gw-wire = { path = "../gw-wire" }
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+
+[dev-dependencies]
+gw-golden = { path = "../gw-golden" }
+gw-http-client = { path = "../gw-http-client" }
+gw-prov-claude-chat = { path = "../gw-prov-claude-chat" }
+gw-prov-cloud = { path = "../gw-prov-cloud" }
+gw-prov-gemini = { path = "../gw-prov-gemini" }
+gw-prov-messages = { path = "../gw-prov-messages" }
+gw-prov-openai = { path = "../gw-prov-openai" }
+gw-store-valkey-limits = { path = "../gw-store-valkey-limits" }
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+tokio = { version = "1", features = ["rt-multi-thread", "test-util"] }
+
+[profile.test]
+opt-level = 1
+
+[lints.rust]
+missing_docs = "warn"
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+
+[workspace]
