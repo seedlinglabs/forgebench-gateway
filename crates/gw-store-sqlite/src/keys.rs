@@ -462,6 +462,6 @@ fn read_active(
     )?;
     let mut rows = query.query([digest])?;
     let Some(row) = rows.next()? else { return Ok(Ok(None)) };
-    let key_id = row.get(4)?;
+    let Ok(key_id) = column_text(row, 4).map(str::to_owned) else { return Ok(Err(INVALID)) };
     Ok(access(row).map(|access| Some(KeyInfo { key_id, access, blocked: false })))
 }

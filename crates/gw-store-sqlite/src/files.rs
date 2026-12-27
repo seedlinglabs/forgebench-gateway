@@ -39,7 +39,9 @@ pub(crate) fn open(path: &Path, write: bool, timeout: Duration) -> rusqlite::Res
     db.busy_timeout(timeout)?;
     db.pragma_update(None, "trusted_schema", false)?;
     if write {
-        db.pragma_update(None, "synchronous", "FULL")?;
+        // FULL does not sync the directory after the rollback journal is removed. A power
+        // loss could bring the journal back and undo a hold or a revocation we confirmed.
+        db.pragma_update(None, "synchronous", "EXTRA")?;
     }
     Ok(db)
 }

@@ -56,3 +56,7 @@ fn revoked_at_the_next_lookup() {
         python("revoke.py", &[mode, "300", "1", "3"]);
     }
 }
+#[test]
+fn power_lost_after_an_answer() {
+    python("power.py", &[]);
+}

@@ -1,6 +1,7 @@
 """Kill the native process at every file operation, then recover with either language.
 
 usage: kill.py ledger|keys DELETE|WAL|PERSIST|TRUNCATE [torn]
+FROM=1 TO=80 runs only those kill points, so that a long run fits in several commands.
 DELETE starts without a file. The other modes start with one that readers have open.
 """
 
@@ -158,9 +159,10 @@ def main():
     source = Path(__file__).with_name("kill.c")
     subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-o", SHIM, source, "-ldl"], check=True)
     steps, check = (LEDGER, check_ledger) if what == "ledger" else (KEYS, check_keys)
-    seen, kill_at, survived = {"kills": 0, "steps": {}}, 0, False
+    first, last = int(os.environ.get("FROM", "1")), int(os.environ.get("TO", "100000"))
+    seen, kill_at, survived = {"kills": first - 1, "steps": {}}, first - 1, False
     helper = {"python": Python(), "rust": Rust()}
-    while not survived:
+    while not survived and kill_at < last:
         kill_at += 1
         with TemporaryDirectory() as root:
             path = Path(root) / "state.db"
@@ -179,8 +181,9 @@ def main():
             for side in helper.values():
                 side.close()
             helper = {"python": Python(), "rust": Rust()}
-    assert seen["kills"] > 60, seen
-    print(what, mode, "torn" if torn else "clean", json.dumps(seen))
+    if first == 1 and survived:
+        assert seen["kills"] > 60, seen
+    print("range", first, kill_at, "survived" if survived else "more", what, mode, "torn" if torn else "clean", json.dumps(seen))
 
 
 main()

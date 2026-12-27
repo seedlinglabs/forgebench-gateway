@@ -4,7 +4,7 @@
 use crate::calendar::{
     CLIENT_NAMESPACE, Labels, Period, TEAM_NAMESPACE, parse_binding, parse_scope, scope_name,
 };
-use crate::files::{FileId, open};
+use crate::files::{FileId, open, with_suffix};
 use crate::ledger::{
     Attempt, LedgerError, ScopeCap, amount, check_ledger, read_balance, read_binding,
     record_request, reserve_group, settle_group,
@@ -13,11 +13,12 @@ use crate::text::uuid4_hex;
 use gw_types::{AttemptId, Balance, BoxFuture, BudgetStore, Cap, Hold, StoreError, Units};
 use rusqlite::{Connection, ErrorCode};
 use std::collections::VecDeque;
+use std::fs::{File, TryLockError};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::oneshot;
 
@@ -26,6 +27,7 @@ const BUSY: Duration = Duration::from_secs(5);
 /// How long a write goes on when nobody waits for it any more. Giving up on a refund or a
 /// settlement leaves a hold that a person must reconcile.
 const ALONE: Duration = Duration::from_secs(60);
+const RETRY: Duration = Duration::from_millis(500);
 /// A request ID is optional, so it never waits long.
 const NOTE_BUSY: Duration = Duration::from_millis(100);
 /// SQLite has no queue for its lock. Python's waiters look again only every 100 ms, so a
@@ -38,6 +40,9 @@ const LONGEST_BREAK: Duration = Duration::from_millis(110);
 /// one batch can carry many settlements.
 const PATIENT_POLL: Duration = Duration::from_millis(50);
 const URGENT_POLL: Duration = Duration::from_millis(5);
+/// How often we look whether it is our turn, and for how long. As in `sqlite_writer.py`.
+const TURN_POLL: Duration = Duration::from_millis(2);
+const TURN_WAIT: Duration = Duration::from_millis(2_500);
 const BATCH: usize = 128;
 /// New reservations beyond this are refused. Settlements are always queued.
 const MAX_WAITING: usize = 8192;
@@ -145,8 +150,9 @@ impl Write {
 type Balances = Result<Vec<Balance>, StoreError>;
 enum Job {
     Write(Write),
-    Read(Vec<ScopeCap>, oneshot::Sender<Balances>),
-    Flush(oneshot::Sender<()>),
+    Read(Vec<ScopeCap>, Instant, oneshot::Sender<Balances>),
+    /// True once delayed settlements had their last try.
+    Flush(oneshot::Sender<()>, bool),
 }
 
 /// Budgets in one local file that every gateway process on this host shares.
@@ -169,6 +175,9 @@ impl SqliteBudget {
             ledger_id: ledger_id.to_owned(),
             open: None,
             waiting: VecDeque::new(),
+            later: Vec::new(),
+            retry_at: Instant::now(),
+            locked: false,
             depth: waiting.clone(),
         };
         std::thread::Builder::new()
@@ -291,7 +300,7 @@ impl BudgetStore for SqliteBudget {
             let scopes = scopes_at(caps, &now()).map_err(|e| e.store())?;
             let bounds = caps.iter().flat_map(periods).map(|(period, _)| period.bound());
             let (reply, answer) = oneshot::channel();
-            self.send(Job::Read(scopes, reply))?;
+            self.send(Job::Read(scopes, Instant::now(), reply))?;
             let balances = answer.await.map_err(|_| StoreError::Unavailable)??;
             Ok(bounds.zip(balances).collect())
         })
@@ -302,7 +311,7 @@ impl BudgetStore for SqliteBudget {
     fn close(&self, limit: Duration) -> BoxFuture<'_, ()> {
         Box::pin(async move {
             let (reply, done) = oneshot::channel();
-            if self.send(Job::Flush(reply)).is_ok() {
+            if self.send(Job::Flush(reply, false)).is_ok() {
                 let _ = tokio::time::timeout(limit, done).await;
             }
         })
@@ -371,6 +380,11 @@ struct Worker {
     ledger_id: String,
     open: Option<Open>,
     waiting: VecDeque<Job>,
+    /// Settlements that nobody waits for, after a failure that may pass.
+    later: Vec<Write>,
+    retry_at: Instant,
+    /// The last try ended because another process kept the lock.
+    locked: bool,
     depth: Arc<AtomicUsize>,
 }
 
@@ -405,14 +419,25 @@ impl Worker {
     fn run(mut self, queue: &Receiver<Job>) {
         let mut turn = Instant::now();
         loop {
+            if !self.later.is_empty() && self.retry_at <= Instant::now() {
+                self.waiting.extend(self.later.drain(..).map(Job::Write));
+            }
             if self.waiting.is_empty() {
                 if let Ok(job) = queue.try_recv() {
                     self.waiting.push_back(job);
-                } else {
+                } else if self.later.is_empty() {
                     match queue.recv() {
                         Ok(job) => self.waiting.push_back(job),
                         // Every store and ticket is gone.
                         Err(_) => return,
+                    }
+                    turn = Instant::now();
+                } else {
+                    let pause = self.retry_at.saturating_duration_since(Instant::now());
+                    match queue.recv_timeout(pause) {
+                        Ok(job) => self.waiting.push_back(job),
+                        Err(RecvTimeoutError::Timeout) => {}
+                        Err(RecvTimeoutError::Disconnected) => std::thread::sleep(pause),
                     }
                     turn = Instant::now();
                 }
@@ -433,16 +458,45 @@ impl Worker {
                     let batch = self.batch(first);
                     self.write(batch);
                 }
-                Some(Job::Read(scopes, reply)) => {
+                Some(Job::Read(scopes, _, reply)) => {
                     self.depth.fetch_sub(1, Ordering::Relaxed);
-                    let answer = self.read(&scopes).map_err(|_| StoreError::Unavailable);
+                    let answer = self.read(&scopes).map_err(|failure| {
+                        self.locked |= matches!(failure, Failure::Busy);
+                        StoreError::Unavailable
+                    });
                     let _ = reply.send(answer.and_then(|result| result));
                 }
-                Some(Job::Flush(reply)) => {
+                Some(Job::Flush(reply, false)) if !self.later.is_empty() => {
+                    // One more try before the process ends.
+                    self.waiting.push_front(Job::Flush(reply, true));
+                    for write in self.later.drain(..) {
+                        self.waiting.push_front(Job::Write(write));
+                    }
+                }
+                Some(Job::Flush(reply, _)) => {
                     self.depth.fetch_sub(1, Ordering::Relaxed);
                     let _ = reply.send(());
                 }
                 None => {}
+            }
+            if std::mem::take(&mut self.locked) {
+                self.waiting.extend(queue.try_iter());
+                self.expire();
+            }
+        }
+    }
+
+    /// Everyone here sat through the wait that just failed. Whoever has waited long enough
+    /// gets the same answer now, instead of another wait for every batch in the queue.
+    fn expire(&mut self) {
+        for job in std::mem::take(&mut self.waiting) {
+            match job {
+                Job::Write(write) if !write.patient() => self.answer(write, Err(SettleError::Busy)),
+                Job::Read(_, since, reply) if since.elapsed() >= BUSY => {
+                    self.depth.fetch_sub(1, Ordering::Relaxed);
+                    let _ = reply.send(Err(StoreError::Unavailable));
+                }
+                job => self.waiting.push_back(job),
             }
         }
     }
@@ -488,8 +542,9 @@ impl Worker {
             Err(failure) => {
                 // The error may have left the connection in doubt. Start afresh.
                 self.open = None;
+                let busy = matches!(failure, Failure::Busy);
+                self.locked |= busy;
                 for write in batch.into_iter().rev() {
-                    let busy = matches!(failure, Failure::Busy);
                     if busy && write.patient() {
                         self.waiting.push_front(Job::Write(write));
                     } else {
@@ -508,37 +563,73 @@ impl Worker {
         }
     }
 
-    fn answer(&mut self, write: Write, result: Answer) {
+    fn answer(&mut self, mut write: Write, result: Answer) {
         self.finished(&write);
-        let Some(reply) = write.reply else { return };
-        let (fresh, abort) = match write.action {
-            Action::Reserve { abort, .. } => (result == Ok(true), abort),
-            _ => (false, None),
+        let abort = match &mut write.action {
+            Action::Reserve { abort, .. } => abort.take(),
+            _ => None,
         };
-        if let Err(Reply { abort, .. }) = reply.send(Reply { result, abort })
-            && fresh
-        {
-            self.waiting.push_front(Job::Write(Write::refund(write.terms, abort)));
+        let abort = match write.reply.take() {
+            Some(reply) => match reply.send(Reply { result, abort }) {
+                Ok(()) => return,
+                Err(reply) => reply.abort,
+            },
+            None => abort,
+        };
+        // Nobody heard the answer, so what is left to do is up to us.
+        match write.action {
+            Action::Reserve { .. } if result == Ok(true) => {
+                self.waiting.push_front(Job::Write(Write::refund(write.terms, abort)));
+            }
+            Action::Settle { .. }
+                if result == Err(SettleError::Unknown) && write.since.elapsed() < ALONE =>
+            {
+                self.retry_at = Instant::now() + RETRY;
+                self.later.push(write);
+            }
+            _ => {}
         }
     }
 
     /// The connection, reopened if the file was replaced or changed by anyone else.
     /// SQLite's own change counter would miss a backup copied over the file.
-    fn connection(&mut self) -> Result<&Connection, Failure> {
+    fn connection(&mut self, wait: Duration) -> Result<&Connection, Failure> {
         let id = FileId::of(&std::fs::metadata(&self.path)?);
         if self.open.as_ref().is_none_or(|open| open.id != id) {
             self.open = None;
-            self.open = Some(Open { db: open(&self.path, true, BUSY)?, id });
+            self.open = Some(Open { db: open(&self.path, true, wait)?, id });
         }
         self.open.as_ref().map(|open| &open.db).ok_or(Failure::Other)
     }
 
+    /// Queue behind other gateway processes with a `flock` on the identity file, which Python
+    /// takes too. Python looks every 2 ms while it holds the turn, so without one we starve.
+    /// SQLite's own lock protects the data. This is only about order, so failing is harmless.
+    fn turn(&self) -> Option<File> {
+        // Never the ledger itself: closing that would drop SQLite's locks.
+        let file = File::open(with_suffix(&self.path, ".ledger-id")).ok()?;
+        let start = Instant::now();
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Some(file),
+                // A stopped process can't keep the others out.
+                Err(TryLockError::WouldBlock) if start.elapsed() < TURN_WAIT => {
+                    std::thread::sleep(TURN_POLL);
+                }
+                // Whoever has the turn or gave up on it now competes for SQLite's lock alone.
+                Err(_) => return Some(file),
+            }
+        }
+    }
+
     fn begin(&mut self, sql: &str, wait: bool) -> Result<(), Failure> {
         let ledger_id = self.ledger_id.clone();
+        // Held until the transaction has begun.
+        let turn = if wait && sql == "BEGIN IMMEDIATE" { self.turn() } else { None };
         for _ in 0..3 {
-            let db = self.connection()?;
+            let db = self.connection(if wait { BUSY } else { NOTE_BUSY })?;
             if wait {
-                db.busy_handler(Some(poll))?;
+                db.busy_handler(Some(if turn.is_some() { poll_in_turn } else { poll }))?;
             } else {
                 db.busy_timeout(NOTE_BUSY)?;
             }
@@ -597,7 +688,11 @@ impl Worker {
     }
 
     fn read(&mut self, scopes: &[ScopeCap]) -> Result<Balances, Failure> {
-        self.begin("BEGIN", true)?;
+        if let Err(failure) = self.begin("BEGIN", true) {
+            // The transaction may be open and hold a lock. Closing ends both.
+            self.open = None;
+            return Err(failure);
+        }
         let open = self.open.as_ref().ok_or(Failure::Other)?;
         let balances: Result<Vec<Balance>, LedgerError> =
             scopes.iter().map(|scope| read_balance(&open.db, scope)).collect();
@@ -606,6 +701,15 @@ impl Worker {
         }
         Ok(balances.map_err(|e| e.store()))
     }
+}
+
+/// As `poll`, for a process that has queued for its turn.
+fn poll_in_turn(tries: i32) -> bool {
+    let limit = i32::try_from(BUSY.as_millis() / TURN_POLL.as_millis()).unwrap_or(i32::MAX);
+    if tries < limit {
+        std::thread::sleep(TURN_POLL);
+    }
+    tries < limit
 }
 
 /// SQLite calls this while another process has the lock. False gives up.
