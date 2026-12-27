@@ -120,17 +120,28 @@ class ClientPools:
         finally:
             await _close_pools(self._loops.pop(loop))
 
-    @contextmanager
-    def bind(self):
+    def bind(self) -> "_BoundPools":
+        return _BoundPools(self)
+
+
+class _BoundPools:
+    """A plain context manager, because every request enters it."""
+
+    __slots__ = ("_owner", "_token")
+
+    def __init__(self, owner: ClientPools) -> None:
+        self._owner = owner
+
+    def __enter__(self) -> None:
         # Embedders with no ASGI lifespan retain explicit aclose_clients().
-        pools = self._loops.get(asyncio.get_running_loop())
-        if pools is None and self._mock_provider is not None:
+        owner = self._owner
+        pools = owner._loops.get(asyncio.get_running_loop())
+        if pools is None and owner._mock_provider is not None:
             raise RuntimeError("The mock provider requires an active application lifespan")
-        token = _current_pools.set((pools, self._transport_name))
-        try:
-            yield
-        finally:
-            _current_pools.reset(token)
+        self._token = _current_pools.set((pools, owner._transport_name))
+
+    def __exit__(self, *_) -> None:
+        _current_pools.reset(self._token)
 
 
 def _transport_name(name: str | None) -> str:
@@ -589,21 +600,29 @@ def response_retries_allowed() -> bool:
     return _response_retries.get()
 
 
-@contextmanager
-def native_attempts(limit: int, *, stream_idle: float | None = None, allow_response_retries: bool = True):
+class native_attempts:
     """Set retry and stream limits for the duration of one dispatch."""
-    if type(limit) is not int or not 1 <= limit <= 3:
-        raise ValueError("Expected 1 to 3 native attempts")
-    token = _attempts.set(limit)
-    idle_token = _stream_idle.set(stream_idle)
-    response_token = None if allow_response_retries else _response_retries.set(False)
-    try:
-        yield
-    finally:
-        if response_token is not None:
-            _response_retries.reset(response_token)
-        _stream_idle.reset(idle_token)
-        _attempts.reset(token)
+
+    __slots__ = ("_values", "_tokens")
+
+    def __init__(self, limit: int, *, stream_idle: float | None = None, allow_response_retries: bool = True):
+        if type(limit) is not int or not 1 <= limit <= 3:
+            raise ValueError("Expected 1 to 3 native attempts")
+        self._values = limit, stream_idle, allow_response_retries
+
+    def __enter__(self) -> None:
+        limit, stream_idle, allow_response_retries = self._values
+        self._tokens = (
+            _attempts.set(limit), _stream_idle.set(stream_idle),
+            None if allow_response_retries else _response_retries.set(False),
+        )
+
+    def __exit__(self, *_) -> None:
+        attempts, idle, response = self._tokens
+        if response is not None:
+            _response_retries.reset(response)
+        _stream_idle.reset(idle)
+        _attempts.reset(attempts)
 
 
 class _ConnectionProof:
@@ -698,6 +717,21 @@ def _decode_error(body: bytearray, encoding: str) -> bytes:
             return decoded
         break
     return _OMITTED_ERROR
+
+
+def header_dict(response: httpx.Response) -> dict[str, str]:
+    """Return dict(response.headers) in one pass. Mapping lookups rescan every header."""
+    raw = getattr(response, "raw_headers", None)
+    if raw is not None:
+        result: dict[str, str] = {}
+        try:
+            for name, value in raw:
+                key, text = name.decode("ascii").lower(), value.decode("ascii")
+                result[key] = f"{result[key]}, {text}" if key in result else text
+            return result
+        except UnicodeDecodeError:
+            pass  # HTTPX picks one encoding for all headers.
+    return dict(response.headers.items())
 
 
 async def _error_body(response: httpx.Response) -> bytes:

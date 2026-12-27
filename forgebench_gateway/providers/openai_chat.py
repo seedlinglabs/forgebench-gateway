@@ -27,7 +27,7 @@ from ..gateway_core.budget import current_settlement
 from ..gateway_core.errors import GatewayError, UnusableReply, transport_error_detail
 from ..gateway_core.results import GatewayCompletion, GatewayStream
 from ..gateway_core.results import OwnedStream as _OwnedStream
-from .request_json import encode_request as _encode, request_decoder, strict_json
+from .request_json import decode_request as decode_reply, encode_request as _encode, request_decoder, strict_json
 from . import errors, streams, transport
 from .dispatch import Dispatch
 from ..sse_frame import SseFrame
@@ -709,7 +709,7 @@ class OpenAIChatSender:
                 else:
                     wire_json_verified = True
             if not wire_json_verified:
-                body = response.json()
+                body = decode_reply(response.content)
         except (ValueError, RecursionError) as exc:
             raise UnusableReply(f"non-JSON response from the provider: {exc}") from exc
         if not isinstance(body, dict):
@@ -727,7 +727,7 @@ class OpenAIChatSender:
                     _with_reasoning_content(choice.get("message"))
         completion = GatewayCompletion(
             body=body, served_model=model, fallback_count=0, retry_count=0,
-            headers=dict(response.headers), wire_json_verified=wire_json_verified,
+            headers=transport.header_dict(response), wire_json_verified=wire_json_verified,
         )
         self._enforce_contract(payload, completion)
         return completion
