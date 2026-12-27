@@ -7,8 +7,8 @@ from typing import Any, Callable, Optional, TypeVar
 
 from .gateway_core import media_sizing
 from .gateway_core.tokens import (
-    NonAsciiCache, estimate_tokens, estimate_tokens_and_bytes, json_tokens_and_ascii_size, render_json,
-    repeated_json_size, repeated_key,
+    ASCII_CHARS_PER_TOKEN, NonAsciiCache, estimate_tokens, estimate_tokens_and_bytes, json_tokens_and_ascii_size,
+    render_json, repeated_json_size, repeated_key,
 )
 
 Dims = media_sizing.Dims
@@ -240,7 +240,12 @@ def _prompt_bound(
     for m in messages:
         total += _PER_MESSAGE_OVERHEAD_TOKENS
         for key, value in m.items():
-            if key == "content" and isinstance(value, list):
+            if type(value) is str and value.isascii():  # one byte per character
+                size = len(value)
+                total += size
+                if include_usage and key == "content":
+                    usage += math.ceil(size / ASCII_CHARS_PER_TOKEN)
+            elif key == "content" and isinstance(value, list):
                 for part in value:
                     ptype = part.get("type") if isinstance(part, dict) else None
                     if ptype != "text" or len(part) != 2 or type(part.get("text")) is not str:
@@ -368,6 +373,9 @@ def token_sizes(
     return prompt, completion_size(prompt, extra), bound
 
 
+_MEDIA_BLOCKS = ("image", "document", "search_result")
+
+
 def _messages_media(messages: Any) -> tuple[int, list[str | None], list[str]]:
     """Find media omitted by the text view, including tool results but never tool arguments."""
     images = 0
@@ -377,6 +385,17 @@ def _messages_media(messages: Any) -> tuple[int, list[str | None], list[str]]:
     while stack:
         content, inline = stack.pop()
         for block in content if isinstance(content, list) else (content,):
+            if not inline and isinstance(block, dict) and block.get("type") not in _MEDIA_BLOCKS:
+                # Only nested media can matter here. Most turns and tool results hold none.
+                nested = block.get("content")
+                if isinstance(nested, list):
+                    for part in nested:
+                        if isinstance(part, dict) and ("content" in part or part.get("type") in _MEDIA_BLOCKS):
+                            stack.append((nested, False))
+                            break
+                elif isinstance(nested, dict):
+                    stack.append((nested, False))
+                continue
             if not isinstance(block, dict):
                 if inline and isinstance(block, str):
                     text.append(block)
