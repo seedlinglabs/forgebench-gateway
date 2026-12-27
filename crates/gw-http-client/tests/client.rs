@@ -450,7 +450,8 @@ async fn the_exact_request() {
         let (head, body) = log.lock().unwrap().pop().unwrap();
         let want = format!(
             "POST /v1/x HTTP/1.1\r\nhost: localhost:{port}\r\naccept: */*\r\naccept-encoding: gzip, deflate\r\n\
-             user-agent: forgebench-gateway\r\ncontent-type: application/json\r\n{line}\r\ncontent-length: 8\r\n\r\n"
+             user-agent: forgebench-gateway/{}\r\ncontent-type: application/json\r\n{line}\r\ncontent-length: 8\r\n\r\n",
+            env!("CARGO_PKG_VERSION")
         );
         assert_eq!((head, body), (want, "{\"é\":1}".into()));
     }

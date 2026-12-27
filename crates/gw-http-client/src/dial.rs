@@ -20,6 +20,7 @@ use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::TcpStream;
+use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
@@ -133,12 +134,13 @@ pub(crate) async fn connect(
     pin: Option<IpAddr>,
     proxy: Option<&Proxy>,
     tls: &Arc<ClientConfig>,
+    lookups: &Arc<Semaphore>,
 ) -> Result<Io, Fail> {
     let Some(proxy) = proxy else {
-        let io = Io::Plain(tcp(&url.host, url.port, pin).await?);
+        let io = Io::Plain(tcp(&url.host, url.port, pin, lookups).await?);
         return if url.https { secure(io, &url.host, tls).await } else { Ok(io) };
     };
-    let mut io = Io::Plain(tcp(&proxy.host, proxy.port, None).await?);
+    let mut io = Io::Plain(tcp(&proxy.host, proxy.port, None, lookups).await?);
     if proxy.https {
         io = secure(io, &proxy.host, tls).await?;
     }
@@ -149,13 +151,28 @@ pub(crate) async fn connect(
     Ok(io)
 }
 
-async fn tcp(host: &str, port: u16, pin: Option<IpAddr>) -> Result<TcpStream, Fail> {
+/// Look a name up. The place is held until the lookup really ends, even if the caller has left.
+async fn lookup(host: &str, port: u16, limit: &Arc<Semaphore>) -> Result<Vec<SocketAddr>, Fail> {
+    let lost = || failed("Name lookup failed");
+    let permit = limit.clone().acquire_owned().await.map_err(|_| lost())?;
+    let host = host.to_owned();
+    let task = tokio::spawn(async move {
+        let found = tokio::net::lookup_host((host, port)).await.map(Iterator::collect);
+        drop(permit);
+        found
+    });
+    task.await.map_err(|_| lost())?.map_err(|_| lost())
+}
+
+async fn tcp(
+    host: &str,
+    port: u16,
+    pin: Option<IpAddr>,
+    lookups: &Arc<Semaphore>,
+) -> Result<TcpStream, Fail> {
     let found: Vec<SocketAddr> = match pin.or_else(|| host.parse().ok()) {
         Some(ip) => vec![(ip, port).into()],
-        None => match tokio::net::lookup_host((host, port)).await {
-            Ok(found) => found.collect(),
-            Err(_) => return Err(failed("Name lookup failed")),
-        },
+        None => lookup(host, port, lookups).await?,
     };
     // Alternate between the families, starting with the resolver's first choice.
     let first = found.first().is_some_and(SocketAddr::is_ipv6);

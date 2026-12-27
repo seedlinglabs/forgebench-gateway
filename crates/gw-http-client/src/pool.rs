@@ -34,8 +34,13 @@ struct State {
     reaping: bool,
 }
 
+/// Name lookups at a time per origin. An abandoned lookup keeps its thread until the resolver
+/// gives up, so without a limit one dead name could take every blocking thread of the process.
+const LOOKUPS: usize = 8;
+
 struct Origin {
     permits: Arc<Semaphore>,
+    lookups: Arc<Semaphore>,
     state: Mutex<State>,
 }
 
@@ -57,6 +62,7 @@ pub(crate) struct Lease {
     pool: Arc<Pool>,
     /// `Some` until dropped.
     origin: Option<Arc<Origin>>,
+    lookups: Arc<Semaphore>,
     secret: Secret,
     kept: usize,
     _permit: OwnedSemaphorePermit,
@@ -85,7 +91,9 @@ impl Pool {
         lock(&origin.state).active += 1;
         let kept = if key.pin.is_some() { self.limits.pinned_idle } else { self.limits.idle };
         let (pool, secret) = (self.clone(), secret.clone());
-        let lease = Lease { pool, origin: Some(origin.clone()), secret, kept, _permit: permit };
+        let lookups = origin.lookups.clone();
+        let lease =
+            Lease { pool, origin: Some(origin.clone()), lookups, secret, kept, _permit: permit };
         loop {
             let mut state = lock(&origin.state);
             let stale = expired(&mut state.idle, self.limits.keep_alive);
@@ -135,7 +143,8 @@ impl Pool {
                 }
                 if room {
                     let permits = Arc::new(Semaphore::new(self.limits.connections));
-                    let origin = Arc::new(Origin { permits, state: Mutex::default() });
+                    let lookups = Arc::new(Semaphore::new(LOOKUPS));
+                    let origin = Arc::new(Origin { permits, lookups, state: Mutex::default() });
                     origins.insert(
                         key.clone(),
                         Entry { origin: origin.clone(), used: Instant::now() },
@@ -175,6 +184,10 @@ fn expired(idle: &mut VecDeque<Idle>, keep_alive: Duration) -> Vec<Idle> {
 }
 
 impl Lease {
+    pub fn lookups(&self) -> &Arc<Semaphore> {
+        &self.lookups
+    }
+
     /// Keep the connection. Its last reply must have ended exactly.
     pub fn keep(self, mut io: Io) {
         let Some(origin) = &self.origin else { return };

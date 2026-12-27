@@ -205,7 +205,7 @@ pub(crate) struct Chunked {
     digits: u32,
     /// Bytes in the current trailer line.
     line: u32,
-    /// Bytes in extensions and trailers so far.
+    /// Bytes in the extension of this chunk, or in all trailers.
     extra: u32,
 }
 
@@ -241,6 +241,7 @@ impl Chunked {
                 (State::SizeEnd, b'\n') => {
                     self.digits = 0;
                     self.line = 0;
+                    self.extra = 0; // A long stream may have an extension on every chunk.
                     if self.size == 0 { State::Trailer } else { State::Data }
                 }
                 (State::DataCr, b'\r') => State::DataEnd,

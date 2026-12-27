@@ -72,7 +72,8 @@ pub(crate) fn split_authority(authority: &str) -> Option<(String, Option<u16>)> 
         // "127.1" and "0x7f.1" are addresses to some resolvers and names to others.
         let last = host.trim_end_matches('.').rsplit('.').next()?;
         let numeric = last.starts_with(|c: char| c.is_ascii_digit())
-            && (last.bytes().all(|b| b.is_ascii_digit()) || last.starts_with("0x"));
+            && (last.bytes().all(|b| b.is_ascii_digit())
+                || last.get(..2).is_some_and(|p| p.eq_ignore_ascii_case("0x")));
         if numeric && host.parse::<IpAddr>().is_err() {
             return None;
         }
@@ -135,6 +136,7 @@ mod tests {
             "https://127.1/",
             "https://0x7f.0.0.1/",
             "https://127.0.0.0x1/",
+            "https://0X7F000001/",
             "https://1.2.3.4.5/",
             "https://h/{x}",
         ] {

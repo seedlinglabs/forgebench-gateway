@@ -68,6 +68,8 @@ pub struct Options {
     /// Pool sizes and times.
     pub limits: Limits,
     /// Sent unless the translator sets its own. `None` sends no such header.
+    /// The default holds this crate's version. The gateway sets `forgebench-gateway/VERSION`
+    /// with its own.
     pub user_agent: Option<String>,
     /// Ask for gzip and deflate. Compressed replies are decoded either way.
     pub accept_compressed: bool,
@@ -80,7 +82,7 @@ impl Options {
             trust,
             proxies: Proxies::default(),
             limits: Limits::default(),
-            user_agent: Some("forgebench-gateway".into()),
+            user_agent: Some(concat!("forgebench-gateway/", env!("CARGO_PKG_VERSION")).into()),
             accept_compressed: true,
         }
     }
@@ -169,18 +171,23 @@ impl Client {
         cx: &AttemptCx,
         pin: Option<IpAddr>,
     ) -> Result<ProviderReply, GatewayError> {
-        let secrets = all_secrets(&target.key, &cx.secrets);
+        let mut secrets = all_secrets(&target.key, &cx.secrets);
+        let url = Url::parse(&out.url).map_err(|e| {
+            Fail::new(Kind::LocalProtocolError, e)
+                .unanswered(cx.sent(), secrets.iter().map(Secret::expose))
+        })?;
+        let proxy = if pin.is_some() { None } else { self.proxies.for_url(&url) };
+        if let Some(proxy) = proxy {
+            secrets.extend(proxy.secrets.iter().cloned());
+        }
         let shown = || secrets.iter().map(Secret::expose);
         // Reads the flag after the failure, so it covers this send and any before it.
         let unanswered = |fail: Fail| fail.unanswered(cx.sent(), shown());
 
-        let url =
-            Url::parse(&out.url).map_err(|e| unanswered(Fail::new(Kind::LocalProtocolError, e)))?;
         if pin.is_some() && !url.https {
             let why = "Pinned requests require https";
             return Err(unanswered(Fail::new(Kind::LocalProtocolError, why)));
         }
-        let proxy = if pin.is_some() { None } else { self.proxies.for_url(&url) };
         let head =
             self.request_head(out, &url, proxy.map(|p| &**p), &target.key).map_err(unanswered)?;
         let (lease, io) = self
@@ -225,6 +232,7 @@ impl Client {
             packed: Bytes::new(),
             deadline: cx.deadline,
             idle: cx.stream_idle,
+            idle_until: None,
             started: false,
             failed: None,
             secrets,
@@ -253,7 +261,12 @@ impl Client {
             let fail = match timeout_at(limit(), self.pool.acquire(&key, secret)).await {
                 Ok(Ok((lease, Some(io)))) => return Ok((lease, io)),
                 Ok(Ok((lease, None))) => {
-                    match timeout_at(limit(), dial::connect(url, pin, proxy, &self.tls)).await {
+                    match timeout_at(
+                        limit(),
+                        dial::connect(url, pin, proxy, &self.tls, lease.lookups()),
+                    )
+                    .await
+                    {
                         Ok(Ok(io)) => return Ok((lease, io)),
                         Ok(Err(fail)) => fail,
                         Err(_) => limited(Fail::new(

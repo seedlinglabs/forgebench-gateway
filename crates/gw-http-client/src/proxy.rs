@@ -17,6 +17,8 @@ pub(crate) struct Proxy {
     pub port: u16,
     /// The whole `Proxy-Authorization` value.
     pub authorization: Option<Secret>,
+    /// The credential in every form that a proxy could repeat in an error.
+    pub secrets: Vec<Secret>,
 }
 
 impl Proxy {
@@ -35,12 +37,17 @@ impl Proxy {
             None => (None, authority),
         };
         let (host, port) = split_authority(authority).ok_or("invalid proxy host or port")?;
+        let mut secrets = Vec::new();
         let authorization = user.filter(|u| !matches!(*u, "" | ":")).map(|user| {
             let (name, password) = user.split_once(':').unwrap_or((user, ""));
-            let text = format!("{}:{}", unquote(name), unquote(password));
-            Secret::new(&format!("Basic {}", STANDARD.encode(text)))
+            let password = unquote(password);
+            let encoded = STANDARD.encode(format!("{}:{password}", unquote(name)));
+            let value = Secret::new(&format!("Basic {encoded}"));
+            secrets = vec![Secret::new(&encoded), Secret::new(&password)];
+            value
         });
-        Ok(Self { https, host, port: port.unwrap_or(if https { 443 } else { 80 }), authorization })
+        let port = port.unwrap_or(if https { 443 } else { 80 });
+        Ok(Self { https, host, port, authorization, secrets })
     }
 }
 

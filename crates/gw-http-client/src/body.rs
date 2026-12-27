@@ -11,7 +11,7 @@ use gw_types::{BoxFuture, GatewayError, ProviderBody, Secret};
 use std::io;
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
-use tokio::time::{Instant, timeout, timeout_at};
+use tokio::time::{Instant, timeout_at};
 
 const READ: usize = 16 * 1024;
 
@@ -103,6 +103,9 @@ pub(crate) struct Body {
     pub deadline: Instant,
     /// `None` for a buffered reply: the deadline then covers all of it.
     pub idle: Option<Duration>,
+    /// When the present wait for the provider ends. A caller that cancels `next` and calls it
+    /// again continues the same wait.
+    pub idle_until: Option<Instant>,
     pub started: bool,
     pub failed: Option<Fail>,
     pub secrets: Vec<Secret>,
@@ -119,9 +122,12 @@ impl Body {
                 }
             }
             let next = match self.idle.filter(|_| self.started) {
-                Some(idle) => timeout(idle, self.framed.next())
-                    .await
-                    .map_err(|_| Fail::new(Kind::ReadTimeout, "Provider stream idle timeout"))?,
+                Some(idle) => {
+                    let until = *self.idle_until.get_or_insert_with(|| Instant::now() + idle);
+                    let next = timeout_at(until, self.framed.next()).await;
+                    self.idle_until = None;
+                    next.map_err(|_| Fail::new(Kind::ReadTimeout, "Provider stream idle timeout"))?
+                }
                 None => timeout_at(self.deadline, self.framed.next())
                     .await
                     .map_err(|_| Fail::deadline())?,
