@@ -18,8 +18,8 @@ from ..gateway_core.errors import GatewayError
 from ..gateway_core.results import PATH_MESSAGES, PassthroughResult
 from . import errors, transport
 from .dispatch import Dispatch
+from .request_json import decode_request, unique_members
 from .request_json import encode_request as _encode
-from .request_json import unique_members
 from .usage import decode_usage_response
 from ..sse_frame import split_events
 
@@ -216,7 +216,7 @@ class AnthropicMessagesSender:
                 raise
         # Retry once without thinking blocks or a top-level thinking directive. Start from the bytes the provider
         # refused: nothing else is certain to be what it was sent.
-        upstream = json.loads(dispatch.content)
+        upstream = decode_request(dispatch.content)
         upstream.pop("thinking", None)
         upstream["messages"] = _without_blocks(upstream.get("messages") or [], _thinking_block)
         remaining = retry_deadline - asyncio.get_running_loop().time()
