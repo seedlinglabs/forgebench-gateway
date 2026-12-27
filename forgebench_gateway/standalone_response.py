@@ -100,18 +100,26 @@ def _usage_only(frame: SseFrame) -> bool:
     )
 
 
-def hide_chat_usage(chunks: AsyncIterator[bytes]) -> OwnedStream:
+def _without_usage(chunk: bytes) -> bytes:
+    # Chat adapters emit whole events, sometimes sharing a chunk with [DONE].
+    if chunk.find(b'"usage"') < 0 and chunk.find(b"\\u") < 0:
+        return chunk
+    events = SseEvents()
+    frames = events.feed(chunk)
+    if (tail := events.finish()) is not None:
+        frames.append(tail)
+    return b"".join(frame.raw for frame in frames if not _usage_only(frame))
+
+
+def hide_chat_usage(chunks: AsyncIterator[bytes]) -> AsyncIterator[bytes]:
     """Filter after billing and tool checks have seen the complete Chat reply."""
+    if type(chunks) is execution._ObservedStream and chunks.visible is None:
+        chunks.visible = _without_usage
+        return chunks
+
     async def visible() -> AsyncIterator[bytes]:
         async for chunk in chunks:
-            # Chat adapters emit whole events, sometimes sharing a chunk with [DONE].
-            if b'"usage"' in chunk or b"\\u" in chunk:
-                events = SseEvents()
-                frames = events.feed(chunk)
-                if (tail := events.finish()) is not None:
-                    frames.append(tail)
-                chunk = b"".join(frame.raw for frame in frames if not _usage_only(frame))
-            if chunk:
+            if chunk := _without_usage(chunk):
                 yield chunk
 
     return OwnedStream(visible(), chunks)

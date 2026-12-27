@@ -58,6 +58,8 @@ _OMITTED_ERROR = b"Provider error body omitted"
 
 _QUICKACK = getattr(socket, "TCP_QUICKACK", None) if sys.platform == "linux" else None
 _STREAM_QUICKACK = "forgebench_stream_quickack"
+# Response extension for a transport whose stream has read(idle). It skips HTTPX's nested iterators.
+_DIRECT_STREAM = "forgebench_direct_stream"
 
 _DIRECT_CONNECTIONS_REQUIRED = (
     "FORGEBENCH_GATEWAY_HTTP_TRANSPORT=aiohttp requires direct provider connections. "
@@ -669,6 +671,7 @@ async def _close_response(response: httpx.Response) -> None:
         # HTTPX's bound stream points back to the response, keeping the
         # request body alive until cyclic collection even after a full read.
         response.stream = httpx.ByteStream(b"")
+        response.extensions.pop(_DIRECT_STREAM, None)
 
 
 async def _connect(
@@ -770,7 +773,19 @@ class ProviderStream:
     def __aiter__(self) -> "ProviderStream":
         return self
 
-    async def __anext__(self) -> bytes:
+    def end_errors_with(self, event: Callable[[httpx.HTTPError], bytes]) -> bool:
+        """Finish a broken stream with ``event(exc)`` instead of raising. False if this stream cannot."""
+        if not isinstance(self._rest, _DirectRelay):
+            return False
+        self._rest.on_error = event
+        return True
+
+    def __anext__(self) -> Awaitable[bytes]:
+        if self._first is None and self._translator is None:
+            return self._rest.__anext__()
+        return self._next()
+
+    async def _next(self) -> bytes:
         if self._first is not None:
             first, self._first = self._first, None
             return first
@@ -804,6 +819,55 @@ class ProviderStream:
             await self._rest.aclose()
         finally:
             await self.response.aclose()
+
+
+class _DirectRelay:
+    """``_relay`` for a transport's own stream, with one coroutine per read and no nested generators."""
+
+    __slots__ = ("_closed", "_idle", "_response", "_started", "_stream", "_translate", "on_error")
+
+    def __init__(self, response: httpx.Response, stream, translate: Optional[Translator]) -> None:
+        self._response = response
+        self._stream = stream
+        self._translate = translate
+        self._idle = _stream_idle.get()  # Capture while dispatch is scoped.
+        self._started = False
+        self._closed = False
+        self.on_error: Callable[[httpx.HTTPError], bytes] | None = None
+
+    def __aiter__(self) -> "_DirectRelay":
+        return self
+
+    async def __anext__(self) -> bytes:
+        if self._closed:
+            raise StopAsyncIteration
+        translate = self._translate
+        try:
+            # The idle limit never covers downstream backpressure or the wait
+            # for the first translated output.
+            while chunk := await self._stream.read(self._idle if self._started else None):
+                out = chunk if translate is None else translate.feed(chunk)
+                if out:
+                    self._started = True
+                    return out
+        except httpx.HTTPError as exc:
+            await self.aclose()
+            if self.on_error is None:
+                raise
+            return self.on_error(exc)
+        except BaseException:
+            await self.aclose()
+            raise
+        await self.aclose()
+        if translate is not None and (tail := translate.finish()):
+            return tail
+        raise StopAsyncIteration
+
+    async def aclose(self) -> None:
+        if not self._closed:
+            self._closed = True
+            self._stream = None
+            await _close_response(self._response)
 
 
 async def _relay(response: httpx.Response, translate: Optional[Translator]) -> AsyncIterator[bytes]:
@@ -866,7 +930,11 @@ async def open_stream(
     try:
         async with asyncio.timeout(timeout):
             response = await _connect(pool, request, stream=True, alternates=alternates, secrets=secrets)
-            rest = _relay(response, translate)
+            direct = response.extensions.get(_DIRECT_STREAM)
+            if direct is None or response.is_stream_consumed or "content-encoding" in response.headers:
+                rest = _relay(response, translate)
+            else:
+                rest = _DirectRelay(response, direct, translate)
             first = await anext(rest, None)
     except BaseException as exc:
         if rest is not None:

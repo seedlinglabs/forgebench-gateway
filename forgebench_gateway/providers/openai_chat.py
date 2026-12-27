@@ -606,9 +606,20 @@ class _Relay:
         return _replace_event_data(raw, event) if changed else raw
 
 
-async def _relay_chunks(
+def _relay_chunks(
     opened: transport.ProviderStream, model: str, secrets: tuple[str, ...], *, metrics=None,
 ) -> AsyncIterator[bytes]:
+    """Relay the stream and end it with an error event if the provider's connection breaks."""
+    def broken(exc: httpx.HTTPError) -> bytes:
+        detail = errors.mask(transport_error_detail(exc), secrets)
+        return _error_event(f"provider stream for {model} broke: {detail}", 500)
+
+    if metrics is None and opened.end_errors_with(broken):
+        return opened
+    return _relay_with(opened, broken, metrics)
+
+
+async def _relay_with(opened: transport.ProviderStream, broken, metrics) -> AsyncIterator[bytes]:
     """Relay the stream and release the in-flight gauge when it closes."""
     if metrics is not None:
         metrics.gateway_inflight_inc()
@@ -616,8 +627,7 @@ async def _relay_chunks(
         async for chunk in opened:
             yield chunk
     except httpx.HTTPError as exc:
-        detail = errors.mask(transport_error_detail(exc), secrets)
-        yield _error_event(f"provider stream for {model} broke: {detail}", 500)
+        yield broken(exc)
     finally:
         if metrics is not None:
             metrics.gateway_inflight_dec()

@@ -14,7 +14,7 @@ import aiohttp
 import httpx
 from yarl import URL
 
-from .transport import _STREAM_QUICKACK, _PoolSlots, _ack_stream_headers
+from .transport import _DIRECT_STREAM, _STREAM_QUICKACK, _PoolSlots, _ack_stream_headers
 
 
 class _RequestTrace:
@@ -78,7 +78,8 @@ class _Payload(aiohttp.BytesPayload):
 
 
 class _Stream(httpx.AsyncByteStream):
-    def __init__(self, response, slots, pooled_slot, read_timeout):
+    def __init__(self, request, response, slots, pooled_slot, read_timeout):
+        self._request = request
         self._response = response
         self._slots = slots
         self._pooled_slot = pooled_slot
@@ -99,13 +100,17 @@ class _Stream(httpx.AsyncByteStream):
             self._expired = True
             self._reader.cancel()
 
-    async def _read(self, loop, read):
-        timeout = self._read_timeout
+    async def _read(self, timeout):
+        read = self._response.content.readany
         if timeout is None or timeout <= 0:
             async with asyncio.timeout(timeout):
                 return await read()
 
+        loop = asyncio.get_running_loop()
         self._deadline = loop.time() + timeout
+        if self._timer is not None and self._timer.when() > self._deadline:
+            self._timer.cancel()  # This read has a shorter limit than the last one.
+            self._timer = None
         if self._timer is None:
             self._timer = loop.call_at(self._deadline, self._check_read, self._deadline)
         # The opener and subsequent consumers can be different tasks.
@@ -124,21 +129,28 @@ class _Stream(httpx.AsyncByteStream):
                 self._expired = False
                 task.uncancel()
 
+    async def read(self, idle=None):
+        """Return the next bytes, or none at the end. The caller closes the stream.
+
+        A shorter idle limit replaces the read timeout for this call.
+        """
+        timeout = self._read_timeout
+        idling = idle is not None and (timeout is None or idle <= timeout)
+        try:
+            return await self._read(idle if idling else timeout)
+        except TimeoutError as exc:
+            if idling:
+                raise httpx.ReadTimeout("Provider stream idle timeout") from exc
+            raise httpx.ReadTimeout("Provider read timed out", request=self._request) from exc
+        except aiohttp.ClientPayloadError as exc:
+            raise httpx.RemoteProtocolError("Incomplete provider response", request=self._request) from exc
+        except (aiohttp.ClientError, OSError) as exc:
+            raise httpx.ReadError("Provider read failed", request=self._request) from exc
+
     async def __aiter__(self):
         try:
-            loop = asyncio.get_running_loop()
-            read = self._response.content.readany
-            while True:
-                data = await self._read(loop, read)
-                if not data:
-                    break
+            while data := await self.read():
                 yield data
-        except TimeoutError as exc:
-            raise httpx.ReadTimeout("Provider read timed out") from exc
-        except aiohttp.ClientPayloadError as exc:
-            raise httpx.RemoteProtocolError("Incomplete provider response") from exc
-        except (aiohttp.ClientError, OSError) as exc:
-            raise httpx.ReadError("Provider read failed") from exc
         finally:
             await self.aclose()
 
@@ -236,10 +248,12 @@ class AiohttpTransport(httpx.AsyncBaseTransport):
                 connection = response.connection
                 if connection is not None:
                     _ack_stream_headers(connection.transport)
+            stream = _Stream(request, response, self._slots, pooled_slot, read)
             result = httpx.Response(
                 response.status,
                 headers=response.raw_headers,
-                stream=_Stream(response, self._slots, pooled_slot, read),
+                stream=stream,
+                extensions={_DIRECT_STREAM: stream},
             )
             handed_off = True
             return result
