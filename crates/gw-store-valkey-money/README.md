@@ -1,0 +1,52 @@
+# gw-store-valkey-money
+
+Shared spending limits in Valkey for the native gateway (P08). It replaces `valkey_budget`, `valkey_allowance`, `valkey_pipeline`, `valkey_report` and the budget half of `valkey_policy`. Python and Rust can use one ledger at the same time and settle each other's holds.
+
+| Item | Use |
+| --- | --- |
+| `Endpoint`, `Client` | One pipelined connection per process: TCP, TLS or Unix socket, user, password, database number |
+| `ValkeyBudgets` | `gw_types::BudgetStore` for all clients. `buffered()` gives the view that may use allowances |
+| `CalendarBudget` | One client's budgets: `reserve`, `settle`, `inspect`, `correlate`, `inspect_request`, `snapshots` |
+| `AllowanceBudget` | The same calls, answered from a short-lived shared reservation when possible |
+| `provision_month`, `seal_month`, `read_calendar_report` | For P29's commands |
+| `Script::eval` | Runs any other script on the same connection, for P09's stores |
+
+## Rules
+
+- A script is sent again only after `NOSCRIPT`, which proves that it did not run. Any other lost reply is `Unavailable`.
+- Connecting and each reply have two seconds. One missed reply fails everything in flight on that connection.
+- `src/scripts/*.lua` are copies of the Python text. Never edit them alone. A test compares them with Python.
+- Allowances follow `opt6/allowance` (commit 4a58500): an overrun splits the allowance in one atomic step that no limit can refuse.
+- Call `BudgetStore::close` before `Client::close`. Otherwise open allowances stay pending.
+- `reserve`, `settle` and `correlate` need a Tokio runtime with time enabled.
+
+## Differences from Python
+
+- TLS checks the host name. redis-py 5.2 doesn't. A `rediss://` URL with an address that isn't in the certificate stops working.
+- Host names in the URL must be ASCII, and database numbers must fit in 64 bits.
+- A missing script costs one `EVALSHA` and one `EVAL`. Python's bound path sends `EVALSHA` twice first.
+- The single-hash ledger (`provision`, `ValkeyBudgetGroup` without a month) is not ported, per D11.
+- An allowance whose reservation is cut off by shutdown is logged. Python leaves it pending without a message.
+
+## Dependencies
+
+| Crate | Reason |
+| --- | --- |
+| `tokio` | Sockets, timers, tasks |
+| `rustls` with `aws-lc-rs`, `tokio-rustls` | TLS. `tokio-rustls` is the official adapter for Tokio |
+| `rustls-native-certs` | System roots, `SSL_CERT_FILE` and `SSL_CERT_DIR` |
+| `sha1` | Script digests |
+| `memchr`, `itoa` | Reply lines and numbers on the hot path |
+| `rand` | Attempt IDs |
+| `mlua` (tests only) | Runs the real Lua scripts in virtual time |
+
+## Tests
+
+`cargo test` in the `fb-rust` image runs everything. `tests/interop.py` needs `valkey-server`, `gcc`, `openssl` and the Python gateway at `GATEWAY_PYTHON` (default `/p/wt-allowance`). Without them its cases are skipped, unless `INTEROP_REQUIRED` is set.
+
+| Variable | Effect |
+| --- | --- |
+| `ALLOWANCE_SEEDS`, `ALLOWANCE_FIRST_SEED` | More or other schedules in virtual time |
+| `INTEROP_SEED` | Repeat one interop run |
+
+Run one interop case with `cargo test --test interop mixed -- --nocapture`. All of them take about three minutes.
