@@ -5,14 +5,13 @@
 //! written.
 
 use crate::pyjson::{Cursor, REPEATED, Read, SURROGATE};
-use crate::pytext::mask;
 use crate::reply::{
     Edits, Previous, add_reasoning, copied, each_choice, provider_error, quoted, said,
 };
 use bytes::Bytes;
 use gw_types::{
     ErrorKind, Family, GatewayError, JsonText, Operation, Outcome, Proof, PyStyle, Secret, State,
-    StreamStage, Value, py_dumps,
+    StreamStage, Value, mask, py_dumps,
 };
 use gw_wire::observe::{Ending, Evidence, UsageObserver};
 use gw_wire::sse::{SseEvents, SseFrame};
@@ -141,7 +140,7 @@ impl StreamStage for Relay {
     /// just ends.
     fn failure(&mut self, error: &GatewayError, out: &mut Vec<u8>) {
         if error.kind == ErrorKind::Transport {
-            let detail = mask(&error.message, self.key.expose());
+            let detail = mask(&error.message, [self.key.expose()]);
             let text = format!("provider stream for {} broke: {detail}", self.alias);
             error_event(&text, 500, out);
         }
@@ -161,6 +160,15 @@ fn error_event(message: &str, status: u16, out: &mut Vec<u8>) {
     out.extend_from_slice(b"data: ");
     out.extend_from_slice(py_dumps(&event, PyStyle::Compact).unwrap_or_default().as_bytes());
     out.extend_from_slice(b"\n\n");
+}
+
+/// Copy an event, but mask the lines that hold a key. Lines stay apart, so it stays one event.
+fn hide_lines(raw: &[u8], key: &str, out: &mut Vec<u8>) {
+    for line in raw.split_inclusive(|b| matches!(b, b'\n' | b'\r')) {
+        let text = String::from_utf8_lossy(line);
+        let hidden = mask(&text, [key]);
+        out.extend_from_slice(if hidden == *text { line } else { hidden.as_bytes() });
+    }
 }
 
 fn undecodable() -> GatewayError {
@@ -191,7 +199,7 @@ impl Translator {
             facts = match read(&mut cursor) {
                 Ok(facts) => facts,
                 Err(fault) if fault.is_depth() => return Err(undecodable()),
-                // Not JSON. Python passes it on as it is.
+                // Not JSON. Python passes it on as it is. Here without keys.
                 Err(_) => None,
             };
             if let Some(facts) = &facts
@@ -204,7 +212,7 @@ impl Translator {
         }
         if error && let Some(span) = facts.as_ref().and_then(|f| f.error.clone()) {
             let (status, message) = provider_error(&text, span);
-            let message = mask(&message, key.expose());
+            let message = mask(&message, [key.expose()]);
             if !self.started {
                 return Err(GatewayError::provider(status, message));
             }
@@ -217,7 +225,8 @@ impl Translator {
             return Ok(());
         }
         let Some(facts) = facts else {
-            out.extend_from_slice(raw);
+            // Text that isn't a JSON object is often a provider's or a proxy's error.
+            hide_lines(raw, key.expose(), out);
             return Ok(());
         };
         let mut edits = Edits::default();

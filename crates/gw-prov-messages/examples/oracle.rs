@@ -7,7 +7,8 @@
 mod common;
 
 use bytes::Bytes;
-use common::{Streamed, drive, provider_error};
+use common::{Streamed, drive};
+use gw_http_client::provider_error;
 use gw_prov_messages as p16;
 use gw_types::{
     ApiRequest, Destination, Dialect, Family, GatewayError, JsonText, Operation, Outcome, Proof,
@@ -161,7 +162,7 @@ fn call(case: &Value, registry: &Registry) -> Value {
     let failed = |reply: &Value| {
         let status = reply["status"].as_u64().unwrap() as u16;
         (status >= 300)
-            .then(|| provider_error(status, &[], &bytes(&reply["body"]), target.key.expose()))
+            .then(|| provider_error(status, &[], &bytes(&reply["body"]), [target.key.expose()]))
     };
     let mut error = failed(reply);
     if let Some(refusal) = &error

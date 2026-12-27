@@ -3,27 +3,6 @@
 
 use gw_types::{GatewayError, Outcome, StreamStage};
 
-/// Enough of the provider client to read these cases' error bodies.
-pub fn provider_error(
-    status: u16,
-    headers: &[(String, String)],
-    body: &[u8],
-    key: &str,
-) -> GatewayError {
-    let text = String::from_utf8_lossy(body);
-    let parsed: Option<serde_json::Value> = serde_json::from_str(&text).ok();
-    let inner = parsed.as_ref().and_then(|p| p.get("error")).filter(|e| e.is_object());
-    let find = |name: &str| inner.and_then(|e| e.get(name)).and_then(|v| v.as_str());
-    let message = find("message").filter(|m| !m.is_empty()).map_or(text.to_string(), str::to_owned);
-    let message = message.replace(key, "***");
-    let mut error = GatewayError::provider(status, message);
-    error.provider_type = find("type").map(str::to_owned);
-    error.code = find("code").map(str::to_owned);
-    let after = headers.iter().find(|(name, _)| name.eq_ignore_ascii_case("retry-after"));
-    error.retry_after = after.map(|(_, value)| value.clone());
-    error
-}
-
 /// A stream as the client and settlement saw it.
 pub struct Streamed {
     pub body: Vec<u8>,

@@ -1,16 +1,7 @@
 # Notes on INTERFACES.md
 
-The first two must be settled before production.
-
-1. **HTTP errors can leak encrypted reasoning.** OpenAI quotes what it can't decrypt, and the provider client builds that error without knowing which text is secret. Python replaces the message (`response_compaction.withhold_http_error`). No trait lets a translator do that. Add to `Translator`:
-
-   ```rust
-   /// Clean an error of the provider client before anyone sees it. `sent` is the refused body.
-   fn withhold(&self, error: GatewayError, _sent: &[u8]) -> GatewayError { error }
-   ```
-
-   `Responses::withhold` already has this signature. Until the trait has it, P13 must call it directly, before the error is logged.
-2. **`Prepared` can't name the secrets to mask.** Azure masks the resource and deployment too, a customer endpoint its host and model. P13 must put `Responses::secrets(target)` into `AttemptCx.secrets`. Better: a `secrets` field in `Prepared`.
+1. **HTTP errors can leak encrypted reasoning.** OpenAI quotes what it can't decrypt. `Translator::withhold` cleans these errors. P13 must call it before the error is logged.
+2. **Private names.** Azure masks the resource and deployment too, a customer endpoint its host and model. `Translator::secrets` lists them. P13 must put them into `AttemptCx.secrets`.
 3. **A broken stream has no outcome.** `StreamStage::finish` runs only after a clean end. Python still charges verified usage that came before a cut (`openai/responses/stream/cut-after-end`). A `UsageObserver` behind the stage gives the right answer, and errors from `feed` and `finish` carry it in `proof`.
 4. **`failure` that appends nothing** means: break the connection. Only customer endpoints append an error event, after which the stream ends cleanly.
 5. **A reply that can't be written as JSON** (an unpaired surrogate) is a 502 for the client, but Python settles it as complete. `GatewayError` has a `proof` and no `state`. Treat `ReplyRejected` with a final proof as `Complete`.

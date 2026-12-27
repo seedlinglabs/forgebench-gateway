@@ -18,6 +18,5 @@
 8. **`requested_output` can't hold every limit Python accepts.** See the README.
 9. **Shared code.** `regex.rs` (Python's `re.compile` check), `schema` cleaning in `partner.rs` and
    the replay rules in `request.rs` are also needed by P15 and P20.
-10. **Masking in `gw-http-client`** uses Rust's `is_alphanumeric` for word boundaries. Python doesn't
-    count combining marks and circled letters, so a key right after one is masked there and not in
-    `gw-http-client`. `text.rs` here uses Python's table.
+10. **Masking** comes from `gw-types`. It hides more than Python: a key after any mark or non-ASCII
+    letter, after an escape, or with escaped characters.

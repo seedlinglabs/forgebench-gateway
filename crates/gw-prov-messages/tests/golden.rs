@@ -8,12 +8,13 @@
 mod common;
 
 use bytes::Bytes;
-use common::{drive, provider_error};
+use common::drive;
 use gw_golden::case::{Accounting, End};
 use gw_golden::{
     Attempt, Call as GoldenCall, Case, Observed, Options, Outcome as GoldenOutcome,
     Proof as GoldenProof, Reply, Response, Rulings, Sent, TokenCall, load_all, replay,
 };
+use gw_http_client::provider_error;
 use gw_prov_messages as p16;
 use gw_types::{
     ApiRequest, Destination, Dialect, ErrorKind, Family, GatewayError, JsonText, Operation,
@@ -207,7 +208,7 @@ fn run(case: &Case, replies: &[Reply]) -> Result<Observed, String> {
     let mut answer = replies.next().ok_or("no reply")?;
     let failed = |reply: &Reply| match reply {
         Reply::Answer { status, headers, chunks, .. } if !(200..300).contains(status) => {
-            Some(provider_error(*status, headers, &chunks.concat(), target.key.expose()))
+            Some(provider_error(*status, headers, &chunks.concat(), [target.key.expose()]))
         }
         _ => None,
     };

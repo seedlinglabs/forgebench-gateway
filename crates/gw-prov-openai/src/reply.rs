@@ -1,10 +1,10 @@
 //! Complete replies: the client's model name, `reasoning_content`, and the proof for settlement.
 
 use crate::pyjson::{Cursor, NONFINITE, REPEATED, Read, SURROGATE, utf8_message};
-use crate::pytext::{mask, str_of};
+use crate::pytext::str_of;
 use bytes::Bytes;
 use gw_types::{
-    BufferedReply, Family, GatewayError, JsonText, Operation, PyStyle, Value, py_dumps,
+    BufferedReply, Family, GatewayError, JsonText, Operation, PyStyle, Value, mask, py_dumps,
 };
 use gw_wire::contract::violation_error;
 use gw_wire::observe;
@@ -234,7 +234,7 @@ pub(crate) fn buffered(
     })?;
     if let Some(error) = facts.error.clone().filter(|_| !facts.choices) {
         let (status, message) = provider_error(text, error);
-        return Err(GatewayError::provider(status, mask(&message, key)));
+        return Err(GatewayError::provider(status, mask(&message, [key])));
     }
     if !tools && facts.said.iter().any(|said| said.calls) {
         return Err(violation_error());
@@ -255,14 +255,35 @@ pub(crate) fn buffered(
         return Err(unusable());
     }
     let out = if c.seen & REPEATED != 0 {
-        rebuilt(body, alias).ok_or_else(unusable)?
+        rebuilt(body, alias, key).ok_or_else(unusable)?
     } else {
-        spliced(text, &facts, alias)
+        spliced(text, &facts, alias, key)
     };
     Ok(BufferedReply { status: 200, mime: "application/json", body: out.into(), outcome })
 }
 
-fn spliced(text: &str, facts: &Facts, alias: &str) -> Vec<u8> {
+/// An `error` that comes with choices goes on to the client, but without keys. `None` if it has
+/// none. A value is masked by its texts, because an edit of its JSON could break an escape.
+fn hidden(error: &Value, key: &str) -> Option<Value> {
+    fn hide(value: &mut Value, key: &str) {
+        match value {
+            Value::String(text) => *text = mask(text, [key]),
+            Value::Array(items) => items.iter_mut().for_each(|item| hide(item, key)),
+            Value::Object(members) => {
+                for (name, member) in members {
+                    *name = mask(name, [key]);
+                    hide(member, key);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut masked = error.clone();
+    hide(&mut masked, key);
+    (masked != *error).then_some(masked)
+}
+
+fn spliced(text: &str, facts: &Facts, alias: &str, key: &str) -> Vec<u8> {
     let mut edits = Edits::default();
     let alias = quoted(alias);
     match &facts.model {
@@ -281,6 +302,16 @@ fn spliced(text: &str, facts: &Facts, alias: &str) -> Vec<u8> {
     }
     if let Some(cut) = &facts.cost {
         edits.replace(cut.clone(), Vec::new());
+    }
+    if let Some(span) = &facts.error
+        && let Some(raw) = text.as_bytes().get(span.clone())
+        && let Ok(error) = JsonText::provider(Bytes::copy_from_slice(raw))
+        && let Some(hidden) = hidden(&error.value(), key)
+    {
+        edits.replace(
+            span.clone(),
+            py_dumps(&hidden, PyStyle::CompactUnicode).unwrap_or_default().into_bytes(),
+        );
     }
     for (at, span) in facts.said.iter().filter_map(|said| said.copy.as_ref()) {
         edits.replace(*at..*at, copied(text, span));
@@ -315,11 +346,14 @@ pub(crate) fn each_choice(reply: &mut Value, name: &str, mut edit: impl FnMut(&m
 
 /// The same for a reply with repeated names. Python keeps the last of each, so the text can't
 /// pass as it is: another reader could keep the first.
-fn rebuilt(body: &[u8], alias: &str) -> Option<Vec<u8>> {
+fn rebuilt(body: &[u8], alias: &str, key: &str) -> Option<Vec<u8>> {
     let mut reply = JsonText::provider(Bytes::copy_from_slice(body)).ok()?.value();
     reply.remove(FOREIGN_COST);
     reply.set("model", alias.into());
     each_choice(&mut reply, "message", add_reasoning);
+    if let Some(error) = reply.get("error").and_then(|error| hidden(error, key)) {
+        reply.set("error", error);
+    }
     Some(py_dumps(&reply, PyStyle::CompactUnicode).ok()?.into_bytes())
 }
 

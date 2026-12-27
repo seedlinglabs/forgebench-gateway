@@ -133,6 +133,15 @@ impl Translator for CustomerMessages {
             && model.chars().all(printable)
     }
 
+    /// Python also hides the customer's host and model.
+    fn secrets(&self, target: &Target) -> Vec<Secret> {
+        let mut all = vec![target.key.clone(), Secret::new(&target.model)];
+        if let Destination::Customer { host } = &target.destination {
+            all.push(Secret::new(&host.to_ascii_lowercase()));
+        }
+        all
+    }
+
     fn prepare(&self, req: &ApiRequest, target: &Target) -> Result<Prepared, GatewayError> {
         if req.op != Operation::Messages {
             return Err(GatewayError::unsupported("Unsupported provider operation"));

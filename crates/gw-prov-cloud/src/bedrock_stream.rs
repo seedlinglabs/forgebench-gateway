@@ -5,7 +5,7 @@ use crate::frames::{Frames, Header, Message};
 use crate::node::{Mode, Node, Text, parse, quote};
 use crate::reply::{UNPROVEN, completed, completion_id, now, push_joined};
 use crate::request::ok;
-use crate::text::mask;
+use crate::text::hide;
 use gw_types::{Family, GatewayError, Outcome, Secret, StreamStage};
 use std::collections::HashSet;
 
@@ -182,7 +182,7 @@ impl Translation {
             Some(message) => message.text()?.decode(),
             None => "Bedrock stream exception".into(),
         };
-        Some(GatewayError::provider(status, mask(&detail, &self.secrets)))
+        Some(GatewayError::provider(status, hide(&detail, &self.secrets)))
     }
 
     fn event(&mut self, event: &str, data: &Node<'_>, out: &mut String) -> Option<()> {

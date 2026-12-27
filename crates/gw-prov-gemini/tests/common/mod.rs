@@ -86,7 +86,8 @@ pub fn hide_usage(stream: &[u8]) -> Vec<u8> {
 
 /// Whether a refusal in the recording came from keys, grants, budgets or prices.
 pub fn failed(case: &Case) -> bool {
-    let body = value(&case.response.body).unwrap();
+    // Some recorded bodies aren't JSON.
+    let Some(body) = value(&case.response.body) else { return false };
     let error = body.get("error").unwrap();
     let message = error.get("message").and_then(Value::as_str).unwrap();
     error.get("type").is_some()

@@ -21,4 +21,6 @@
 | Token counter beyond 64 bits | Charged | Hold stays pending (`gw-wire`) |
 | Streamed event that repeats a name and holds NaN or half a surrogate pair | NaN is passed on | The stream breaks off |
 | Error object with NaN or half a surrogate pair | Shown as Python prints it | Shown as received, keys masked |
+| `error` beside choices in a complete reply | Passed on as it is | Keys masked |
+| Stream event that isn't a JSON object | Passed on as it is | Keys masked |
 | Regex nested about 400 deep | Depends on the stack | Counts as broken |

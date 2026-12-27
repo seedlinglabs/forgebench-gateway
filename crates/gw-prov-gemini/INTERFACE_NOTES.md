@@ -1,6 +1,6 @@
 # Notes on INTERFACES.md
 
-1. **`mask` has no shared home.** Errors inside a 2xx reply must be masked by the translator, but the function is in `gw-http-client`, which translators don't use. `src/mask.rs` is a copy. It should move to `gw-types`.
+1. **`mask`** comes from `gw-types`, as proposed here.
 2. **A reply that is charged but can't be shown.** If a reply holds an unpaired surrogate, Python settles it as complete and then answers 502. `GatewayError` can carry `Proof::Final`, but not the state. P13 should settle an error with `Proof::Final` as complete with the provider's status.
 3. **No clock in the traits.** `created` comes from the system clock. Tests can't set it.
 4. **`chat_options` can't say "unknown".** Python returns null for a model it can't build a request for. Here the list is empty.

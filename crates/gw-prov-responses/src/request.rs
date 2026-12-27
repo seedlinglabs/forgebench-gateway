@@ -411,6 +411,14 @@ impl Translator for Responses {
             }
     }
 
+    fn secrets(&self, target: &Target) -> Vec<Secret> {
+        Self::secrets(target)
+    }
+
+    fn withhold(&self, error: GatewayError, sent: &[u8]) -> GatewayError {
+        Self::withhold(self, error, sent)
+    }
+
     fn prepare(&self, req: &ApiRequest, target: &Target) -> Result<Prepared, GatewayError> {
         self.check(req, target)?;
         match (self.op, self.family) {

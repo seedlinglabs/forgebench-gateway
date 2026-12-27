@@ -1,4 +1,4 @@
-//! Python's rules for text: character classes, base64, URLs and masked errors.
+//! Python's rules for text: character classes, base64 and URLs.
 
 use crate::tables::{HIDES_DELIMITER, UNPRINTABLE, WORD};
 use std::net::Ipv6Addr;
@@ -125,43 +125,6 @@ fn is_bracketed_host(host: &str) -> bool {
         && address.parse::<Ipv6Addr>().is_ok()
 }
 
-/// `text` with the credential and everything that looks like a key replaced.
-pub(crate) fn mask(text: &str, secret: &str) -> String {
-    let text = if secret.is_empty() { text.to_owned() } else { text.replace(secret, "***") };
-    let text = substitute(text, bearer, "Bearer ***");
-    let text = substitute(text, |s| key(s, "sk-", 8, b"_-"), "***");
-    substitute(text, |s| key(s, "AIza", 20, b"_-"), "***")
-}
-
-/// Replace every match that starts at a word boundary. `find` gives the length of a match.
-fn substitute(text: String, find: fn(&str) -> Option<usize>, with: &str) -> String {
-    let (mut out, mut rest, mut word) = (String::with_capacity(text.len()), &*text, false);
-    while let Some(c) = rest.chars().next() {
-        let found = if word { None } else { find(rest) };
-        let (part, after) = rest.split_at(found.unwrap_or(c.len_utf8()));
-        out.push_str(if found.is_some() { with } else { part });
-        word = part.chars().next_back().is_some_and(is_word);
-        rest = after;
-    }
-    out
-}
-
-/// Length of `prefix` and at least `least` more characters of a key.
-fn key(text: &str, prefix: &str, least: usize, extra: &[u8]) -> Option<usize> {
-    let rest = text.strip_prefix(prefix)?;
-    let n = rest.bytes().take_while(|b| b.is_ascii_alphanumeric() || extra.contains(b)).count();
-    (n >= least).then_some(prefix.len() + n)
-}
-
-fn bearer(text: &str) -> Option<usize> {
-    let (word, rest) = text.split_at_checked(6)?;
-    let token = rest.trim_start_matches(is_space);
-    if !word.eq_ignore_ascii_case("bearer") || token.len() == rest.len() {
-        return None;
-    }
-    Some(text.len() - token.len() + key(token, "", 8, b"._~+/=-")?)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -221,22 +184,6 @@ mod tests {
             " https://a/",
         ] {
             assert!(!is_public_url(bad), "{bad}");
-        }
-    }
-
-    #[test]
-    fn keys_never_survive() {
-        for (text, want) in [
-            ("key abc123 bad", "key *** bad"),
-            ("bEaReR \u{a0} abcdefgh.i, x", "Bearer ***, x"),
-            ("Bearer short", "Bearer short"),
-            ("ask-12345678 sk-12345678", "ask-12345678 ***"),
-            ("(AIza01234567890123456789)", "(***)"),
-            ("éBearer abcdefgh", "éBearer abcdefgh"),
-            // A combining mark is no word character in Python.
-            ("\u{93e}sk-12345678", "\u{93e}***"),
-        ] {
-            assert_eq!(mask(text, "abc123"), want, "{text}");
         }
     }
 }

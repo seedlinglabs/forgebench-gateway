@@ -17,6 +17,7 @@ memchr = "2"
 
 [dev-dependencies]
 gw-golden = { path = "../gw-golden" }
+gw-http-client = { path = "../gw-http-client" }
 serde_json = { version = "1", features = ["arbitrary_precision", "preserve_order"] }
 
 [lints.rust]

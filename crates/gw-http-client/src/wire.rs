@@ -94,13 +94,10 @@ impl Head {
         };
         let headers =
             parsed.headers.iter().map(|h| (h.name.to_ascii_lowercase(), text(h.value))).collect();
-        let reason = parsed
-            .reason
-            .unwrap_or("")
-            .chars()
-            .filter(|c| matches!(c, ' '..='~'))
-            .take(100)
-            .collect();
+        let reason: String =
+            parsed.reason.unwrap_or("").chars().filter(|c| matches!(c, ' '..='~')).collect();
+        // Never cut it: masking can't find a part of a credential.
+        let reason = if reason.len() > 100 { String::new() } else { reason };
         buf.advance(len);
         *seen = 0;
         Ok(Some(Self { reply: ReplyHead { status, headers }, reason, framing, keep }))

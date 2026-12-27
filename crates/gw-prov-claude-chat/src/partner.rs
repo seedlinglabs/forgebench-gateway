@@ -5,12 +5,12 @@ use crate::json::{self, Kind, Node, comma, quote};
 use crate::regex::{self, Check};
 use crate::reply::{Context, NOT_ENCODABLE};
 use crate::request::{named_choice, positive};
-use crate::text::{is_name, mask};
+use crate::text::is_name;
 use crate::usage;
 use bytes::Bytes;
 use gw_types::{
     BufferedReply, ErrorKind, GatewayError, Outcome, Proof, ReplyHead, ReplyReader, State,
-    StreamStage,
+    StreamStage, mask,
 };
 use gw_wire::sse::{SseEvents, SseFrame};
 use std::collections::HashSet;
@@ -409,7 +409,7 @@ fn reported(error: &Node<'_>, cx: &Context) -> GatewayError {
         message = error.get("message").filter(|message| message.truthy());
     }
     let message = message.unwrap_or(error).python_str();
-    GatewayError::provider(status, mask(&message, cx.key.expose()))
+    GatewayError::provider(status, mask(&message, [cx.key.expose()]))
 }
 
 /// Whether everything but the provider's name for the model, which goes no further, is JSON.
@@ -572,6 +572,6 @@ impl StreamStage for PartnerStream {
         }
         let cx = &self.reply.cx;
         let message = format!("provider stream for {} broke: {}", cx.alias, error.message);
-        error_event(&mask(&message, cx.key.expose()), 500, out);
+        error_event(&mask(&message, [cx.key.expose()]), 500, out);
     }
 }

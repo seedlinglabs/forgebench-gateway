@@ -4,10 +4,10 @@ mod stream;
 mod usage;
 
 use crate::json::{Bad, J, R, Str, parse, utf8, write_str};
-use crate::mask::mask;
 use bytes::Bytes;
 use gw_types::{
-    BufferedReply, GatewayError, Outcome, Proof, ReplyHead, ReplyReader, Secret, State, StreamStage,
+    BufferedReply, GatewayError, Outcome, Proof, ReplyHead, ReplyReader, Secret, State,
+    StreamStage, mask,
 };
 use std::time::{SystemTime, UNIX_EPOCH};
 use stream::Stream;

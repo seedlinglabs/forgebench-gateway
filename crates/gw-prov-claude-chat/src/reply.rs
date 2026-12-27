@@ -1,12 +1,12 @@
 //! Messages replies in Chat form.
 
 use crate::json::{self, Node, comma, quote};
-use crate::text::{is_call_id, is_name, mask};
+use crate::text::{is_call_id, is_name};
 use crate::usage::{self, Merged};
 use bytes::Bytes;
 use gw_types::{
     BufferedReply, Family, GatewayError, Outcome, Proof, ReplyHead, ReplyReader, Secret, State,
-    StreamStage,
+    StreamStage, mask,
 };
 use gw_wire::sse::{SseEvents, SseFrame};
 
@@ -380,7 +380,7 @@ impl ClaudeStream {
             .get("message")
             .filter(|m| m.truthy())
             .map_or_else(|| "Anthropic stream error".to_owned(), Node::python_str);
-        Ok(GatewayError::provider(status, mask(&message, self.cx.key.expose())))
+        Ok(GatewayError::provider(status, mask(&message, [self.cx.key.expose()])))
     }
 
     fn start(&mut self, message: &Node<'_>, out: &mut Vec<u8>) -> Result<(), Bad> {

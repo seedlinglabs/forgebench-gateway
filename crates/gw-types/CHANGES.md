@@ -31,6 +31,22 @@ Not covered by `render`: Chat behind Messages (`messages_via_chat`). Python repl
 
 `provider_type` holds only the provider's `type`. The provider's `code` goes into `code`.
 
+## `Translator::secrets` and `Translator::withhold`
+
+Both have safe defaults, so no translator has to change. The pipeline (P13, P14) must call them:
+
+1. Before the send: `cx.secrets = translator.secrets(target)`. It holds all keys, those of replicas included, and the private names that Python hides for this family and operation.
+2. After each failed send, before anything logs, stores, shows or retries the error: `let error = translator.withhold(error, &sent)`, where `sent` is the body that was sent.
+
+| Adapter | `secrets` | `withhold` |
+| --- | --- | --- |
+| Azure Responses | Key, `RESOURCE.openai.azure.com`, resource, deployment | Default |
+| Customer servers for Responses and Messages | Key, host, model | Default |
+| OpenAI Responses, compaction included | Key | Drops the message if the request held encrypted reasoning |
+| All others, also Azure Chat, Foundry and `openai_compatible` Chat | Keys, as in Python | Default |
+
+`Prepared` has no field for this: it would break every crate that builds or takes apart a `Prepared`, and the names depend only on the target. `gw-attempts/src/shims.rs` can go once it calls these methods.
+
 ## Smaller additions
 
 - `client` JSON refuses floats beyond the range of a double (`1e999`), as Python does.
@@ -39,6 +55,7 @@ Not covered by `render`: Chat behind Messages (`messages_via_chat`). Python repl
 - Checked arithmetic on `Units`. `TokenUsage::total`.
 - `Secret::matches` and `==` take constant time for equal lengths.
 - Accessors on `Value`, `Number`, `JsonText` (`members`, `member_value`), `Body` and `ReplyHead`.
+- `mask` hides credentials in provider text. All crates use this one. It hides more than Python, never less.
 - `SystemClock`, `Operation::ALL`, `HttpRequest::header_values`.
 - `Debug` never prints bodies, field values, header values of client requests, or credential digests.
 - `SlotTicket` and `Claim` are `#[must_use]` and not `Clone`.

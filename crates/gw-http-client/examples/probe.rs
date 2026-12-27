@@ -2,12 +2,11 @@
 //! Python's.
 
 use gw_http_client::{
-    Client, Options, Proxies, Trust, mask, provider_error, public_retry_after, read_all,
-    retry_delay,
+    Client, Options, Proxies, Trust, provider_error, public_retry_after, read_all, retry_delay,
 };
 use gw_types::{
     AttemptCx, AuthStyle, Body, Destination, Family, GatewayError, JsonText, Outbound,
-    ProviderClient, PyStyle, Secret, Sent, Target, Value, py_dumps,
+    ProviderClient, PyStyle, Secret, Sent, Target, Value, mask, py_dumps,
 };
 use std::io::{BufRead, Write};
 use std::time::Duration;

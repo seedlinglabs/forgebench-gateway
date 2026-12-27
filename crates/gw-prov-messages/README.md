@@ -37,7 +37,7 @@ The crate documentation says how to drive a stream. That order matters for the o
 
 ## Dependencies
 
-`bytes`, `memchr`, and the gateway's own `gw-types`, `gw-wire`, `gw-size` and `gw-policy-rules`. Tests add `gw-golden` and `serde_json`. `src/unprintable.rs` is a copy of the generated table in `gw-policy-rules`, which doesn't export it.
+`bytes`, `memchr`, and the gateway's own `gw-types`, `gw-wire`, `gw-size` and `gw-policy-rules`. Tests add `gw-golden`, `serde_json` and `gw-http-client`, for its error function. `src/unprintable.rs` is a copy of the generated table in `gw-policy-rules`, which doesn't export it.
 
 ## Tests
 

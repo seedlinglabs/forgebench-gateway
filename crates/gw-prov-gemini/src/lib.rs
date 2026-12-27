@@ -13,7 +13,6 @@ mod chat;
 mod embeddings;
 mod export;
 mod json;
-mod mask;
 mod reply;
 mod request;
 

@@ -6,7 +6,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use common::{Ca, KEY, Server, client, client_with, cx, outbound, read_request, stream_cx, target};
 use gw_http_client::{Client, Proxies, read_all};
-use gw_types::{AttemptCx, GatewayError, Proof, ProviderClient, Sent};
+use gw_types::{AttemptCx, Dialect, GatewayError, Proof, ProviderClient, Sent, render};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -64,6 +64,23 @@ async fn proxy_credentials_are_masked() {
         assert!(error.message.contains("denied"), "{url}: {}", error.message);
         assert!(!error.message.contains(&basic), "{url}: {}", error.message);
         assert!(!error.message.contains("hunter2"), "{url}: {}", error.message);
+    }
+}
+
+/// A long refusal isn't cut inside a credential.
+#[tokio::test]
+async fn a_long_refusal_of_a_proxy_shows_no_part_of_a_credential() {
+    for before in 80..100 {
+        let text = format!("{} hunter2-proxy-pass", "x".repeat(before));
+        let wire = format!("HTTP/1.1 407 {text}\r\ncontent-length: 0\r\n\r\n");
+        let server = Server::fixed(None, wire.leak().as_bytes()).await;
+        let proxy = format!("http://user:hunter2-proxy-pass@{}", server.address);
+        let client = client_with("", |o| {
+            o.proxies = Proxies::from_env([("ALL_PROXY".to_owned(), proxy)]).unwrap();
+        });
+        let error = call(&client, "https://a.test/v1", "{}", &cx(5.0)).await.unwrap_err();
+        assert!(error.message.contains("407"), "{}", error.message);
+        assert!(!error.message.contains(" h"), "{before}: {}", error.message);
     }
 }
 
@@ -262,4 +279,75 @@ async fn no_files_left() {
     let server = Server::fixed(None, common::OK).await;
     call(&client, &server.url("http", "localhost"), "{}", &cx(5.0)).await.unwrap();
     assert_eq!(client.connections().0, 0);
+}
+
+/// A key can lie across any two reads, and right at the limit of an error body.
+#[tokio::test]
+async fn split_and_cut_secrets_are_masked() {
+    let text = "bad \u{345}sk-abcdefghijkl and synthetic-key-0123456789";
+    for at in 1..text.len() {
+        let server = Server::start(None, move |mut s, _| async move {
+            read_request(&mut s).await;
+            let (a, b) = text.as_bytes().split_at(at);
+            let head = format!("HTTP/1.1 400 X\r\ntransfer-encoding: chunked\r\n\r\n{at:x}\r\n");
+            let _ = s.write_all(&[head.as_bytes(), a, b"\r\n"].concat()).await;
+            tokio::time::sleep(Duration::from_millis(2)).await;
+            let size = format!("{:x}\r\n", b.len());
+            let _ = s.write_all(&[size.as_bytes(), b, b"\r\n0\r\n\r\n"].concat()).await;
+        })
+        .await;
+        let url = server.url("http", "127.0.0.1");
+        let error = call(&client(""), &url, "{}", &cx(5.0)).await.unwrap_err();
+        assert_eq!(error.message, "bad \u{345}*** and ***", "{at}");
+    }
+    // Around 64 KiB, and around the 2000 characters of a message.
+    for (from, to) in [((64 << 10) - 40, (64 << 10) + 10), (1960, 2010)] {
+        for before in from..to {
+            let body = format!("{}{KEY} sk-abcdefghijkl", " ".repeat(before));
+            let wire = format!("HTTP/1.1 400 X\r\ncontent-length: {}\r\n\r\n{body}", body.len());
+            let server = Server::fixed(None, wire.leak().as_bytes()).await;
+            let url = server.url("http", "127.0.0.1");
+            let error = call(&client(""), &url, "{}", &cx(5.0)).await.unwrap_err();
+            let shown = error.message.trim_start();
+            assert!(!shown.contains("syn") && !shown.contains("sk-"), "{before}: {shown}");
+        }
+    }
+}
+
+/// Each piece of an error reply that a client could see, with the key in it.
+#[tokio::test]
+async fn metadata_with_a_key_is_dropped() {
+    let plain = r#"{"error":{"message":"no"}}"#.to_owned();
+    let field = |name: &str| format!(r#"{{"error":{{"message":"no","{name}":"{KEY}"}}}}"#);
+    let mut replies = vec![
+        ("retry-after: 17, 23".to_owned(), plain.clone()),
+        ("x-a: b".to_owned(), field("message2")),
+    ];
+    for name in [
+        "retry-after",
+        "request-id",
+        "x-request-id",
+        "content-type",
+        "x-ratelimit-remaining-requests",
+        "anthropic-ratelimit-tokens-limit",
+        "set-cookie",
+    ] {
+        replies.push((format!("{name}: {KEY}"), plain.clone()));
+    }
+    for name in ["type", "code", "param", "request_id"] {
+        replies.push(("x-a: b".to_owned(), field(name)));
+    }
+    for (header, body) in replies {
+        let size = body.len();
+        let wire = format!("HTTP/1.1 503 X\r\n{header}\r\ncontent-length: {size}\r\n\r\n{body}");
+        let server = Server::fixed(None, wire.leak().as_bytes()).await;
+        let url = server.url("http", "127.0.0.1");
+        let error = call(&client(""), &url, "{}", &cx(5.0)).await.unwrap_err();
+        for dialect in [Dialect::OpenAi, Dialect::Anthropic] {
+            let shown = render(&error, dialect);
+            assert!(shown.headers.is_empty(), "{header}: {:?}", shown.headers);
+            assert_eq!(&*shown.body, br#"{"error":{"message":"no"}}"#, "{header} {body}");
+        }
+        assert!(!format!("{error:?}").contains(KEY), "{header} {body}");
+    }
 }

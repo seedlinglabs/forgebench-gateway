@@ -13,6 +13,7 @@ import copy
 import json
 import logging
 import random
+import re
 import struct
 import subprocess
 import sys
@@ -525,6 +526,17 @@ def frames(data):
     return out
 
 
+def without_keys(value):
+    """Python passes on some errors as they are. We hide keys in them, see INTERFACE_NOTES.md."""
+    if isinstance(value, dict):
+        return {without_keys(k): without_keys(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return type(value)(map(without_keys, value))
+    if isinstance(value, bytes):
+        return without_keys(value.decode("utf-8", "replace")).encode()
+    return re.sub(KEY + r"|\bsk-[A-Za-z0-9_-]{8,}", "***", value) if isinstance(value, str) else value
+
+
 def expected(python_error, answer, raw):
     """Name a known and wanted difference, or return None."""
     if isinstance(python_error, Exception) and answer[0] == b"error" and answer[2] == b"400":
@@ -596,6 +608,9 @@ class Run:
         if got[0] != b"ok":
             self.differ("reply: refused", raw, got)
         elif not same(pairs(got[1]), body):
+            if b"***" in got[1] and same(without_keys(pairs(got[1])), without_keys(body)):
+                self.counts["replies that hide more than Python"] += 1
+                return
             self.differ("reply: body", raw, body, got[1])
         elif got[2].decode() != outcome:
             self.differ("reply: outcome", raw, outcome, got[2])
@@ -612,6 +627,10 @@ class Run:
                 "random": [whole[a:b] for a, b in zip([0, *cuts], [*cuts, len(whole)])]}
         for way, chunks in ways.items():
             got = self.oracle.ask("stream", family, "false", alias, *chunks)
+            shown = got[1] if error is None else got[5]
+            if b"***" in shown and shown != out and self.alike(*(without_keys(frames(x)) for x in (shown, out))):
+                self.counts["stream runs that hide more than Python"] += 1
+                got[1 if error is None else 5] = out
             if error is not None:
                 if [f.decode() for f in got[:5]] != error or got[5] != out and frames(got[5]) != frames(out):
                     self.differ(f"stream {way}: error", events, error, out, got)

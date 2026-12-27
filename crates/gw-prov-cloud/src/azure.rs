@@ -4,7 +4,7 @@ use crate::node::{Fault, Kind, Mode, Node, Text, escape, parse, parse_reply, quo
 use crate::reply::{completed, finish};
 use crate::request::{Chat, is_alias, ok, open, with};
 use crate::sse::{Events, Sse};
-use crate::text::{mask, secrets};
+use crate::text::{hide, secrets};
 use crate::tools::{clean, strip};
 use bytes::Bytes;
 use gw_types::{
@@ -368,7 +368,7 @@ fn translate<'a>(
 ) -> Result<Node<'a>, GatewayError> {
     if let Some(error) = event.get("error") {
         let (status, message) = provider_error(error);
-        return Err(GatewayError::provider(status, mask(&message, secrets)));
+        return Err(GatewayError::provider(status, hide(&message, secrets)));
     }
     let choices = event.get("choices").and_then(Node::items).ok_or_else(shapeless)?;
     if choices.is_empty() && !stream {
@@ -507,7 +507,7 @@ impl Events for AzureStream {
     }
 
     fn broken(&mut self, error: &GatewayError, out: &mut Vec<u8>) {
-        let detail = mask(&error.message, &self.reader.secrets);
+        let detail = hide(&error.message, &self.reader.secrets);
         let message = format!("provider stream for {} broke: {detail}", self.reader.alias);
         out.extend_from_slice(error_event(&message, 500).as_bytes());
     }

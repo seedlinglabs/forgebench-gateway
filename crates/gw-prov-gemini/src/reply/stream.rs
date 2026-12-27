@@ -6,8 +6,7 @@ use super::{
     status_of,
 };
 use crate::json::{Bad, J, R, obj, parse, s};
-use crate::mask::mask;
-use gw_types::{GatewayError, Outcome, Proof, State, StreamStage};
+use gw_types::{GatewayError, Outcome, Proof, State, StreamStage, mask};
 use gw_wire::sse::{SseEvents, SseFrame};
 use memchr::memchr_iter;
 use std::collections::{BTreeMap, BTreeSet};

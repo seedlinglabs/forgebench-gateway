@@ -7,78 +7,9 @@ use std::fmt;
 
 const HIDDEN: &str = "***";
 
-/// `text` with each secret, in this order, and anything that looks like a key replaced.
+/// `text` without the secrets and anything that looks like a key.
 pub(crate) fn mask(text: &str, secrets: &[Secret]) -> String {
-    let mut text = text.to_owned();
-    for secret in secrets.iter().map(Secret::expose).filter(|s| !s.is_empty()) {
-        if text.contains(secret) {
-            text = text.replace(secret, HIDDEN);
-        }
-    }
-    let patterns: [(Find, &str); 3] = [
-        (bearer, "Bearer ***"),
-        (|s| key(s, "sk-", 8, |b| b == b'_' || b == b'-'), HIDDEN),
-        (|s| key(s, "AIza", 20, |b| b == b'_' || b == b'-'), HIDDEN),
-    ];
-    for (find, with) in patterns {
-        text = substitute(text, find, with);
-    }
-    text
-}
-
-/// The length of a match at the start of a text.
-type Find = fn(&str) -> Option<usize>;
-
-fn is_word(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
-}
-
-/// Replace every match that starts at a word boundary.
-fn substitute(text: String, find: Find, with: &str) -> String {
-    let (mut out, mut copied, mut at, mut word) = (String::new(), 0, 0, false);
-    while let Some(c) = text[at..].chars().next() {
-        match if word || !matches!(c, 'B' | 'b' | 's' | 'A') { None } else { find(&text[at..]) } {
-            Some(n) => {
-                out.push_str(&text[copied..at]);
-                out.push_str(with);
-                at += n;
-                copied = at;
-                word = text[..at].chars().next_back().is_some_and(is_word);
-            }
-            None => {
-                at += c.len_utf8();
-                word = is_word(c);
-            }
-        }
-    }
-    if copied == 0 {
-        return text;
-    }
-    out.push_str(&text[copied..]);
-    out
-}
-
-fn key(text: &str, prefix: &str, least: usize, extra: fn(u8) -> bool) -> Option<usize> {
-    let rest = text.strip_prefix(prefix)?.bytes();
-    let n = rest.take_while(|b| b.is_ascii_alphanumeric() || extra(*b)).count();
-    (n >= least).then_some(prefix.len() + n)
-}
-
-fn bearer(text: &str) -> Option<usize> {
-    let (word, rest) = text.split_at_checked(6)?;
-    let token = rest.trim_start_matches(json::is_space);
-    if !word.eq_ignore_ascii_case("bearer") || token.len() == rest.len() {
-        return None;
-    }
-    // Ignoring case, `[a-z]` of a Python pattern also matches these four.
-    let part = |c: &char| {
-        c.is_ascii_alphanumeric()
-            || matches!(c, '.' | '_' | '~' | '+' | '/' | '=' | '-')
-            || matches!(c, '\u{130}' | '\u{131}' | '\u{17f}' | '\u{212a}')
-    };
-    let (count, size) =
-        token.chars().take_while(part).fold((0, 0), |(n, size), c| (n + 1, size + c.len_utf8()));
-    (count >= 8).then_some(text.len() - token.len() + size)
+    gw_types::mask(text, secrets.iter().map(Secret::expose))
 }
 
 /// Mask every string in a value. Keys stay.

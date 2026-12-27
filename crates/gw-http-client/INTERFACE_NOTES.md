@@ -6,6 +6,6 @@
 4. **Azure replicas.** `send` ignores `target.replicas`, because one `Outbound` has one URL. P13 can loop over them while the error has `Sent::No`. Python doesn't move on after a pool timeout: the message then starts with `PoolTimeout`.
 5. **Broken 2xx replies** are `ReplyRejected` with status 502. Python has no status there and sets `reply_rejected`. Both render as 502 with `x-should-retry: false`.
 6. **Other methods.** Files, batches and stored responses (P26 to P28) need GET and DELETE. Proposal: `Outbound.method`. Only POST is sent now.
-7. **`mask` and `stream_error`** are needed by translators, which may not depend on this crate. Proposal: move `errors.rs` to `gw-types` or `gw-wire`.
+7. **`mask`** moved to `gw-types`, so translators can use it.
 8. **Additional CA.** `Trust::add_pem` has no setting yet. P06 decides its name.
 9. **Crate name.** INTERFACES.md has one `gw-http`. This is its client half.

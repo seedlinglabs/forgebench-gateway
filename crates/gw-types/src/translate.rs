@@ -1,6 +1,6 @@
 //! Section 6: bytes in, bytes out. Nothing here does I/O.
 
-use crate::{Body, Call, Family, GatewayError, JsonText, Operation, Outcome, Target};
+use crate::{Body, Call, Family, GatewayError, JsonText, Operation, Outcome, Secret, Target};
 use bytes::Bytes;
 use std::collections::HashMap;
 use std::fmt;
@@ -133,6 +133,23 @@ pub trait Translator: Send + Sync {
     /// retry without old thinking blocks. `sent` is what the provider refused.
     fn recover(&self, _error: &GatewayError, _sent: &[u8]) -> Option<Bytes> {
         None
+    }
+    /// Everything that [`mask`](crate::mask) must hide in errors about this target. The pipeline
+    /// puts it into [`AttemptCx::secrets`](crate::AttemptCx::secrets) before the send.
+    ///
+    /// By default the keys of the target and its replicas. Adapters add private names, such as a
+    /// customer's host, where Python hides them. Short names damage unrelated words, so no other
+    /// adapter does.
+    fn secrets(&self, target: &Target) -> Vec<Secret> {
+        std::iter::once(target).chain(&target.replicas).map(|t| t.key.clone()).collect()
+    }
+    /// Clean an error that was made outside the translator. The pipeline calls this for every
+    /// error of the provider client, before it is logged, stored, shown or given to
+    /// [`recover`](Self::recover). `sent` is the body the provider got.
+    ///
+    /// OpenAI Responses uses it: a provider can quote encrypted reasoning that it can't decrypt.
+    fn withhold(&self, error: GatewayError, _sent: &[u8]) -> GatewayError {
+        error
     }
     /// Chat options shown by discovery.
     fn chat_options(&self, _model: &str) -> &'static [&'static str] {

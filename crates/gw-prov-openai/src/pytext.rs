@@ -1,4 +1,4 @@
-//! Text that Python would have made, and the removal of credentials from it.
+//! Text that Python would have made.
 
 use crate::unprintable::printable;
 use gw_types::{Number, Value};
@@ -75,59 +75,6 @@ fn repr_str(text: &str, out: &mut String) {
     out.push(quote);
 }
 
-/// `text` without the credential and anything else that looks like a key.
-pub(crate) fn mask(text: &str, secret: &str) -> String {
-    let mut text = if secret.is_empty() { text.to_owned() } else { text.replace(secret, "***") };
-    for (find, with) in [
-        (bearer as fn(&str) -> Option<usize>, "Bearer ***"),
-        (|s| key(s, "sk-", 8, b"_-"), "***"),
-        (|s| key(s, "AIza", 20, b"_-"), "***"),
-    ] {
-        text = substitute(text, find, with);
-    }
-    text
-}
-
-/// Replace every match that starts at a word boundary. `find` gives the length of a match.
-fn substitute(text: String, find: fn(&str) -> Option<usize>, with: &str) -> String {
-    let is_word = |c: char| c.is_alphanumeric() || c == '_';
-    let (mut out, mut copied, mut at, mut word) = (String::new(), 0, 0, false);
-    while let Some(c) = text[at..].chars().next() {
-        let length = if word { None } else { find(&text[at..]) };
-        if let Some(length) = length {
-            out.push_str(&text[copied..at]);
-            out.push_str(with);
-            at += length;
-            copied = at;
-            word = text[..at].chars().next_back().is_some_and(is_word);
-        } else {
-            at += c.len_utf8();
-            word = is_word(c);
-        }
-    }
-    if copied == 0 {
-        return text;
-    }
-    out.push_str(&text[copied..]);
-    out
-}
-
-/// Length of `prefix` and at least `least` more characters of a key.
-fn key(text: &str, prefix: &str, least: usize, extra: &[u8]) -> Option<usize> {
-    let rest = text.strip_prefix(prefix)?;
-    let n = rest.bytes().take_while(|b| b.is_ascii_alphanumeric() || extra.contains(b)).count();
-    (n >= least).then_some(prefix.len() + n)
-}
-
-fn bearer(text: &str) -> Option<usize> {
-    let (word, rest) = text.split_at_checked(6)?;
-    let token = rest.trim_start_matches(is_space);
-    if !word.eq_ignore_ascii_case("bearer") || token.len() == rest.len() {
-        return None;
-    }
-    Some(text.len() - token.len() + key(token, "", 8, b"._~+/=-")?)
-}
-
 /// Python's `str.isspace` for one character.
 pub(crate) fn is_space(c: char) -> bool {
     c.is_whitespace() || matches!(c, '\u{1c}'..='\u{1f}')
@@ -147,17 +94,5 @@ mod tests {
             str_of(&value),
             r#"{'a': [1, 1.0, 0, 1e+16, True, None], "it's": '\x00\n\xad"é'}"#
         );
-    }
-
-    #[test]
-    fn keys_are_masked() {
-        for (text, want) in [
-            ("key K-1 failed", "key *** failed"),
-            ("Bearer abcdefgh.x, bearer\tshort", "Bearer ***, bearer\tshort"),
-            ("(sk-abcdefgh1) ask-abcdefgh1", "(***) ask-abcdefgh1"),
-            ("AIzaAAAAAAAAAAAAAAAAAAAA!", "***!"),
-        ] {
-            assert_eq!(mask(text, "K-1"), want);
-        }
     }
 }
