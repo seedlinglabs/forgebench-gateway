@@ -55,6 +55,15 @@ def _normalize_system(data, keep_mid_system):
         data["system"] = system
 
 
+def _copied(value, depth):
+    """Copy only the objects and lists in the first ``depth`` levels."""
+    if depth and isinstance(value, dict):
+        return {key: _copied(item, depth - 1) for key, item in value.items()}
+    if depth and isinstance(value, list):
+        return [_copied(item, depth - 1) for item in value]
+    return value
+
+
 def _normalize_schema(schema):
     if not isinstance(schema, dict):
         return
@@ -81,9 +90,13 @@ def cloud_messages_body(
         return None
     if body.get("max_tokens") is None or not body.get("messages"):
         return None
-    data = deepcopy(body)
-    data.pop("model", None)
     bedrock = provider == "bedrock"
+    # The deepest change is to cache_control in a content block, five levels into the
+    # messages. Tool arguments stay as they are, and so do schemas except on Bedrock.
+    data = {
+        key: deepcopy(value) if bedrock and key == "tools" else _copied(value, 2 if key == "tools" else 5)
+        for key, value in body.items() if key != "model"
+    }
     for message in data["messages"]:
         if message.keys() - {"role", "content"} or message.get("role") not in {"system", "user", "assistant"}:
             return None
