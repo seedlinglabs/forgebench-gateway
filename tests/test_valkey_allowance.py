@@ -605,6 +605,79 @@ class DirectTest(unittest.TestCase):
             self.scenario(body, start=midnight - _MARGIN - 10)
         self.assertIn("Known spend", logs.output[0])
 
+    def test_a_queue_of_moves_does_not_delay_replies(self):
+        async def body(world, client, budget, hold, warm):
+            await warm()
+            loop = asyncio.get_running_loop()
+            for _ in range(3):
+                for _ in range(300):
+                    item = hold()
+                    await budget.reserve(item)
+                    await budget.settle(item, 10)
+                await asyncio.sleep(.75)
+            lost = [hold() for _ in range(200)]
+            for item in lost:
+                await budget.reserve(item)
+                self.assertIn(item.attempt, budget._local)
+
+            async def down(*_):
+                await asyncio.sleep(2)
+                raise ConnectionError
+
+            client.block = down
+            start = loop.time()
+            results = await asyncio.gather(*(budget.settle(item, None) for item in lost), return_exceptions=True)
+            self.assertTrue(all(isinstance(r, GatewayError) for r in results))
+            self.assertLess(loop.time() - start, 5)
+            client.block = None
+            await asyncio.sleep(20)
+            entries = world.ledger.attempts()
+            self.assertEqual({entries[item.attempt] for item in lost}, {(10, None)})
+            await budget.aclose()
+        self.scenario(body, limit=10**8)
+
+    def test_shared_evidence_never_describes_a_whole_allowance(self):
+        async def body(world, client, budget, hold, warm):
+            await warm()
+            known, lost = hold(), hold()
+            await budget.reserve(known)
+            await budget.settle(known, 9)
+            await budget.reserve(lost)
+            allowance = budget._current.hold
+
+            async def down(op, _attempt):
+                if op == "reserve":
+                    raise ConnectionError
+
+            client.block = down
+            with self.assertRaises(GatewayError):
+                await budget.record_request(lost, "openai", "req_" + "b" * 32)
+            await asyncio.sleep(60)
+            self.assertEqual(await budget._exact.inspect_request(allowance), (None, {}))
+        midnight = math.ceil(NOON / 86400) * 86400
+        with self.assertLogs("forgebench_gateway", "ERROR") as logs:
+            self.scenario(body, start=midnight - _MARGIN - 10)
+        self.assertIn("(openai:req_" + "b" * 32 + ")", logs.output[0])
+        self.assertIn("Known spend: 9", logs.output[0])
+
+    def test_shutdown_reports_what_it_could_not_settle(self):
+        async def body(world, client, budget, hold, warm):
+            await warm()
+            known, lost = hold(), hold()
+            await budget.reserve(known)
+            await budget.settle(known, 9)
+            await budget.reserve(lost)
+            day = datetime.fromtimestamp(NOON, timezone.utc).date()
+            room = (await budget._exact.for_day(day).snapshots())[0].remaining
+            await budget._exact.reserve(hold(room))
+            await budget.settle(lost, None)
+            await budget.aclose()
+            self.assertIsNone(next(v for a, (_, v) in world.ledger.attempts().items() if TAG in a))
+        with self.assertLogs("forgebench_gateway", "ERROR") as logs:
+            self.scenario(body)
+        self.assertIn(TAG, logs.output[0])
+        self.assertIn("Known spend: 9", logs.output[0])
+
     def test_small_or_quiet_budgets_stay_exact(self):
         async def body(world, client, budget, hold, _warm):
             for _ in range(20):

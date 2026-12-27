@@ -42,6 +42,7 @@ _SHARE = 100  # Take at most 1/_SHARE of the smallest remaining limit.
 _BUSY = 4  # Fewer requests per _LIFE would cost more round trips than they save.
 _PAUSE = 1.0
 _RETRY = 0.05, 5.0
+_PATIENCE = 4.0  # A caller waits this long for its own hold. The move goes on without it.
 
 
 class _Allowance:
@@ -201,6 +202,11 @@ class AllowanceBudget:
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        for allowance, hold in self._local.values():
+            logger.error(
+                "Budget allowance %s left pending at shutdown for request %s, estimate %d. Known spend: %d",
+                allowance.hold.attempt, hold.attempt, hold.estimate, allowance.spent,
+            )
         if tasks or self._local:
             logger.warning("Budget allowances left pending at shutdown. Reconcile the ledger.")
 
@@ -351,8 +357,8 @@ class AllowanceBudget:
         if evidence is not None:
             move.evidence = evidence
         move.tried.clear()
-        await move.tried.wait()
-        if move.error:
+        await _sleep(move.tried, _PATIENCE)  # Many moves may be queued during an outage.
+        if move.error or not move.tried.is_set():
             raise GatewayError(503, "Gateway budget unavailable")
 
     async def _held(self, hold: Hold) -> bool:
@@ -400,18 +406,16 @@ class AllowanceBudget:
                     return
                 move.tried.set()
                 if move.error and move.actual is None and self._over(hold):
-                    # The primary no longer accepts this day. Keep the whole allowance.
+                    # The primary no longer accepts this day. Keep the whole allowance. Do not attach
+                    # this request's ID to it, which would offer one charge as evidence for them all.
                     logger.error(
-                        "Budget allowance %s stays pending for request %s, estimate %d. Known spend: %d",
-                        allowance.hold.attempt, hold.attempt, hold.estimate, allowance.spent,
+                        "Budget allowance %s stays pending for request %s (%s), estimate %d. Known spend: %d",
+                        allowance.hold.attempt, hold.attempt, ":".join(move.evidence or ("no provider ID",)),
+                        hold.estimate, allowance.spent,
                     )
-                    if move.evidence is not None:
-                        await self._exact.record_request(allowance.hold, *move.evidence)
                     return
                 await _sleep(move.wake, delay)
                 delay = min(2 * delay, longest)
-        except GatewayError:
-            return
         finally:
             move.tried.set()
 
