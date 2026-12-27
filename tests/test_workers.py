@@ -21,6 +21,8 @@ from urllib.parse import parse_qs
 
 ROOT = Path(__file__).resolve().parent.parent
 LINUX = sys.platform == "linux"
+if str(ROOT / "tests") not in sys.path:
+    sys.path.append(str(ROOT / "tests"))
 
 
 def make_app():
@@ -36,6 +38,7 @@ def make_app():
     async def app(scope, receive, send):
         if scope["type"] == "lifespan":
             await receive()
+            await asyncio.sleep(float(os.environ.get("WORKER_TEST_START_DELAY", 0)))
             await send({"type": "lifespan.startup.complete"})
             await receive()
             note("shutdown")
@@ -167,7 +170,8 @@ class Launcher:
         return await asyncio.to_thread(self.process.wait, timeout)
 
     async def __aexit__(self, *_):
-        with contextlib.suppress(ProcessLookupError):
+        # macOS answers EPERM when only zombies are left in the group.
+        with contextlib.suppress(ProcessLookupError, PermissionError):
             os.killpg(self.pid, signal.SIGKILL)
         self.process.wait()
         self.dir.cleanup()
@@ -438,6 +442,116 @@ class WorkersTest(unittest.IsolatedAsyncioTestCase):
                 await asyncio.sleep(0.05)
             self.assertEqual(gateway.notes.read_text().split(), ["shutdown"] * 2)
 
+    async def test_stop_signal_to_the_whole_group_lets_requests_finish(self):
+        """systemd and "kill -- -GROUP" signal the workers too. That is still one stop."""
+        for args in self.variants(False):
+            async with Launcher(*args, workers=2) as gateway:
+                await gateway.all_ready(2)
+                connections = [await gateway.connect() for _ in range(6)]
+                for c in connections:
+                    c.write("/slow?s=1")
+                await asyncio.sleep(0.3)
+                os.killpg(gateway.pid, signal.SIGTERM)
+                replies = await asyncio.wait_for(asyncio.gather(*(c.read() for c in connections)), 10)
+                self.assertEqual({r["path"] for r in replies}, {"/slow"})
+                self.assertEqual(await gateway.stop(), 0, gateway.log)
+
+    async def test_second_stop_signal_cancels_requests(self):
+        async with Launcher(workers=2) as gateway:
+            await gateway.all_ready(2)
+            c = await gateway.connect()
+            c.write("/stream?n=1000&s=0.1")
+            await c.reader.readuntil(b"part0 ")
+            gateway.process.send_signal(signal.SIGTERM)
+            await asyncio.sleep(0.5)
+            start = time.monotonic()
+            self.assertEqual(await gateway.stop(), 0, gateway.log)
+            self.assertLess(time.monotonic() - start, 3)
+            self.assertEqual(sorted(gateway.notes.read_text().split()), ["settled", "shutdown", "shutdown"])
+
+    async def test_stop_answers_every_connection_waiting_in_the_kernel(self):
+        async with Launcher(workers=2) as gateway:
+            await gateway.all_ready(2)
+            os.kill(gateway.pid, signal.SIGSTOP)
+            connections = [await gateway.connect() for _ in range(300 if LINUX else 120)]
+            for c in connections:
+                c.write("/")
+            gateway.process.send_signal(signal.SIGTERM)
+            os.kill(gateway.pid, signal.SIGCONT)
+            replies = await asyncio.wait_for(
+                asyncio.gather(*(c.read() for c in connections), return_exceptions=True), 10)
+            self.assertEqual([r for r in replies if not isinstance(r, dict)], [])
+
+    async def test_stop_waits_for_the_rest_of_a_request_that_has_begun(self):
+        for args in self.variants(False):
+            async with Launcher(*args, workers=2) as gateway:
+                await gateway.all_ready(2)
+                fresh, used = await gateway.connect(), await gateway.connect()
+                await used.get()
+                for c in (fresh, used):
+                    c.writer.write(b"POST /split HTTP/1.1\r\nhost: t\r\ncontent-le")
+                await asyncio.sleep(0.2)
+                gateway.process.send_signal(signal.SIGTERM)
+                await asyncio.sleep(0.4)
+                for c in (fresh, used):
+                    c.writer.write(b"ngth: 2\r\n\r\nok")
+                for c in (fresh, used):
+                    self.assertEqual((await asyncio.wait_for(c.read(), 5))["body"], "ok")
+                self.assertEqual(await gateway.stop(), 0, gateway.log)
+
+    async def test_keep_alive_timeout_survives_two_moves(self):
+        async with Launcher("--keep-alive", 4, workers=2) as gateway:
+            await gateway.all_ready(2)
+            c = await gateway.connect()
+            first = (await c.get())["pid"]
+            second = next(p for p in gateway.children() if p != first)
+            os.kill(first, signal.SIGTERM)
+            for _ in range(100):
+                if len(new := set(gateway.children()) - {first}) == 2:
+                    break
+                await asyncio.sleep(0.02)
+            for _ in range(100):
+                if gateway.log.count("Application startup complete") == 3:
+                    break
+                await asyncio.sleep(0.02)
+            os.kill(second, signal.SIGTERM)
+            self.assertEqual(await asyncio.wait_for(c.reader.read(), 8), b"")
+
+    async def test_single_worker_answers_a_burst(self):
+        for args in self.variants(False):
+            async with Launcher(*args, workers=1) as gateway:
+                connections = [await gateway.connect() for _ in range(40)]
+                for _ in range(5):
+                    replies = await asyncio.gather(*(c.get("/spin?s=0.001") for c in connections))
+                    self.assertEqual(len(replies), 40)
+                self.assertNotIn("Fatal error", gateway.log)
+
+    async def test_parent_killed_during_startup_leaves_no_worker(self):
+        async with Launcher(workers=2, env={"WORKER_TEST_START_DELAY": "1"}) as gateway:
+            await gateway.all_ready(2)
+            os.kill(next(iter(gateway.children())), signal.SIGKILL)
+            for _ in range(100):
+                if gateway.log.count("Waiting for application startup") == 3:
+                    break
+                await asyncio.sleep(0.02)
+            os.kill(gateway.pid, signal.SIGKILL)
+            gateway.process.wait()
+            await asyncio.sleep(2.5)
+            self.assertEqual(gateway.notes.read_text().split(), ["shutdown"] * 2)
+            self.assertNotIn("Traceback", gateway.log)
+
+    async def test_every_request_is_forwarded_once(self):
+        """Random clients while workers are replaced or killed. Run workers_stress.py for longer."""
+        from workers_stress import Stress
+
+        for chaos, args in (("roll", VARIANTS[0]), ("kill", VARIANTS[0]), ("mixed", VARIANTS[1])):
+            with self.subTest(chaos=chaos):
+                result = await Stress(7).run(6, chaos, clients=40, args=(
+                    "--loop", args[0], "--http", args[1], "--graceful-timeout", "6"))
+                self.assertEqual(result.failures, [])
+                self.assertGreater(result.results["answered, forwarded 1x"], 100)
+                self.assertGreater(result.moves, 0)
+
     async def test_exhausted_descriptors_delay_connections_without_losing_them(self):
         async with Launcher("--keep-alive", 30, workers=2, limit=64) as gateway:
             await gateway.all_ready(2)
@@ -483,6 +597,22 @@ class WorkersTest(unittest.IsolatedAsyncioTestCase):
                     replies = await asyncio.gather(*(c.get("/spin?s=0.002") for c in connections))
                     self.assertEqual([r["pid"] for r in replies], homes)
 
+    @unittest.skipUnless(shutil.which("openssl"), "needs openssl")
+    async def test_unfinished_tls_handshake_does_not_hold_up_the_stop(self):
+        with tempfile.TemporaryDirectory() as root:
+            cert, key = f"{root}/cert.pem", f"{root}/key.pem"
+            subprocess.run([
+                "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=localhost",
+                "-keyout", key, "-out", cert,
+            ], check=True, capture_output=True)
+            async with Launcher("--ssl-certfile", cert, "--ssl-keyfile", key, workers=1) as gateway:
+                silent = await gateway.connect()
+                await asyncio.sleep(0.3)
+                start = time.monotonic()
+                self.assertEqual(await gateway.stop(25), 0, gateway.log)
+                self.assertLess(time.monotonic() - start, 5)
+                await silent.close()
+
 
 class ParentTest(unittest.TestCase):
     def test_parent_does_not_import_the_application(self):
@@ -522,6 +652,103 @@ class ParentTest(unittest.TestCase):
             for worker in parent.workers:
                 worker.inbox.close()
                 worker.outbox.close()
+
+
+class ParentUnitTest(unittest.TestCase):
+    def setUp(self):
+        from forgebench_gateway import workers
+
+        self.module = workers
+        self.parent = workers.Supervisor(workers.Options(workers=2, port=0))
+
+    def tearDown(self):
+        self.parent.listener.close()
+        self.parent.selector.close()
+        for worker in self.parent.workers:
+            worker.inbox.close()
+            worker.outbox.close()
+
+    def test_unnamed_signal_does_not_end_the_parent(self):
+        self.assertIn("40", self.module._reason(-40))
+
+    def test_lost_counts_do_not_end_the_parent(self):
+        """A worker killed between sending a connection and counting it leaves a count below zero."""
+        for worker in self.parent.workers:
+            worker.pid = os.getpid()
+            line = worker.index * self.module.LINE
+            self.parent.board.words[line + self.module.STATE] = self.module.READY
+            self.parent.board.words[line + self.module.GOT] = 1
+        ours, theirs = socket.socketpair()
+        self.assertTrue(self.parent.place(self.module.NEW, ours))
+        theirs.close()
+
+    def test_port_taken_before_listening_stops_the_gateway(self):
+        """Linux lets two launchers bind one port until the first one listens."""
+        def listen(_):
+            raise OSError(errno.EADDRINUSE, "Address already in use")
+
+        real, worker = self.parent.listener, self.parent.workers[0]
+        self.parent.listener = type("Listener", (), {"listen": staticmethod(listen), "close": real.close})
+        self.parent.workers[1].restart_at = time.monotonic() + 1e9
+        process = subprocess.Popen(["sleep", "60"])
+        try:
+            worker.pid = process.pid
+            self.parent.board.words[self.module.STATE] = self.module.READY
+            with self.assertLogs("forgebench_gateway.workers", "ERROR"):
+                self.parent.tick(time.monotonic())
+            self.assertTrue(self.parent.stopping)
+            self.assertEqual(self.parent.code, 1)
+        finally:
+            process.kill()
+            process.wait()
+            self.parent.listener = real
+
+    def test_other_workers_see_that_a_worker_is_stalled(self):
+        """Otherwise they pass requests to it, which then wait for the parent to take them back."""
+        process, words = subprocess.Popen(["sleep", "60"]), self.parent.board.words
+        worker, now = self.parent.workers[0], time.monotonic()
+        self.parent.workers[1].restart_at = now + 1e9
+        self.parent.accept_at = float("inf")
+        try:
+            worker.pid, worker.started = process.pid, now
+            words[self.module.STATE] = self.module.READY
+            for i in range(15):
+                self.parent.last_tick = now
+                now += 0.1
+                self.parent.tick(now)
+                if i == 5:
+                    self.assertTrue(self.parent.board.usable(0))
+            self.assertFalse(self.parent.board.usable(0))
+            words[self.module.BEAT] += 1
+            self.parent.tick(now + 0.1)
+            self.assertTrue(self.parent.board.usable(0))
+        finally:
+            process.kill()
+            process.wait()
+
+    def test_worker_that_never_becomes_ready_is_killed(self):
+        process = subprocess.Popen(["sleep", "60"])
+        worker, now = self.parent.workers[0], time.monotonic()
+        self.parent.workers[1].restart_at = now + 1e9
+        try:
+            worker.pid, worker.started = process.pid, now
+            with self.assertLogs("forgebench_gateway.workers", "WARNING") as logs:
+                for _ in range(700):
+                    self.parent.last_tick = now
+                    now += 0.1
+                    self.parent.tick(now)
+                    if worker.kill_at:
+                        break
+                self.assertGreater(now - worker.started, 60)
+                time.sleep(0.2)
+                worker.restart_at = 0.0
+                self.parent.reap(now)
+            self.assertEqual(worker.pid, 0)
+            self.assertIn("is stuck", logs.output[0])
+            self.assertIn("SIGKILL", logs.output[1])
+        finally:
+            process.kill()
+            process.wait()
 
 
 if __name__ == "__main__":
