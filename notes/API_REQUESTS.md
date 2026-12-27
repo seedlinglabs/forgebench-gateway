@@ -7,3 +7,5 @@
 - P23: whether a call is metered at `prepare`; measured quantity on `Outcome` or a `measure()` step in P13; `BufferedReply` states whether the provider named the requested model (P25).
 - JSON types move to gw-json; gw-types re-exports them.
 - P05: discard the observer's proof after a contract `Reject` (INTERFACES.md has the order wrong). `Ending::Broken` for lost connections, `Ending::Failed` for refused streams. A client disconnect after verified usage charges, as in Python (coordinator's choice; INTERFACES.md said `Unknown`). Callers mask `AwsError::detail`.
+- P24: `Call.units` needs fractions of a second; `BufferedReply.mime` accepts only static text; `Upload` must keep part order. P14 sets `Settings::metered`, adds the search-model refusal and enforces body limits while reading.
+- P12: `Pool` returns its own `PoolRefusal`; `TokenUsage` can't separate 5-minute and 1-hour cache writes; keep one `Evidence` type. P06 must refuse prices above u128, limits above u64 and `order` outside i64.

@@ -342,3 +342,7 @@ Dependencies accepted by the coordinator on 28 December: `crc32fast` (AWS frame 
 ## Added ruling request (28 December): Valkey certificate names
 
 The native client checks that a `rediss://` server's certificate matches its host name. redis-py 5.2.1, used by the Python gateway, doesn't check the name by default. Recommendation: keep the check in native, and turn it on in Python as well in the next release, with a release note. An address missing from its certificate will stop connecting until the certificate or address is fixed.
+
+## Added ruling request (28 December): retries after a rejected success
+
+When a provider answers 2xx but the gateway rejects the reply, the provider has usually charged. SDKs retry a 502 by default, so the customer can pay twice. Recommendation: send `x-should-retry: false` with such errors, which the OpenAI and Anthropic SDKs respect. Python doesn't do this today.
