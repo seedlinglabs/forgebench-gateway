@@ -804,6 +804,9 @@ def from_environment(
     *, environ: Mapping[str, str] | None = None, client_keys: ClientKeys | None = None,
 ) -> FastAPI:
     """Load a single token or operator policy, optionally binding an external key registry."""
+    from .workers import reserve_descriptors
+
+    reserve_descriptors()
     settings = _settings(environ)
     path = settings.pop("FORGEBENCH_GATEWAY_POLICY", None)
     if path is None:

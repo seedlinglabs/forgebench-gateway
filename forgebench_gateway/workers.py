@@ -165,6 +165,21 @@ def _fd_limit() -> int:
     return sys.maxsize if soft == resource.RLIM_INFINITY else soft
 
 
+def reserve_descriptors(most: int = 65536) -> None:
+    """Grow this process's descriptor table once, before it serves.
+
+    Linux doubles the table when descriptor 64, 128, 256 and so on is opened. In a
+    process with threads, that open waits for every CPU (synchronize_rcu), so the event
+    loop stands still for 5 to 20 ms or more. The table never shrinks. An entry takes 8 bytes.
+    """
+    # Windows has neither fcntl nor resource, and no such table.
+    with contextlib.suppress(ImportError, OSError):
+        import fcntl
+
+        with open(os.devnull) as file:
+            os.close(fcntl.fcntl(file.fileno(), fcntl.F_DUPFD_CLOEXEC, min(_fd_limit(), most) - 1))
+
+
 def _receive(channel: socket.socket) -> tuple[bytes, socket.socket | None] | None:
     """Return the next message, or None when the channel is empty."""
     try:
@@ -573,6 +588,8 @@ class Supervisor:
                 if other is not worker:
                     other.inbox.close()
             theirs.setblocking(False)
+            # The copy of the parent's table is small, and no thread is running yet.
+            reserve_descriptors()
             code = _run_worker(
                 self.options, worker.index, self.board, worker.inbox, [w.outbox for w in self.workers], theirs,
             )

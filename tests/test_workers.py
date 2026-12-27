@@ -69,6 +69,7 @@ def make_app():
         reply = json.dumps({
             "pid": os.getpid(), "client": scope["client"], "path": path, "body": body.decode(),
             "n": query.get("n"), "fds": len(os.listdir("/dev/fd")) if path == "/fds" else 0,
+            "table": Path("/proc/self/status").read_text().split("FDSize:")[1].split()[0] if LINUX else None,
         }).encode()
         await send({"type": "http.response.start", "status": 200, "headers": [
             (b"content-length", str(len(reply)).encode()),
@@ -284,6 +285,17 @@ class WorkersTest(unittest.IsolatedAsyncioTestCase):
                     self.assertLessEqual(after[pid], before[pid] + 2)
                 if LINUX:
                     self.assertLessEqual(len(os.listdir(f"/proc/{gateway.pid}/fd")), parent + 1)
+
+    @unittest.skipUnless(LINUX, "only Linux stops a process while its descriptor table grows")
+    async def test_descriptor_table_is_grown_before_serving(self):
+        async with Launcher(limit=5000) as gateway:
+            connection = await gateway.connect()
+            self.assertGreaterEqual(int((await connection.get())["table"]), 5000)
+            await connection.close()
+        async with Launcher(limit=200) as gateway:
+            connection = await gateway.connect()
+            self.assertGreaterEqual(int((await connection.get())["table"]), 200)
+            await connection.close()
 
     async def test_crashed_worker_is_replaced(self):
         async with Launcher(workers=2) as gateway:
