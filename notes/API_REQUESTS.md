@@ -15,3 +15,6 @@
 - P17: register only `VertexChat` and pass it P18's Gemini translator. P14 removes `source` and `trace_id` and runs `portable_history`. The pipeline forwards output even when `feed` returns an error. P13 infers "complete and billed" from the proof on an error.
 - P15: metering is unknown at `prepare`, so P13 or P14 refuses search models under a budget (`searches_the_web`). `BufferedReply` needs a flag that forbids the cost header. `chat_options` can't say "unknown". An error with `Proof::Final` settles as complete. After an error from `feed`, `out` may hold good events. Speed to revisit: non-compact events and small buffered replies are 2 to 4 times slower than the prototype.
 - P07: `scan_request` sizes during the parse; translators should use it on the splice path (they currently size separately, which costs most of their 1 MB time). `PromptBound` can't give per-model ceilings.
+- P03: P14 implements `Service`, not `Handler`, so keys are checked before the body is read. `Fallback::forward` needs an `Exchange`. A total memory cap for request bodies is missing. Certificates reload only on restart.
+- P12 review: callers use `bind` and `DeploymentGroups`, never `Pool::new` alone, or teams share replicas.
+- P16 review: `recover` must know that a 400 carried no usage before the one allowed retry; the HTTP client should mark plain refusals.

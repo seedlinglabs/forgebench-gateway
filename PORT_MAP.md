@@ -337,7 +337,7 @@ Send traffic back to Python and stop native with `SIGTERM`. No data migration is
 
 A provider that reports an absurd token count, by fault or on purpose, is charged at face value in Python and in the prototypes, so one bad reply can use up a client's budget. Proposal: when reported usage is more than a configurable multiple of the request's own bounds (input above one token per body byte, or output above the requested limit), keep the hold and log it instead of settling. This changes Python's behaviour, so it needs the owner's approval. Until then P13 and P12 keep Python's rule and leave one place where the check can be added.
 
-Dependencies accepted by the coordinator on 28 December: `crc32fast` (AWS frame checksums), `tokio-rustls` and `socket2` (TLS over tokio, socket options), `rustix` (file owner checks without unsafe code), `getrandom` (OS randomness), `loom` (tests only).
+Dependencies accepted by the coordinator on 28 December: `tokio-rustls` in the server too, `crc32fast` (AWS frame checksums), `tokio-rustls` and `socket2` (TLS over tokio, socket options), `rustix` (file owner checks without unsafe code), `getrandom` (OS randomness), `loom` (tests only).
 
 ## Added ruling request (28 December): Valkey certificate names
 
@@ -346,3 +346,8 @@ The native client checks that a `rediss://` server's certificate matches its hos
 ## Added ruling request (28 December): retries after a rejected success
 
 When a provider answers 2xx but the gateway rejects the reply, the provider has usually charged. SDKs retry a 502 by default, so the customer can pay twice. Recommendation: send `x-should-retry: false` with such errors, which the OpenAI and Anthropic SDKs respect. Python doesn't do this today.
+
+## Added ruling requests (28 December): tool checks and cache writes
+
+- **Tool permission checks on Messages and buffered Chat.** The second reader showed that Python forwards unknown members of a reply, so a blocked tool call could hide in an unusual field or in a differently spelled `Name`. A normal provider doesn't send this; a compromised or custom endpoint could. The native version now forwards only known members on aliases with tool rules. Recommendation: do the same in Python. Cost: new provider fields disappear on those aliases until they are listed.
+- **Cache writes on flat text prices.** Python and native bill them at the plain input rate, although INTERFACES.md called such prices unusable. Anthropic charges more for cache writes, so spend can be under-counted. Recommendation: document it now, and require cache prices for Claude in a later policy version.
