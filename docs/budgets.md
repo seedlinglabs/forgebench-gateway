@@ -168,6 +168,26 @@ Adding a cap partway through a period misses earlier spend. Removing a cap
 stops tracking that balance. A new namespace would also disconnect the
 gateway from its existing holds.
 
+## Reduce Valkey round trips (experimental)
+
+Set `"valkey_budget_allowances": true` in a policy that uses
+`valkey_budget_namespace`. Each worker then reserves a small allowance for
+each busy client and admits buffered text and embeddings calls from it.
+Streams, speech and clients with fewer than about four calls a second per
+worker still reserve each call.
+
+- Every allowance is an ordinary reservation of at most 1% of the smallest
+  remaining limit, so estimates still fit every limit across workers.
+- `committed` lags by up to about six seconds, or longer during a Valkey
+  outage. `pending` includes idle allowances. Close to a limit, a call can be
+  refused while that idle money is on its way back.
+- Calls settled from an allowance have no record of their own in the ledger.
+  Calls with unknown usage still get one, with any provider request ID.
+- A crashed worker leaves its allowances pending. The last part of their
+  attempt IDs starts with `a110ca7e`. Reconcile them from the provider's usage.
+- Keep worker clocks within 30 seconds of the primary. Calls reserve
+  individually during the last 30 seconds of each UTC day.
+
 ## Size and close a Valkey month
 
 Each reservation adds a record to a monthly hash. Settlement updates that

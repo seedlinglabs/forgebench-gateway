@@ -130,7 +130,7 @@ _FIELDS = _REQUIRED | {
     *_DATABASES, *_GRANTS, *_MINUTES, *_CONCURRENCY, "client_teams", "client_concurrency_dir",
     *_BUDGETS, "model_prices", "self_key_info", "self_usage_clients", "budget_ledger_id",
     "stored_responses", "managed_batches", "cost_estimate_units_per_usd", "response_cost_header",
-    *_VALKEY, "valkey_stream_request_ids", "client_model_limits", "team_model_limits", "embedding_cache",
+    *_VALKEY, "valkey_stream_request_ids", "valkey_budget_allowances", "client_model_limits", "team_model_limits", "embedding_cache",
     "chat_cache", "team_deployment_tags", "tool_allowlists", "messages_via_chat",
     "checked_chat_streams", "checked_messages",
 }
@@ -440,6 +440,8 @@ def load_policy(
     shared = "valkey_budget_namespace" in data
     if "valkey_stream_request_ids" in data and (not shared or type(data["valkey_stream_request_ids"]) is not bool):
         raise ConfigurationError("valkey_stream_request_ids requires a boolean and valkey_budget_namespace")
+    if "valkey_budget_allowances" in data and (not shared or type(data["valkey_budget_allowances"]) is not bool):
+        raise ConfigurationError("valkey_budget_allowances requires a boolean and valkey_budget_namespace")
     if shared:
         from .valkey_policy import configure, validate_namespace
 
@@ -553,6 +555,7 @@ def load_policy(
                 kwargs["_owned_valkey_client"], namespace, clients, team_budgets, members,
                 text_prices, unit_prices.embeddings, selected, speech_prices=unit_prices.speech,
                 stream_request_ids=data.get("valkey_stream_request_ids", False),
+                allowances=data.get("valkey_budget_allowances", False),
             ))
             return kwargs
 
