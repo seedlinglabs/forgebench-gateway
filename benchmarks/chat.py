@@ -24,6 +24,31 @@ def require_loopback():
         raise SystemExit("Run this benchmark in Docker with --network none.")
 
 
+def traced(app):
+    from contextvars import ContextVar
+    from starlette.requests import Request
+    from forgebench_gateway.providers.aiohttp_transport import AiohttpTransport as T
+    now, rows, cur = time.perf_counter, [], ContextVar("t")
+    body, send = Request.body, T.handle_async_request
+    async def read(self):
+        r = await body(self); cur.get().setdefault("body", now()); return r
+    async def fwd(self, q):
+        cur.get()["send"] = now()
+        try: return await send(self, q)
+        finally: cur.get()["headers"] = now()
+    Request.body, T.handle_async_request = read, fwd
+    async def wrap(scope, receive, send):
+        if scope["type"] != "http": return await app(scope, receive, send)
+        t = {"in": now()}; cur.set(t)
+        await app(scope, receive, send)
+        if "headers" in t:
+            rows.append(t)
+            if len(rows) % 60 == 0:
+                last = rows[-60:]; med = lambda a, b: round(sorted((r[b] - r[a]) * 1000 for r in last)[30], 3)
+                print("TRACE upload_in", med("in", "body"), "work", med("body", "send"), "upload_out", med("send", "headers"), file=sys.stderr, flush=True)
+    return wrap
+
+
 def gateway():
     require_loopback()
     from forgebench_gateway.providers.openai_chat import FAMILIES
@@ -39,7 +64,12 @@ def gateway():
     FAMILIES["openai"] = replace(
         FAMILIES["openai"], api_base="http://127.0.0.1:8000/v1"
     )
+    if limit := int(os.environ.get("BENCH_HIWATER", 0)):
+        import uvicorn.protocols.http.httptools_impl as impl
+        impl.HIGH_WATER_LIMIT = limit
     app = from_environment()
+    if os.environ.get("BENCH_TRACE"):
+        app = traced(app)
     if os.environ.get("BENCH_GC"):
         import gc
         gc.collect(); gc.freeze(); gc.set_threshold(50_000, 20, 100)
