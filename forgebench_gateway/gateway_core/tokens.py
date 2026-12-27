@@ -1,10 +1,13 @@
 """Provider-independent text token estimates shared by admission and billing."""
 
+import json
+import marshal
 import math
 import os
 import re
 from dataclasses import dataclass
-from functools import partial
+from functools import lru_cache, partial
+from typing import Any
 
 # Script-specific rates fitted to o200k_base prose samples after accounting
 # for Latin text. Use the highest measured non-emoji rate for unknown scripts.
@@ -124,7 +127,8 @@ def estimate_tokens_and_bytes(
 ) -> tuple[int, int]:
     """Return the estimate and strict UTF-8 pricing ceiling in one encoding pass."""
     if text.isascii():
-        return estimate_tokens(text), len(text)
+        length = len(text)
+        return math.ceil(length / _ASCII_CHARS_PER_TOKEN), length
     if _native_count is not None:
         size, _, surrogates, *counts = _native_count(text)
         if not surrogates:  # encode() below rejects them
@@ -153,6 +157,59 @@ def json_tokens_and_ascii_size(rendered: str) -> tuple[int, int]:
     # Only four-byte UTF-8 leads are >= F0. Lone surrogates have three bytes.
     supplementary = len(symbols.translate(None, _BELOW_FOUR_BYTE_LEAD))
     return _count_scripts(length, symbols), length + 5 * escaped + 6 * supplementary
+
+
+def _json_renderer():
+    """json.dumps(value, default=str, ensure_ascii=False) without building an encoder per call."""
+    encode = json.JSONEncoder(default=str, ensure_ascii=False).encode
+    try:
+        # The arguments JSONEncoder.iterencode passes, except for the cycle
+        # markers. A cycle raises RecursionError instead, handled below.
+        chunks = json.encoder.c_make_encoder(
+            None, str, json.encoder.encode_basestring, None, ": ", ", ", False, False, True,
+        )
+        if "".join(chunks({"a": [1.5, None, "\u00e9"]}, 0)) != '{"a": [1.5, null, "\u00e9"]}':
+            return encode
+    except (AttributeError, TypeError):  # not CPython's accelerated encoder
+        return encode
+
+    def render(value: Any) -> str:
+        if isinstance(value, (dict, list)):
+            try:
+                return "".join(chunks(value, 0))
+            except RecursionError:
+                pass  # Repeat with markers to raise the error json.dumps does.
+        return encode(value)
+
+    return render
+
+
+render_json = _json_renderer()
+
+# Agents resend the same tool definitions with every turn. The caches below
+# hold at most 64 of these keys each.
+_MAX_REPEATED_BYTES = 131_072
+
+
+def repeated_key(value: Any) -> bytes | None:
+    """An exact key for a JSON value, or None if it is too large or not plain data.
+
+    Marshal keeps the type of every value and the order of every object, so
+    values with equal keys also render to the same JSON. Version 2 has no
+    back references, whose use depends on how the value was built.
+    """
+    try:
+        key = marshal.dumps(value, 2)
+    except (ValueError, RecursionError):
+        return None
+    return key if len(key) <= _MAX_REPEATED_BYTES else None
+
+
+@lru_cache(maxsize=64)
+def repeated_json_size(key: bytes) -> tuple[int, int, bool]:
+    """Tokens and ASCII size of a ``repeated_key`` value, and if it may contain cache_control."""
+    rendered = render_json(marshal.loads(key))
+    return *json_tokens_and_ascii_size(rendered), "cache_control" in rendered
 
 
 def _emoji_count(text: str) -> int:

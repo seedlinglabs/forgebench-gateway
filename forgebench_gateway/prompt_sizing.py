@@ -7,7 +7,8 @@ from typing import Any, Callable, Optional, TypeVar
 
 from .gateway_core import media_sizing
 from .gateway_core.tokens import (
-    NonAsciiCache, estimate_tokens, estimate_tokens_and_bytes, json_tokens_and_ascii_size,
+    NonAsciiCache, estimate_tokens, estimate_tokens_and_bytes, json_tokens_and_ascii_size, render_json,
+    repeated_json_size, repeated_key,
 )
 
 Dims = media_sizing.Dims
@@ -233,12 +234,17 @@ def _prompt_bound(
     audio: list[Optional[float]] = []
     audio_estimate = 0.0
     extra_text_tokens = 0
+    # Only parts that can hold a cache_control key need a walk. Rendered JSON
+    # never escapes its letters, so a text search rules out most of them.
+    cacheable: list[Any] = []
     for m in messages:
         total += _PER_MESSAGE_OVERHEAD_TOKENS
         for key, value in m.items():
             if key == "content" and isinstance(value, list):
                 for part in value:
                     ptype = part.get("type") if isinstance(part, dict) else None
+                    if ptype != "text" or len(part) != 2 or type(part.get("text")) is not str:
+                        cacheable.append(part)
                     if ptype == "text":
                         text = part.get("text")
                         if include_usage and isinstance(text, str):
@@ -287,18 +293,35 @@ def _prompt_bound(
                 total += len(value.encode("utf-8"))
             elif value is not None:  # tool_calls, function_call, ...: counted as their JSON
                 if key in ("tool_calls", "function_call"):
-                    tokens, size = json_tokens_and_ascii_size(json.dumps(value, default=str, ensure_ascii=False))
+                    rendered = render_json(value)
+                    if "cache_control" in rendered:
+                        cacheable.append(value)
+                    tokens, size = json_tokens_and_ascii_size(rendered)
                     extra_text_tokens += tokens
                     total += size
                 else:
+                    cacheable.append(value)
                     total += len(json.dumps(value, default=str))
+        if "cache_control" in m:
+            cacheable.append(m)
+    sized = set()
     for key in ("tools", "tool_choice", "response_format", "functions", "function_call"):
         if extra and extra.get(key) is not None:
             value = extra[key]
-            tokens, size = json_tokens_and_ascii_size(json.dumps(value, default=str, ensure_ascii=False))
+            repeated = repeated_key(value) if key == "tools" else None
+            if repeated is not None:
+                tokens, size, cached = repeated_json_size(repeated)
+            else:
+                rendered = render_json(value)
+                tokens, size = json_tokens_and_ascii_size(rendered)
+                cached = "cache_control" in rendered
+            if not cached:
+                sized.add(key)
             total += size
             extra_text_tokens += tokens
-    return PromptBound(total, len(dims), low, unbounded, has_cache_control(messages, extra),
+    if extra:
+        cacheable.append({key: value for key, value in extra.items() if key not in sized})
+    return PromptBound(total, len(dims), low, unbounded, has_cache_control(cacheable),
                        tuple(dims), tuple(pages), tuple(audio),
                        audio_tokens=math.ceil(audio_estimate * media_sizing.AUDIO_TOKENS_PER_SECOND),
                        audio_out=bool(extra) and "audio" in (extra.get("modalities") or []),
