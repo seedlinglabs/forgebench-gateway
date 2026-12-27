@@ -129,6 +129,7 @@ class SQLiteClientKeys:
         self._path = path
         self._readers = threading.local()
         self._uri = path.as_uri()
+        self._wal = str(path) + "-wal"
         with self._write() as db:
             if create and db.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone() is None:
                 db.execute("""CREATE TABLE client_keys (
@@ -195,6 +196,10 @@ class SQLiteClientKeys:
         watcher = getattr(self._readers, "watcher", None)
         try:
             identity = self._identity()
+            if os.path.lexists(self._wal):
+                # SQLite sleeps up to ten seconds here, despite the zero timeout, if
+                # a WAL writer stalls while updating the index. Read off the loop.
+                return None
             if watcher is None or watcher.identity != identity:
                 if watcher is not None:
                     watcher.close()

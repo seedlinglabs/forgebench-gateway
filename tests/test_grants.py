@@ -121,6 +121,17 @@ class RegistryTest(unittest.IsolatedAsyncioTestCase):
         replacement.replace(self.path)
         self.assertIsNone(await self.reader.lookup(self.digest))
 
+    async def test_wal_lookups_never_query_sqlite_on_the_loop(self):
+        db = sqlite3.connect(self.path)
+        self.addCleanup(db.close)
+        self.assertEqual(db.execute("PRAGMA journal_mode=WAL").fetchone(), ("wal",))
+        self.writer.block("key")
+        self.assertIsNone(await self.reader.lookup(self.digest))
+        self.writer.unblock("key")
+        self.assertEqual(await self.reader.lookup(self.digest), self.access)
+        # A stalled WAL writer can make even a zero-timeout query sleep.
+        self.assertIsNone(self.reader._version())
+
     async def test_later_lookup_cannot_join_an_in_flight_read(self):
         loop = asyncio.get_running_loop()
         started = asyncio.Event()
