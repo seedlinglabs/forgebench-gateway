@@ -63,6 +63,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "gw-json"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "memchr",
+ "ryu",
+ "simdutf8",
+]
+
+[[package]]
 name = "gw-size"
 version = "0.1.0"
 dependencies = [
@@ -77,6 +87,7 @@ name = "gw-types"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "gw-json",
  "simdutf8",
  "tokio",
 ]
@@ -98,6 +109,12 @@ name = "pin-project-lite"
 version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
+
+[[package]]
+name = "ryu"
+version = "1.0.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
 name = "sha2"

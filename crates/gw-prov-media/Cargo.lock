@@ -271,6 +271,7 @@ name = "gw-types"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "gw-json",
  "simdutf8",
  "tokio",
 ]

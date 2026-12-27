@@ -7,6 +7,7 @@ description = "Shared types and traits of the native ForgeBench gateway"
 publish = false
 
 [dependencies]
+gw-json = { path = "../gw-json" }
 bytes = "1"
 simdutf8 = "0.1"
 tokio = { version = "1", features = ["rt", "time"] }

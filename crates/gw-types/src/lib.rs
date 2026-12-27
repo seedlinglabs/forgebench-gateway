@@ -12,10 +12,8 @@ mod client;
 mod core;
 mod error;
 mod http;
-mod json;
 mod mask;
 mod policy;
-mod pydumps;
 mod store;
 mod translate;
 
@@ -25,9 +23,10 @@ pub use crate::client::*;
 pub use crate::core::*;
 pub use crate::error::*;
 pub use crate::http::*;
-pub use crate::json::*;
+pub use gw_json::{
+    Body, JsonError, JsonText, MAX_JSON_DEPTH, Number, PyStyle, Splice, Value, py_dumps,
+};
 pub use crate::mask::mask;
 pub use crate::policy::*;
-pub use crate::pydumps::*;
 pub use crate::store::*;
 pub use crate::translate::*;
