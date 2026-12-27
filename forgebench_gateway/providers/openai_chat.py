@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import marshal
 import re
 import time
 from collections.abc import AsyncIterator, Mapping
@@ -27,6 +28,7 @@ from ..gateway_core.budget import current_settlement
 from ..gateway_core.errors import GatewayError, UnusableReply, transport_error_detail
 from ..gateway_core.results import GatewayCompletion, GatewayStream
 from ..gateway_core.results import OwnedStream as _OwnedStream
+from ..gateway_core.tokens import repeated_key
 from .request_json import decode_request as decode_reply, encode_request as _encode, request_decoder, strict_json
 from . import errors, streams, transport
 from .dispatch import Dispatch
@@ -81,6 +83,7 @@ _GPT5_DROPPED = frozenset({"presence_penalty", "frequency_penalty", "stop", "log
 _GPT5_MAP_DEPENDENT = frozenset({"top_p", "logprobs", "top_logprobs"})
 _GPT5_PLAIN_EFFORT = frozenset({"medium", "high"})  # passed unchanged on every GPT-5/6 model
 _ROLES = frozenset({"system", "user", "assistant", "tool", "developer"})
+_PLAIN_ROLES = _ROLES - {"developer"}  # not renamed by _message
 _USER_PARTS = frozenset({"text", "image_url"})
 _COMBINATORS = frozenset({"oneOf", "anyOf", "allOf", "enum", "const", "not"})
 _OPENROUTER_CACHE_MODELS = ("claude", "gemini", "minimax", "glm", "z-ai")  # LiteLLM CacheControlSupportedModels
@@ -191,6 +194,66 @@ def _strip_key(value: Any, key: str) -> Any:
     return out
 
 
+def _plain_calls(calls: Any) -> bool:
+    """Whether these are ordinary tool calls, with no other keys at any depth."""
+    if type(calls) is not list:
+        return False
+    for call in calls:
+        if type(call) is not dict or len(call) != 3 or type(call.get("id")) is not str or type(call.get("type")) is not str:
+            return False
+        function = call.get("function")
+        if (
+            type(function) is not dict or len(function) != 2
+            or type(function.get("name")) is not str or type(function.get("arguments")) is not str
+        ):
+            return False
+    return True
+
+
+def _plain_text_parts(parts: Any) -> bool:
+    if type(parts) is not list:
+        return False
+    for part in parts:
+        if type(part) is not dict or len(part) != 2 or part.get("type") != "text" or type(part.get("text")) is not str:
+            return False
+    return True
+
+
+def _translate_messages(messages: list) -> tuple[list[dict[str, Any]], list[int]]:
+    """Apply ``_message`` to each message, and list the ones that may still hold a cache_control key."""
+    out = []
+    rest = []
+    for message in messages:
+        # A message holding only these fields has nothing to translate or strip.
+        if type(message) is dict and message.get("role") in _PLAIN_ROLES:
+            size, content = len(message), message.get("content")
+            if type(content) is str:
+                if size == 2 or size == 3 and (
+                    type(message.get("tool_call_id")) is str or _plain_calls(message.get("tool_calls"))
+                ):
+                    out.append(message)
+                    continue
+            elif content is None:
+                if (
+                    size == 3 and message["role"] == "assistant" and "content" in message
+                    and _plain_calls(message.get("tool_calls"))
+                ):
+                    out.append({k: v for k, v in message.items() if k != "content"})
+                    continue
+            elif size == 2 and message["role"] != "tool" and _plain_text_parts(content):
+                out.append(message)
+                continue
+        rest.append(len(out))
+        out.append(_message(message))
+    return out, rest
+
+
+def _strip_messages(messages: list[dict[str, Any]], unchecked: list[int]) -> None:
+    if unchecked:
+        for index, clean in zip(unchecked, _strip_key([messages[i] for i in unchecked], "cache_control")):
+            messages[index] = clean
+
+
 def _user_part(part: Any) -> dict[str, Any]:
     if not isinstance(part, dict) or part.get("type") not in _USER_PARTS:
         raise HandBack("a content part LiteLLM transforms (file, audio, ...)")
@@ -246,7 +309,7 @@ def _message(message: Any) -> dict[str, Any]:
     if role == "developer":
         return {"role": "system", "content": content}  # LiteLLM keeps only the content
     out = message
-    if any(v is None for v in message.values()):
+    if None in message.values():
         if role != "assistant" or [k for k, v in message.items() if v is None] != ["content"]:
             raise HandBack("a null message field")
         out = {k: v for k, v in message.items() if k != "content"}
@@ -361,6 +424,23 @@ def _clean_tools(tools: Any, *, openai_host: bool) -> list:
     return out
 
 
+@lru_cache(maxsize=64)
+def _tools_unchanged(key: bytes) -> bool:
+    tools = marshal.loads(key)
+    try:
+        return _strip_key(_clean_tools(tools, openai_host=True), "cache_control") == tools
+    except (HandBack, RecursionError):
+        return False  # The caller cleans its own copy and raises the error.
+
+
+def _clean_openai_tools(tools: Any) -> list:
+    """``_clean_tools`` without cache_control, remembering definitions that need no changes."""
+    key = repeated_key(tools)
+    if key is not None and _tools_unchanged(key):
+        return list(tools)
+    return _strip_key(_clean_tools(tools, openai_host=True), "cache_control")
+
+
 @dataclass(frozen=True)
 class _Request:
     family: Family
@@ -442,21 +522,21 @@ class _Request:
         messages = payload.get("messages")
         if not isinstance(messages, list) or not messages:
             raise HandBack("no messages")
-        messages = [_message(m) for m in messages]
+        messages, unchecked = _translate_messages(messages)
         tools = body.get("tools")
-        if openai_wire and tools is not None:
+        if openai_host and tools is not None:
+            tools = body["tools"] = _clean_openai_tools(tools)
+        elif openai_wire and tools is not None:
             tools = body["tools"] = _clean_tools(tools, openai_host=openai_host)
         if family.name == "openrouter":
             if any(s in upstream.lower() for s in _OPENROUTER_CACHE_MODELS):
                 messages = [_move_cache_control(m) for m in messages]
             else:
-                messages = _strip_key(messages, "cache_control")
+                _strip_messages(messages, unchecked)
                 if tools:
                     body["tools"] = _strip_key(tools, "cache_control")
         elif openai_host:
-            messages = _strip_key(messages, "cache_control")
-            if tools:
-                body["tools"] = _strip_key(tools, "cache_control")
+            _strip_messages(messages, unchecked)
         if not body.get("tools") and not body.get("functions"):
             body.pop("tool_choice", None)
 
