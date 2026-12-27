@@ -1,0 +1,29 @@
+[package]
+name = "gw-wire"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.93"
+description = "Stream framing, usage observers, sizing views, uploads and the reply contract"
+license = "LicenseRef-Proprietary"
+publish = false
+
+[dependencies]
+bytes = "1"
+crc32fast = "1"
+gw-types = { path = "../gw-types" }
+memchr = "2"
+
+[dev-dependencies]
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+
+# The differential test feeds millions of streams. Overflow checks stay on.
+[profile.test]
+opt-level = 2
+
+[lints.rust]
+missing_docs = "warn"
+unsafe_code = "forbid"

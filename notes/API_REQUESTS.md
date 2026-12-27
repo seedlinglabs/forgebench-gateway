@@ -6,3 +6,4 @@
 - P06: `Config` additions `alias_order`, `auth`, `discovery`, `valkey`, `notices`. `check` must also open the stores.
 - P23: whether a call is metered at `prepare`; measured quantity on `Outcome` or a `measure()` step in P13; `BufferedReply` states whether the provider named the requested model (P25).
 - JSON types move to gw-json; gw-types re-exports them.
+- P05: discard the observer's proof after a contract `Reject` (INTERFACES.md has the order wrong). `Ending::Broken` for lost connections, `Ending::Failed` for refused streams. A client disconnect after verified usage charges, as in Python (coordinator's choice; INTERFACES.md said `Unknown`). Callers mask `AwsError::detail`.
