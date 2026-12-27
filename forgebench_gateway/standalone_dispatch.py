@@ -229,7 +229,10 @@ def _check_tools(
         raise ToolPermissionError("Expected a Chat result")
     elif family == "openai_compatible":
         result.body = checked_chat_stream.check_reply(result.body, offered, named=named)
+    elif family in checked_chat_stream.DIRECT_FAMILIES:
+        result.body = checked_chat_stream.check_direct_reply(result.body, offered)
     else:
+        # The Anthropic and Gemini adapters build Chat replies themselves.
         check_response_tools(result.body, offered)
 
 
