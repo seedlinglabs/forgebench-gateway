@@ -1217,6 +1217,31 @@ These commands bind to loopback. For the same chat request over HTTP, use
 `httpx.AsyncClient(base_url="http://127.0.0.1:8000")` in a separate client
 process and send the same request body and bearer token.
 
+### Use several worker processes
+
+One process uses one CPU. To use more, start one worker per CPU:
+
+```sh
+python -m forgebench_gateway.workers --workers 4 --host 127.0.0.1 --port 8000
+```
+
+The workers share one port, and requests move to a worker that has time for
+them. TLS connections stay with their first worker. `--help` lists the options
+for TLS, timeouts and proxies.
+
+- **Shared limits.** Each worker is a separate process. The rules in
+  [storage and policy](#managed-storage-and-shared-policy-state) apply.
+- **Stop.** `SIGTERM` closes the port. Open requests and streams have
+  `--graceful-timeout` seconds to finish (20 by default). The rest are
+  cancelled and have `--settle-timeout` seconds to settle their budgets (5 by
+  default). Give your service manager at least 30 seconds.
+- **Failures.** A worker that ends is replaced, with a growing delay if it
+  keeps failing. A worker that stops responding for `--stuck-timeout` seconds
+  (60 by default) is killed and replaced. Its open requests are lost. If no
+  worker can start, the command exits with status 1.
+- **Replace one worker.** Send `SIGTERM` to a worker process. It finishes its
+  requests and a new one starts.
+
 ### Correlating requests with LiteLLM clients
 
 Every response has a fresh `x-request-id`. Set
