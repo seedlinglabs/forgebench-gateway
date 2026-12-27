@@ -1,0 +1,21 @@
+[package]
+name = "gw-policy-rules"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.93"
+publish = false
+description = "Deployment pools, tool permissions, exact prices and request ID evidence"
+
+[dependencies]
+gw-types = { path = "../gw-types" }
+
+[dev-dependencies]
+serde_json = { version = "1", features = ["arbitrary_precision", "preserve_order"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
