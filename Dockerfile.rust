@@ -1,0 +1,8 @@
+FROM fbaws
+USER root
+RUN apt-get update -qq && apt-get install -yqq gcc g++ make cmake pkg-config libssl-dev curl git ca-certificates openssl procps >/dev/null
+COPY --from=rust:1.93-slim-bookworm /usr/local/rustup /usr/local/rustup
+COPY --from=rust:1.93-slim-bookworm /usr/local/cargo /usr/local/cargo
+ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo PATH=/usr/local/cargo/bin:/usr/local/bin:/usr/bin:/bin
+RUN rustup component add clippy rustfmt >/dev/null 2>&1; pip install -q msgspec orjson; cargo --version
+ENTRYPOINT []
