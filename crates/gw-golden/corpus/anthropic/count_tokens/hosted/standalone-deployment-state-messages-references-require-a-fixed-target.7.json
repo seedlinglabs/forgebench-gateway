@@ -1,0 +1,56 @@
+{
+  "id": "anthropic/count_tokens/hosted/standalone-deployment-state-messages-references-require-a-fixed-target.7",
+  "python": "2a92e11563d11b9b06efae61feec25b6f2d7952135634e6a6e00c29a9b7154d8",
+  "now": 1797336000,
+  "env": {
+    "FORGEBENCH_GATEWAY_MODELS": "{\"public-alias\": \"anthropic/claude-opus-4-8\"}",
+    "FORGEBENCH_GATEWAY_TOKEN": "golden-gateway-token",
+    "ANTHROPIC_API_KEY": "golden-key-anthropic"
+  },
+  "accounting": "none",
+  "policy": null,
+  "clients": [],
+  "request": {
+    "method": "POST",
+    "path": "/v1/messages/count_tokens",
+    "headers": [["content-type", "application/json"], ["authorization", "Bearer golden-gateway-token"]],
+    "body": "{\"model\":\"public-alias\",\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"container_upload\",\"file_id\":\"file_private\"}]}]}"
+  },
+  "provider": [
+    {
+      "expect": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages/count_tokens",
+        "headers": [
+          ["accept", "*/*"],
+          ["accept-encoding", "gzip, deflate"],
+          ["user-agent", "python-httpx/0.28.1"],
+          ["anthropic-version", "2023-06-01"],
+          ["content-type", "application/json"],
+          ["x-api-key", "golden-key-anthropic"]
+        ],
+        "body": "{\"model\":\"claude-opus-4-8\",\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"container_upload\",\"file_id\":\"file_private\"}]}]}"
+      },
+      "reply": {
+        "status": 200,
+        "headers": [["content-type", "application/json"]],
+        "chunks": ["{\"id\":\"msg_1\",\"status\":\"completed\",\"input_tokens\":1}"],
+        "end": "clean"
+      }
+    }
+  ],
+  "response": {
+    "status": 200,
+    "headers": [
+      ["content-type", "application/json"],
+      ["x-request-id", "<gen:0:hex32>"],
+      ["request-id", "<gen:0:hex32>"]
+    ],
+    "body": "{\"id\":\"msg_1\",\"status\":\"completed\",\"input_tokens\":1}"
+  },
+  "call": null,
+  "held": null,
+  "outcome": null,
+  "charged": null,
+  "note": "tests/test_standalone_deployment_state.py::test_messages_references_require_a_fixed_target"
+}

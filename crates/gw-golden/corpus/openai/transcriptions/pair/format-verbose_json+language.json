@@ -1,0 +1,72 @@
+{
+  "id": "openai/transcriptions/pair/format-verbose_json+language",
+  "python": "2a92e11563d11b9b06efae61feec25b6f2d7952135634e6a6e00c29a9b7154d8",
+  "now": 1797336000,
+  "env": {
+    "FORGEBENCH_GATEWAY_MODELS": "{\"public-alias\": \"openai/whisper-1\"}",
+    "FORGEBENCH_GATEWAY_TOKEN": "golden-gateway-token",
+    "OPENAI_API_KEY": "golden-key-openai"
+  },
+  "accounting": "hooks",
+  "policy": null,
+  "clients": [],
+  "request": {
+    "method": "POST",
+    "path": "/v1/audio/transcriptions",
+    "headers": [
+      ["content-type", "multipart/form-data; boundary=golden-boundary"],
+      ["authorization", "Bearer golden-gateway-token"]
+    ],
+    "body": {
+      "base64": "LS1nb2xkZW4tYm91bmRhcnkNCmNvbnRlbnQtZGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0ibW9kZWwiDQoNCnB1YmxpYy1hbGlhcw0KLS1nb2xkZW4tYm91bmRhcnkNCmNvbnRlbnQtZGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0iZmlsZSI7IGZpbGVuYW1lPSJoZWxsby53YXYiDQpjb250ZW50LXR5cGU6IGF1ZGlvL3dhdg0KDQpSSUZGRAMAAFdBVkVmbXQgEAAAAAEAAQBAHwAAQB8AAAEACABkYXRhIAMAAICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICADQotLWdvbGRlbi1ib3VuZGFyeQ0KY29udGVudC1kaXNwb3NpdGlvbjogZm9ybS1kYXRhOyBuYW1lPSJyZXNwb25zZV9mb3JtYXQiDQoNCnZlcmJvc2VfanNvbg0KLS1nb2xkZW4tYm91bmRhcnkNCmNvbnRlbnQtZGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0ibGFuZ3VhZ2UiDQoNCmVuDQotLWdvbGRlbi1ib3VuZGFyeS0tDQo="
+    }
+  },
+  "provider": [
+    {
+      "expect": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/audio/transcriptions",
+        "headers": [
+          ["accept", "*/*"],
+          ["accept-encoding", "gzip, deflate"],
+          ["user-agent", "python-httpx/0.28.1"],
+          ["authorization", "Bearer golden-key-openai"],
+          ["content-type", "multipart/form-data; boundary=golden-boundary"]
+        ],
+        "body": {
+          "base64": "LS1nb2xkZW4tYm91bmRhcnkNCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0ibW9kZWwiDQoNCndoaXNwZXItMQ0KLS1nb2xkZW4tYm91bmRhcnkNCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0icmVzcG9uc2VfZm9ybWF0Ig0KDQp2ZXJib3NlX2pzb24NCi0tZ29sZGVuLWJvdW5kYXJ5DQpDb250ZW50LURpc3Bvc2l0aW9uOiBmb3JtLWRhdGE7IG5hbWU9Imxhbmd1YWdlIg0KDQplbg0KLS1nb2xkZW4tYm91bmRhcnkNCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0iZmlsZSI7IGZpbGVuYW1lPSJoZWxsby53YXYiDQpDb250ZW50LVR5cGU6IGF1ZGlvL3dhdg0KDQpSSUZGRAMAAFdBVkVmbXQgEAAAAAEAAQBAHwAAQB8AAAEACABkYXRhIAMAAICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICADQotLWdvbGRlbi1ib3VuZGFyeS0tDQo="
+        }
+      },
+      "reply": {
+        "status": 200,
+        "headers": [["content-type", "application/json"]],
+        "chunks": [
+          "{\"text\":\"hello\",\"language\":\"en\",\"duration\":0.1,\"usage\":{\"type\":\"duration\",\"seconds\":1}}"
+        ],
+        "end": "clean"
+      }
+    }
+  ],
+  "response": {
+    "status": 200,
+    "headers": [["content-type", "application/json"], ["x-request-id", "<gen:0:hex32>"]],
+    "body": "{\"text\":\"hello\",\"usage\":{\"type\":\"duration\",\"seconds\":1},\"duration\":0.1,\"language\":\"en\"}"
+  },
+  "call": {
+    "op": "transcriptions",
+    "alias": "public-alias",
+    "family": "openai",
+    "upstream_model": "whisper-1",
+    "stream": false,
+    "units": ["audio_seconds", "0.1"],
+    "python": {"n_documents": null}
+  },
+  "held": null,
+  "outcome": {
+    "state": "complete",
+    "status": 200,
+    "proof": "unknown",
+    "python": {"state": "complete", "status": 200, "actual_quantity": "0.1"}
+  },
+  "charged": null
+}

@@ -1,0 +1,67 @@
+{
+  "id": "openai/chat/hosted/standalone-deployment-state-openai-references-require-a-fixed-target.2",
+  "python": "2a92e11563d11b9b06efae61feec25b6f2d7952135634e6a6e00c29a9b7154d8",
+  "now": 1797336000,
+  "env": {
+    "FORGEBENCH_GATEWAY_MODELS": "{\"public-alias\": \"openai/gpt-4o-mini\"}",
+    "FORGEBENCH_GATEWAY_TOKEN": "golden-gateway-token",
+    "OPENAI_API_KEY": "golden-key-openai"
+  },
+  "accounting": "hooks",
+  "policy": null,
+  "clients": [],
+  "request": {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "headers": [["content-type", "application/json"], ["authorization", "Bearer golden-gateway-token"]],
+    "body": "{\"model\":\"public-alias\",\"messages\":[{\"role\":\"developer\",\"content\":[{\"type\":\"file\",\"file\":{\"file_id\":\"file_private\"}}]}]}"
+  },
+  "provider": [
+    {
+      "expect": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "headers": [
+          ["accept-encoding", "gzip, deflate"],
+          ["user-agent", "python-httpx/0.28.1"],
+          ["content-type", "application/json"],
+          ["accept", "application/json"],
+          ["authorization", "Bearer golden-key-openai"]
+        ],
+        "body": "{\"model\":\"gpt-4o-mini\",\"messages\":[{\"role\":\"system\",\"content\":[{\"type\":\"file\",\"file\":{\"file_id\":\"file_private\"}}]}]}"
+      },
+      "reply": {
+        "status": 200,
+        "headers": [["content-type", "application/json"]],
+        "chunks": ["{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"ok\"}}]}"],
+        "end": "clean"
+      }
+    }
+  ],
+  "response": {
+    "status": 200,
+    "headers": [["content-type", "application/json"], ["x-request-id", "<gen:0:hex32>"]],
+    "body": "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"ok\"}}],\"model\":\"public-alias\"}"
+  },
+  "call": {
+    "op": "chat",
+    "alias": "public-alias",
+    "family": "openai",
+    "upstream_model": "gpt-4o-mini",
+    "stream": false,
+    "prompt_tokens": 1500,
+    "completion_tokens": 750,
+    "bound": {"text": 38, "unbounded": true, "cache_writes": false, "has_media": false},
+    "requested_output": null,
+    "python": {"max_output_tokens": null, "prompt_bound": {"text": 38, "unbounded": true}}
+  },
+  "held": null,
+  "outcome": {
+    "state": "complete",
+    "status": 200,
+    "proof": "unknown",
+    "python": {"state": "complete", "status": 200}
+  },
+  "charged": null,
+  "note": "tests/test_standalone_deployment_state.py::test_openai_references_require_a_fixed_target"
+}

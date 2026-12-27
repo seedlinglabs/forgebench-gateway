@@ -1,0 +1,93 @@
+{
+  "id": "xai/responses/stream/lost-last-byte",
+  "python": "2a92e11563d11b9b06efae61feec25b6f2d7952135634e6a6e00c29a9b7154d8",
+  "now": 1797336000,
+  "env": {
+    "FORGEBENCH_GATEWAY_MODELS": "{\"public-alias\": \"xai/grok-4.5\"}",
+    "FORGEBENCH_GATEWAY_TOKEN": "golden-gateway-token",
+    "XAI_API_KEY": "golden-key-xai"
+  },
+  "accounting": "policy",
+  "policy": {
+    "version": 1,
+    "key_db": "${STATE}/keys.db",
+    "budget_db": "${STATE}/spend.db",
+    "client_budgets": {"client-a": {"daily": 1000000000000000}},
+    "model_prices": {
+      "xai": {
+        "grok-4.5": {"text": {"input_per_token": 3, "output_per_token": 15}, "embeddings_input_per_token": 2}
+      }
+    }
+  },
+  "clients": [{"key": "golden-client-key", "client": "client-a", "models": ["public-alias"], "operations": null}],
+  "request": {
+    "method": "POST",
+    "path": "/v1/responses",
+    "headers": [["content-type", "application/json"], ["authorization", "Bearer golden-client-key"]],
+    "body": "{\"model\":\"public-alias\",\"input\":\"Say hello.\",\"stream\":true}"
+  },
+  "provider": [
+    {
+      "expect": {
+        "method": "POST",
+        "url": "https://api.x.ai/v1/responses",
+        "headers": [
+          ["accept-encoding", "gzip, deflate"],
+          ["user-agent", "python-httpx/0.28.1"],
+          ["authorization", "Bearer golden-key-xai"],
+          ["content-type", "application/json"],
+          ["accept", "text/event-stream"]
+        ],
+        "body": "{\"model\":\"grok-4.5\",\"input\":\"Say hello.\",\"stream\":true,\"store\":false}"
+      },
+      "reply": {
+        "status": 200,
+        "headers": [["content-type", "text/event-stream"]],
+        "chunks": [
+          "event: response.created\ndata: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_up1\",\"object\":\"response\",\"created_at\":1700000000,\"status\":\"in_progress\",\"error\":null,\"incomplete_details\":null,\"model\":\"grok-4.5\",\"output\":[],\"store\":false,\"usage\":null}}\n\nevent: response.in_progress\ndata: {\"type\":\"response.in_progress\",\"sequence_number\":1,\"response\":{\"id\":\"resp_up1\",\"object\":\"response\",\"created_at\":1700000000,\"status\":\"in_progress\",\"error\":null,\"incomplete_details\":null,\"model\":\"grok-4.5\",\"output\":[],\"store\":false,\"usage\":null}}\n\nevent: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"sequence_number\":2,\"output_index\":0,\"item\":{\"type\":\"message\",\"id\":\"msg_up1\",\"status\":\"in_progress\",\"role\":\"assistant\",\"content\":[]}}\n\nevent: response.content_part.added\ndata: {\"type\":\"response.content_part.added\",\"sequence_number\":3,\"item_id\":\"msg_up1\",\"output_index\":0,\"content_index\":0,\"part\":{\"type\":\"output_text\",\"text\":\"\",\"annotations\":[]}}\n\nevent: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"sequence_number\":4,\"item_id\":\"msg_up1\",\"output_index\":0,\"content_index\":0,\"delta\":\"Hello\"}\n\nevent: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"sequence_number\":5,\"item_id\":\"msg_up1\",\"output_index\":0,\"content_index\":0,\"delta\":\" wörld\"}\n\nevent: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"sequence_number\":6,\"item_id\":\"msg_up1\",\"output_index\":0,\"content_index\":0,\"delta\":\" 🌍\\n\\\"quoted\\\" \\\\ done\"}\n\nevent: response.output_text.done\ndata: {\"type\":\"response.output_text.done\",\"sequence_number\":7,\"item_id\":\"msg_up1\",\"output_index\":0,\"content_index\":0,\"text\":\"Hello wörld 🌍\\n\\\"quoted\\\" \\\\ done\"}\n\nevent: response.content_part.done\ndata: {\"type\":\"response.content_part.done\",\"sequence_number\":8,\"item_id\":\"msg_up1\",\"output_index\":0,\"content_index\":0,\"part\":{\"type\":\"output_text\",\"text\":\"Hello wörld 🌍\\n\\\"quoted\\\" \\\\ done\",\"annotations\":[]}}\n\nevent: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"sequence_number\":9,\"output_index\":0,\"item\":{\"type\":\"message\",\"id\":\"msg_up1\",\"status\":\"completed\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"Hello wörld 🌍\\n\\\"quoted\\\" \\\\ done\",\"annotations\":[]}]}}\n\nevent: response.completed\ndata: {\"type\":\"response.completed\",\"sequence_number\":10,\"response\":{\"id\":\"resp_up1\",\"object\":\"response\",\"created_at\":1700000000,\"status\":\"completed\",\"error\":null,\"incomplete_details\":null,\"model\":\"grok-4.5\",\"output\":[{\"type\":\"message\",\"id\":\"msg_up1\",\"status\":\"completed\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"Hello wörld 🌍\\n\\\"quoted\\\" \\\\ done\",\"annotations\":[]}]}],\"store\":false,\"usage\":{\"input_tokens\":11,\"input_tokens_details\":{\"cached_tokens\":2},\"output_tokens\":7,\"output_tokens_details\":{\"reasoning_tokens\":3},\"total_tokens\":18}}}\n"
+        ],
+        "end": "clean"
+      }
+    }
+  ],
+  "response": {
+    "status": 200,
+    "headers": [["content-type", "text/event-stream; charset=utf-8"], ["x-request-id", "<gen:0:hex32>"]],
+    "writes": [
+      "event: response.created\ndata: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_up1\",\"object\":\"response\",\"created_at\":1700000000,\"status\":\"in_progress\",\"error\":null,\"incomplete_details\":null,\"model\":\"public-alias\",\"output\":[],\"store\":false,\"usage\":null}}\n\nevent: response.in_progress\ndata: {\"type\":\"response.in_progress\",\"sequence_number\":1,\"response\":{\"id\":\"resp_up1\",\"object\":\"response\",\"created_at\":1700000000,\"status\":\"in_progress\",\"error\":null,\"incomplete_details\":null,\"model\":\"public-alias\",\"output\":[],\"store\":false,\"usage\":null}}\n\nevent: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"sequence_number\":2,\"output_index\":0,\"item\":{\"type\":\"message\",\"id\":\"msg_up1\",\"status\":\"in_progress\",\"role\":\"assistant\",\"content\":[]}}\n\nevent: response.content_part.added\ndata: {\"type\":\"response.content_part.added\",\"sequence_number\":3,\"item_id\":\"msg_up1\",\"output_index\":0,\"content_index\":0,\"part\":{\"type\":\"output_text\",\"text\":\"\",\"annotations\":[]}}\n\nevent: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"sequence_number\":4,\"item_id\":\"msg_up1\",\"output_index\":0,\"content_index\":0,\"delta\":\"Hello\"}\n\nevent: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"sequence_number\":5,\"item_id\":\"msg_up1\",\"output_index\":0,\"content_index\":0,\"delta\":\" wörld\"}\n\nevent: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"sequence_number\":6,\"item_id\":\"msg_up1\",\"output_index\":0,\"content_index\":0,\"delta\":\" 🌍\\n\\\"quoted\\\" \\\\ done\"}\n\nevent: response.output_text.done\ndata: {\"type\":\"response.output_text.done\",\"sequence_number\":7,\"item_id\":\"msg_up1\",\"output_index\":0,\"content_index\":0,\"text\":\"Hello wörld 🌍\\n\\\"quoted\\\" \\\\ done\"}\n\nevent: response.content_part.done\ndata: {\"type\":\"response.content_part.done\",\"sequence_number\":8,\"item_id\":\"msg_up1\",\"output_index\":0,\"content_index\":0,\"part\":{\"type\":\"output_text\",\"text\":\"Hello wörld 🌍\\n\\\"quoted\\\" \\\\ done\",\"annotations\":[]}}\n\nevent: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"sequence_number\":9,\"output_index\":0,\"item\":{\"type\":\"message\",\"id\":\"msg_up1\",\"status\":\"completed\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"Hello wörld 🌍\\n\\\"quoted\\\" \\\\ done\",\"annotations\":[]}]}}\n\n",
+      "event: response.completed\ndata: {\"type\":\"response.completed\",\"sequence_number\":10,\"response\":{\"id\":\"resp_up1\",\"object\":\"response\",\"created_at\":1700000000,\"status\":\"completed\",\"error\":null,\"incomplete_details\":null,\"model\":\"public-alias\",\"output\":[{\"type\":\"message\",\"id\":\"msg_up1\",\"status\":\"completed\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"Hello wörld 🌍\\n\\\"quoted\\\" \\\\ done\",\"annotations\":[]}]}],\"store\":false,\"usage\":{\"input_tokens\":11,\"input_tokens_details\":{\"cached_tokens\":2},\"output_tokens\":7,\"output_tokens_details\":{\"reasoning_tokens\":3},\"total_tokens\":18}}}\n"
+    ],
+    "end": "clean"
+  },
+  "call": {
+    "op": "responses",
+    "alias": "public-alias",
+    "family": "xai",
+    "upstream_model": "grok-4.5",
+    "stream": true,
+    "prompt_tokens": 3,
+    "completion_tokens": 16,
+    "bound": {"text": 46, "unbounded": false, "cache_writes": false, "has_media": false},
+    "requested_output": null,
+    "python": {"max_output_tokens": null, "prompt_bound": {"text": 46}}
+  },
+  "held": 249,
+  "outcome": {
+    "state": "complete",
+    "status": 200,
+    "proof": "unknown",
+    "python": {
+      "state": "complete",
+      "usage": {
+        "prompt_tokens": 11,
+        "completion_tokens": 7,
+        "total_tokens": 18,
+        "cache_read_input_tokens": 2,
+        "prompt_tokens_details": {"cached_tokens": 2},
+        "completion_tokens_details": {"reasoning_tokens": 3}
+      },
+      "status": 200
+    }
+  },
+  "charged": null
+}

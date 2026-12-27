@@ -1,0 +1,101 @@
+{
+  "id": "anthropic/messages/hosted/provider-stream-contract-read-failure-after-first-event.1",
+  "python": "2a92e11563d11b9b06efae61feec25b6f2d7952135634e6a6e00c29a9b7154d8",
+  "now": 1797336000,
+  "env": {
+    "FORGEBENCH_GATEWAY_MODELS": "{\"public-alias\": \"anthropic/claude-opus-4-8\"}",
+    "FORGEBENCH_GATEWAY_TOKEN": "golden-gateway-token",
+    "ANTHROPIC_API_KEY": "golden-key-anthropic"
+  },
+  "accounting": "policy",
+  "policy": {
+    "version": 1,
+    "key_db": "${STATE}/keys.db",
+    "budget_db": "${STATE}/spend.db",
+    "client_budgets": {"client-a": {"daily": 1000000000000000}},
+    "model_prices": {
+      "anthropic": {
+        "claude-opus-4-8": {"text": {"input_per_token": 3, "output_per_token": 15}, "embeddings_input_per_token": 2}
+      }
+    }
+  },
+  "clients": [{"key": "golden-client-key", "client": "client-a", "models": ["public-alias"], "operations": null}],
+  "request": {
+    "method": "POST",
+    "path": "/v1/messages",
+    "headers": [
+      ["content-type", "application/json"],
+      ["anthropic-version", "2023-06-01"],
+      ["authorization", "Bearer golden-client-key"]
+    ],
+    "body": "{\"model\":\"public-alias\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"max_tokens\":64,\"stream\":true,\"metadata\":{\"user_id\":\"00000000-0000-4000-8000-0000000000c1\"}}"
+  },
+  "provider": [
+    {
+      "expect": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "headers": [
+          ["accept", "*/*"],
+          ["accept-encoding", "gzip, deflate"],
+          ["user-agent", "python-httpx/0.28.1"],
+          ["anthropic-version", "2023-06-01"],
+          ["content-type", "application/json"],
+          ["x-api-key", "golden-key-anthropic"]
+        ],
+        "body": "{\"model\":\"claude-opus-4-8\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"max_tokens\":64,\"stream\":true,\"metadata\":{\"user_id\":\"00000000-0000-4000-8000-0000000000c1\"}}"
+      },
+      "reply": {
+        "status": 200,
+        "headers": [["content-type", "text/event-stream"]],
+        "chunks": [
+          "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_01PARITYSTREAM\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-opus-4-8\",\"content\":[],\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":220,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"output_tokens\":3}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"The user wants a short answer. \"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"Two entries are listed.\"}}\n\nevent: content_block_delt"
+        ],
+        "end": "cut"
+      }
+    }
+  ],
+  "response": {
+    "status": 200,
+    "headers": [
+      ["content-type", "text/event-stream; charset=utf-8"],
+      ["x-request-id", "<gen:0:hex32>"],
+      ["request-id", "<gen:0:hex32>"]
+    ],
+    "writes": [
+      "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_01PARITYSTREAM\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"public-alias\",\"content\":[],\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":220,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"output_tokens\":3}}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"The user wants a short answer. \"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"Two entries are listed.\"}}\n\nevent: content_block_delt"
+    ],
+    "end": "cut"
+  },
+  "call": {
+    "op": "messages",
+    "alias": "public-alias",
+    "family": "anthropic",
+    "upstream_model": "claude-opus-4-8",
+    "stream": true,
+    "prompt_tokens": 1,
+    "completion_tokens": 16,
+    "bound": {"text": 38, "unbounded": false, "cache_writes": false, "has_media": false},
+    "requested_output": 64,
+    "python": {"max_output_tokens": 64, "prompt_bound": {"text": 38}}
+  },
+  "held": 243,
+  "outcome": {
+    "state": "interrupted",
+    "status": 200,
+    "proof": "unknown",
+    "python": {
+      "state": "interrupted",
+      "usage": {
+        "prompt_tokens": 220,
+        "completion_tokens": 3,
+        "total_tokens": 223,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0
+      },
+      "status": 200
+    }
+  },
+  "charged": null,
+  "note": "tests/test_provider_stream_contract.py::test_read_failure_after_first_event"
+}

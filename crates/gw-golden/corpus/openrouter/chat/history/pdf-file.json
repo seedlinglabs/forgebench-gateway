@@ -1,0 +1,29 @@
+{
+  "id": "openrouter/chat/history/pdf-file",
+  "python": "2a92e11563d11b9b06efae61feec25b6f2d7952135634e6a6e00c29a9b7154d8",
+  "now": 1797336000,
+  "env": {
+    "FORGEBENCH_GATEWAY_MODELS": "{\"public-alias\": \"openrouter/anthropic/claude-sonnet-4.5\"}",
+    "FORGEBENCH_GATEWAY_TOKEN": "golden-gateway-token",
+    "OPENROUTER_API_KEY": "golden-key-openrouter"
+  },
+  "accounting": "hooks",
+  "policy": null,
+  "clients": [],
+  "request": {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "headers": [["content-type", "application/json"], ["authorization", "Bearer golden-gateway-token"]],
+    "body": "{\"model\":\"public-alias\",\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"What is this?\"},{\"type\":\"file\",\"file\":{\"filename\":\"a.pdf\",\"file_data\":\"data:application/pdf;base64,JVBERi0xLjQKMSAwIG9iajw8L1R5cGUvUGFnZT4+ZW5kb2JqCiUlRU9G\"}}]}]}"
+  },
+  "provider": [],
+  "response": {
+    "status": 400,
+    "headers": [["content-type", "application/json"], ["x-request-id", "<gen:0:hex32>"]],
+    "body": "{\"error\":{\"message\":\"Unsupported chat parameters for this model\",\"type\":\"invalid_request_error\",\"param\":null,\"code\":null},\"detail\":\"Unsupported chat parameters for this model\"}"
+  },
+  "call": null,
+  "held": null,
+  "outcome": null,
+  "charged": null
+}

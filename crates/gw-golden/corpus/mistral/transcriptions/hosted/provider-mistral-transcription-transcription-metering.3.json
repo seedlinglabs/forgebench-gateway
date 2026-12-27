@@ -1,0 +1,67 @@
+{
+  "id": "mistral/transcriptions/hosted/provider-mistral-transcription-transcription-metering.3",
+  "python": "2a92e11563d11b9b06efae61feec25b6f2d7952135634e6a6e00c29a9b7154d8",
+  "now": 1797336000,
+  "env": {
+    "FORGEBENCH_GATEWAY_MODELS": "{\"public-alias\": \"mistral/voxtral-mini-latest\"}",
+    "FORGEBENCH_GATEWAY_TOKEN": "golden-gateway-token",
+    "MISTRAL_API_KEY": "golden-key-mistral"
+  },
+  "accounting": "hooks",
+  "policy": null,
+  "clients": [],
+  "request": {
+    "method": "POST",
+    "path": "/v1/audio/transcriptions",
+    "headers": [
+      ["content-type", "multipart/form-data; boundary=golden-boundary"],
+      ["authorization", "Bearer golden-gateway-token"]
+    ],
+    "body": {"file": "blobs/cbd1b441eff7167a5a165b3ea197e2d9f40743cf.bin"}
+  },
+  "provider": [
+    {
+      "expect": {
+        "method": "POST",
+        "url": "https://api.mistral.ai/v1/audio/transcriptions",
+        "headers": [
+          ["accept-encoding", "gzip, deflate"],
+          ["user-agent", "python-httpx/0.28.1"],
+          ["authorization", "Bearer golden-key-mistral"],
+          ["accept", "application/json"],
+          ["content-type", "multipart/form-data; boundary=golden-boundary"]
+        ],
+        "body": {"file": "blobs/d3ca2bb097c58d0d60d09d0a35b05288ec0631a7.bin"}
+      },
+      "reply": {
+        "status": 200,
+        "headers": [["content-type", "application/json"]],
+        "chunks": ["{\"text\":\"hello\",\"segments\":[],\"language\":null,\"usage\":{\"prompt_audio_seconds\":1.25}}"],
+        "end": "clean"
+      }
+    }
+  ],
+  "response": {
+    "status": 200,
+    "headers": [["content-type", "application/json"], ["x-request-id", "<gen:0:hex32>"]],
+    "body": "{\"text\":\"hello\",\"language\":null,\"duration\":1.25,\"segments\":[]}"
+  },
+  "call": {
+    "op": "transcriptions",
+    "alias": "public-alias",
+    "family": "mistral",
+    "upstream_model": "voxtral-mini-latest",
+    "stream": false,
+    "units": ["audio_seconds", "1.0"],
+    "python": {"n_documents": null}
+  },
+  "held": null,
+  "outcome": {
+    "state": "complete",
+    "status": 200,
+    "proof": "unknown",
+    "python": {"state": "complete", "status": 200, "actual_quantity": "1.25"}
+  },
+  "charged": null,
+  "note": "tests/test_provider_mistral_transcription.py::test_transcription_metering"
+}

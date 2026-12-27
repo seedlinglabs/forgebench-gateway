@@ -1,0 +1,31 @@
+{
+  "id": "azure/responses/pair/input-image+tool-choice-allowed",
+  "python": "2a92e11563d11b9b06efae61feec25b6f2d7952135634e6a6e00c29a9b7154d8",
+  "now": 1797336000,
+  "env": {
+    "FORGEBENCH_GATEWAY_MODELS": "{\"public-alias\": \"azure/gpt-prod\"}",
+    "FORGEBENCH_GATEWAY_TOKEN": "golden-gateway-token",
+    "AZURE_API_KEY": "golden-key-azure",
+    "AZURE_OPENAI_RESOURCE": "golden-resource",
+    "FORGEBENCH_GATEWAY_AZURE_RESPONSES_API_VERSION": "v1"
+  },
+  "accounting": "hooks",
+  "policy": null,
+  "clients": [],
+  "request": {
+    "method": "POST",
+    "path": "/v1/responses",
+    "headers": [["content-type", "application/json"], ["authorization", "Bearer golden-gateway-token"]],
+    "body": "{\"model\":\"public-alias\",\"input\":[{\"role\":\"user\",\"content\":[{\"type\":\"input_image\",\"image_url\":\"https://img.golden.example/a.png\"}]}],\"store\":false,\"tools\":[{\"type\":\"function\",\"name\":\"get_weather\",\"description\":\"Weather\",\"parameters\":{\"type\":\"object\",\"properties\":{\"city\":{\"type\":\"string\"}},\"required\":[\"city\"],\"additionalProperties\":false},\"strict\":true}],\"tool_choice\":{\"type\":\"allowed_tools\",\"mode\":\"auto\",\"tools\":[{\"type\":\"function\",\"name\":\"get_weather\"}]}}"
+  },
+  "provider": [],
+  "response": {
+    "status": 400,
+    "headers": [["content-type", "application/json"], ["x-request-id", "<gen:0:hex32>"]],
+    "body": "{\"error\":{\"message\":\"Unsupported Azure Responses request\"}}"
+  },
+  "call": null,
+  "held": null,
+  "outcome": null,
+  "charged": null
+}

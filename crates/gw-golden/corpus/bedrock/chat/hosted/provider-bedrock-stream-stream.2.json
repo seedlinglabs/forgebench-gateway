@@ -1,0 +1,129 @@
+{
+  "id": "bedrock/chat/hosted/provider-bedrock-stream-stream.2",
+  "python": "2a92e11563d11b9b06efae61feec25b6f2d7952135634e6a6e00c29a9b7154d8",
+  "now": 1797336000,
+  "env": {
+    "FORGEBENCH_GATEWAY_MODELS": "{\"public-alias\": \"bedrock/us.amazon.nova-pro-v1:0\"}",
+    "FORGEBENCH_GATEWAY_TOKEN": "golden-gateway-token",
+    "BEDROCK_API_KEY": "golden-key-bedrock",
+    "BEDROCK_REGION": "us-east-1"
+  },
+  "accounting": "policy",
+  "policy": {
+    "version": 1,
+    "key_db": "${STATE}/keys.db",
+    "budget_db": "${STATE}/spend.db",
+    "client_budgets": {"client-a": {"daily": 1000000000000000}},
+    "model_prices": {
+      "bedrock": {
+        "us.amazon.nova-pro-v1:0": {"text": {"input_per_token": 3, "output_per_token": 15}, "embeddings_input_per_token": 2}
+      }
+    }
+  },
+  "clients": [{"key": "golden-client-key", "client": "client-a", "models": ["public-alias"], "operations": null}],
+  "request": {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "headers": [["content-type", "application/json"], ["authorization", "Bearer golden-client-key"]],
+    "body": "{\"model\":\"public-alias\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"hello\"}]}"
+  },
+  "provider": [
+    {
+      "expect": {
+        "method": "POST",
+        "url": "https://bedrock-runtime.us-east-1.amazonaws.com/model/us.amazon.nova-pro-v1%3A0/converse-stream",
+        "headers": [
+          ["accept-encoding", "gzip, deflate"],
+          ["user-agent", "python-httpx/0.28.1"],
+          ["authorization", "Bearer golden-key-bedrock"],
+          ["content-type", "application/json"],
+          ["accept", "application/vnd.amazon.eventstream"]
+        ],
+        "body": "{\"messages\": [{\"role\": \"user\", \"content\": [{\"text\": \"hello\"}]}], \"inferenceConfig\": {}}"
+      },
+      "reply": {
+        "status": 200,
+        "headers": [["x-amzn-requestid", "abc"]],
+        "chunks": [
+          {"base64": "AAAAdwAAAFKrtdNuDTptZXM="},
+          "sage-type\u0007\u0000\u0005event",
+          "\r:content-type\u0007\u0000\u0010",
+          "application/json\u000b",
+          ":event-type\u0007\u0000\fmes",
+          "sageStart{\"role\":",
+          {"base64": "ICJhc3Npc3RhbnQifWHBOp4="},
+          {"base64": "AAAAmwAAAFc2+w0/DTptZXM="},
+          "sage-type\u0007\u0000\u0005event",
+          "\r:content-type\u0007\u0000\u0010",
+          "application/json\u000b",
+          ":event-type\u0007\u0000\u0011con",
+          "tentBlockDelta{\"c",
+          "ontentBlockIndex\"",
+          ": 0, \"delta\": {\"t",
+          "ext\": \"café\"}}'a",
+          {"base64": "JGIAAAB+AAAAVqHIdQYNOm0="},
+          "essage-type\u0007\u0000\u0005eve",
+          "nt\r:content-type\u0007",
+          "\u0000\u0010application/jso",
+          "n\u000b:event-type\u0007\u0000\u0010c",
+          "ontentBlockStop{\"",
+          "contentBlockIndex",
+          {"base64": "IjogMH3imortAAAAewAAAFE="},
+          {"base64": "90xv1Q06bWVzc2FnZS10eXA="},
+          "e\u0007\u0000\u0005event\r:conten",
+          "t-type\u0007\u0000\u0010applicat",
+          "ion/json\u000b:event-t",
+          "ype\u0007\u0000\u000bmessageStop",
+          "{\"stopReason\": \"e",
+          {"base64": "bmRfdHVybiJ9T7jdsQAAAI4="},
+          {"base64": "AAAATvqQvQ0NOm1lc3NhZ2U="},
+          "-type\u0007\u0000\u0005event\r:co",
+          "ntent-type\u0007\u0000\u0010appl",
+          "ication/json\u000b:eve",
+          "nt-type\u0007\u0000\bmetadat",
+          "a{\"usage\": {\"inpu",
+          "tTokens\": 2, \"out",
+          {"base64": "cHV0VG9rZW5zIjogMX19JPA="},
+          {"base64": "jnk="}
+        ],
+        "end": "clean"
+      }
+    }
+  ],
+  "response": {
+    "status": 200,
+    "headers": [["content-type", "text/event-stream; charset=utf-8"], ["x-request-id", "<gen:0:hex32>"]],
+    "writes": [
+      "data: {\"id\": \"chatcmpl-<gen:1:hex32>\", \"object\": \"chat.completion.chunk\", \"model\": \"public-alias\", \"created\": 1797336000, \"choices\": [{\"index\": 0, \"delta\": {\"role\": \"assistant\"}, \"finish_reason\": null}]}\n\n",
+      "data: {\"id\": \"chatcmpl-<gen:1:hex32>\", \"object\": \"chat.completion.chunk\", \"model\": \"public-alias\", \"created\": 1797336000, \"choices\": [{\"index\": 0, \"delta\": {\"content\": \"caf\\u00e9\"}, \"finish_reason\": null}]}\n\n",
+      "data: {\"id\": \"chatcmpl-<gen:1:hex32>\", \"object\": \"chat.completion.chunk\", \"model\": \"public-alias\", \"created\": 1797336000, \"choices\": [{\"index\": 0, \"delta\": {}, \"finish_reason\": \"stop\"}]}\n\ndata: [DONE]\n\n"
+    ],
+    "end": "clean"
+  },
+  "call": {
+    "op": "chat",
+    "alias": "public-alias",
+    "family": "bedrock",
+    "upstream_model": "us.amazon.nova-pro-v1:0",
+    "stream": true,
+    "prompt_tokens": 2,
+    "completion_tokens": 16,
+    "bound": {"text": 41, "unbounded": false, "cache_writes": false, "has_media": false},
+    "requested_output": null,
+    "python": {"max_output_tokens": null, "prompt_bound": {"text": 41}}
+  },
+  "held": 246,
+  "outcome": {
+    "state": "complete",
+    "status": 200,
+    "proof": {"final": {"prompt": 2, "completion": 1}},
+    "python": {
+      "state": "complete",
+      "usage": {"prompt_tokens": 2, "completion_tokens": 1, "total_tokens": 3},
+      "status": 200,
+      "usage_final": true
+    }
+  },
+  "charged": 21,
+  "note": "tests/test_provider_bedrock_stream.py::test_stream"
+}

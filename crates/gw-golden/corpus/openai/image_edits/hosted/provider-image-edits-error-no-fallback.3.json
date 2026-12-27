@@ -1,0 +1,57 @@
+{
+  "id": "openai/image_edits/hosted/provider-image-edits-error-no-fallback.3",
+  "python": "2a92e11563d11b9b06efae61feec25b6f2d7952135634e6a6e00c29a9b7154d8",
+  "now": 1797336000,
+  "env": {
+    "FORGEBENCH_GATEWAY_MODELS": "{\"public-alias\": \"openai/gpt-image-1\"}",
+    "FORGEBENCH_GATEWAY_TOKEN": "golden-gateway-token",
+    "OPENAI_API_KEY": "golden-key-openai"
+  },
+  "accounting": "hooks",
+  "policy": null,
+  "clients": [],
+  "request": {
+    "method": "POST",
+    "path": "/v1/images/edits",
+    "headers": [
+      ["content-type", "multipart/form-data; boundary=golden-boundary"],
+      ["authorization", "Bearer golden-gateway-token"]
+    ],
+    "body": "--golden-boundary\r\ncontent-disposition: form-data; name=\"model\"\r\n\r\npublic-alias\r\n--golden-boundary\r\ncontent-disposition: form-data; name=\"prompt\"\r\n\r\nA café\r\n--golden-boundary\r\ncontent-disposition: form-data; name=\"image\"; filename=\"source.png\"\r\ncontent-type: image/png\r\n\r\n\u0000source\r\n--golden-boundary--\r\n"
+  },
+  "provider": [
+    {
+      "expect": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/images/edits",
+        "headers": [
+          ["accept", "*/*"],
+          ["accept-encoding", "gzip, deflate"],
+          ["user-agent", "python-httpx/0.28.1"],
+          ["authorization", "Bearer golden-key-openai"],
+          ["content-type", "multipart/form-data; boundary=golden-boundary"]
+        ],
+        "body": "--golden-boundary\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\ngpt-image-1\r\n--golden-boundary\r\nContent-Disposition: form-data; name=\"prompt\"\r\n\r\nA café\r\n--golden-boundary\r\nContent-Disposition: form-data; name=\"image[]\"; filename=\"source.png\"\r\nContent-Type: image/png\r\n\r\n\u0000source\r\n--golden-boundary--\r\n"
+      },
+      "reply": {"status": 503, "headers": [], "chunks": ["golden-key-openai"], "end": "clean"}
+    }
+  ],
+  "response": {
+    "status": 503,
+    "headers": [["content-type", "application/json"], ["x-request-id", "<gen:0:hex32>"]],
+    "body": "{\"error\":{\"message\":\"***\"}}"
+  },
+  "call": {
+    "op": "image_edits",
+    "alias": "public-alias",
+    "family": "openai",
+    "upstream_model": "gpt-image-1",
+    "stream": false,
+    "units": ["images", "1"],
+    "python": {"n_documents": null}
+  },
+  "held": null,
+  "outcome": {"state": "failed", "status": 503, "proof": "unknown", "python": {"state": "failed", "status": 503}},
+  "charged": null,
+  "note": "tests/test_provider_image_edits.py::test_error_no_fallback"
+}

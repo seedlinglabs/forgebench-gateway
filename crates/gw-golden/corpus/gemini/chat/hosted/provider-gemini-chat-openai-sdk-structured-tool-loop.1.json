@@ -1,0 +1,83 @@
+{
+  "id": "gemini/chat/hosted/provider-gemini-chat-openai-sdk-structured-tool-loop.1",
+  "python": "2a92e11563d11b9b06efae61feec25b6f2d7952135634e6a6e00c29a9b7154d8",
+  "now": 1797336000,
+  "env": {
+    "FORGEBENCH_GATEWAY_MODELS": "{\"public-alias\": \"gemini/gemini-3-flash-preview\"}",
+    "FORGEBENCH_GATEWAY_TOKEN": "golden-gateway-token",
+    "GEMINI_API_KEY": "golden-key-gemini"
+  },
+  "accounting": "policy",
+  "policy": {
+    "version": 1,
+    "key_db": "${STATE}/keys.db",
+    "budget_db": "${STATE}/spend.db",
+    "client_budgets": {"client-a": {"daily": 1000000000000000}},
+    "model_prices": {
+      "gemini": {
+        "gemini-3-flash-preview": {"text": {"input_per_token": 3, "output_per_token": 15}, "embeddings_input_per_token": 2}
+      }
+    }
+  },
+  "clients": [{"key": "golden-client-key", "client": "client-a", "models": ["public-alias"], "operations": null}],
+  "request": {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "headers": [["content-type", "application/json"], ["authorization", "Bearer golden-client-key"]],
+    "body": "{\"model\":\"public-alias\",\"messages\":[{\"role\":\"system\",\"content\":\"act\"},{\"role\":\"user\",\"content\":\"hi\"},{\"role\":\"assistant\",\"content\":\"ok\",\"parsed\":{\"steps\":\"wrong\"},\"tool_calls\":[{\"id\":\"c1\",\"type\":\"function\",\"index\":0,\"function\":{\"name\":\"lookup\",\"arguments\":\"{\\\"city\\\": \\\"Pune\\\"}\",\"parsed_arguments\":{\"city\":\"wrong\"}}}],\"refusal\":null,\"annotations\":null,\"audio\":null,\"function_call\":null},{\"role\":\"tool\",\"tool_call_id\":\"c1\",\"content\":\"sunny\"}],\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}}],\"response_format\":{\"type\":\"json_schema\",\"json_schema\":{\"name\":\"Answer\",\"strict\":true,\"schema\":{\"$defs\":{\"Step\":{\"type\":\"object\",\"title\":\"Step\",\"properties\":{\"strict\":{\"type\":\"boolean\"}},\"required\":[\"strict\"],\"additionalProperties\":false}},\"type\":\"object\",\"title\":\"Answer\",\"required\":[\"steps\"],\"additionalProperties\":false,\"properties\":{\"steps\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/Step\"}}}}}}}"
+  },
+  "provider": [
+    {
+      "expect": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1alpha/models/gemini-3-flash-preview:generateContent",
+        "headers": [
+          ["accept-encoding", "gzip, deflate"],
+          ["user-agent", "python-httpx/0.28.1"],
+          ["x-goog-api-key", "golden-key-gemini"],
+          ["content-type", "application/json"],
+          ["accept", "application/json"]
+        ],
+        "body": "{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"hi\"}]},{\"role\":\"model\",\"parts\":[{\"text\":\"ok\"},{\"function_call\":{\"name\":\"lookup\",\"args\":{\"city\":\"Pune\"},\"id\":\"c1\"},\"thoughtSignature\":\"c2tpcF90aG91Z2h0X3NpZ25hdHVyZV92YWxpZGF0b3I=\"}]},{\"role\":\"user\",\"parts\":[{\"function_response\":{\"name\":\"lookup\",\"response\":{\"content\":\"sunny\"},\"id\":\"c1\"}}]}],\"system_instruction\":{\"parts\":[{\"text\":\"act\"}]},\"generationConfig\":{\"temperature\":1.0,\"response_json_schema\":{\"$defs\":{\"Step\":{\"type\":\"object\",\"title\":\"Step\",\"properties\":{\"strict\":{\"type\":\"boolean\"}},\"required\":[\"strict\"],\"additionalProperties\":false}},\"type\":\"object\",\"title\":\"Answer\",\"required\":[\"steps\"],\"additionalProperties\":false,\"properties\":{\"steps\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/Step\"}}}},\"response_mime_type\":\"application/json\"},\"tools\":[{\"function_declarations\":[{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}]}]}"
+      },
+      "reply": {
+        "status": 200,
+        "headers": [["content-type", "application/json"]],
+        "chunks": [
+          "{\"modelVersion\":\"served-version\",\"responseId\":\"example\",\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"ok\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":2,\"candidatesTokenCount\":1,\"totalTokenCount\":3}}"
+        ],
+        "end": "clean"
+      }
+    }
+  ],
+  "response": {
+    "status": 200,
+    "headers": [["content-type", "application/json"], ["x-request-id", "<gen:0:hex32>"]],
+    "body": "{\"id\":\"example\",\"object\":\"chat.completion\",\"created\":1797336000,\"model\":\"public-alias\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"images\":[],\"thinking_blocks\":[],\"content\":\"ok\"},\"finish_reason\":\"stop\",\"provider_specific_fields\":{\"native_finish_reason\":\"STOP\"}}],\"usage\":{\"prompt_tokens\":2,\"completion_tokens\":1,\"total_tokens\":3},\"vertex_ai_grounding_metadata\":[],\"vertex_ai_url_context_metadata\":[],\"vertex_ai_safety_results\":[],\"vertex_ai_citation_metadata\":[]}"
+  },
+  "call": {
+    "op": "chat",
+    "alias": "public-alias",
+    "family": "gemini",
+    "upstream_model": "gemini-3-flash-preview",
+    "stream": false,
+    "prompt_tokens": 140,
+    "completion_tokens": 70,
+    "bound": {"text": 1794, "unbounded": false, "cache_writes": false, "has_media": false},
+    "requested_output": null,
+    "python": {"max_output_tokens": null, "prompt_bound": {"text": 1794, "extra_text_tokens": 135}}
+  },
+  "held": 1470,
+  "outcome": {
+    "state": "complete",
+    "status": 200,
+    "proof": {"final": {"prompt": 2, "completion": 1}},
+    "python": {
+      "state": "complete",
+      "usage": {"prompt_tokens": 2, "completion_tokens": 1, "total_tokens": 3},
+      "status": 200
+    }
+  },
+  "charged": 21,
+  "note": "tests/test_provider_gemini_chat.py::test_openai_sdk_structured_tool_loop"
+}

@@ -1,0 +1,60 @@
+{
+  "id": "gemini/interactions/stream/bad-utf8",
+  "python": "2a92e11563d11b9b06efae61feec25b6f2d7952135634e6a6e00c29a9b7154d8",
+  "now": 1797336000,
+  "env": {
+    "FORGEBENCH_GATEWAY_MODELS": "{\"public-alias\": \"gemini/gemini-omni-flash-preview\"}",
+    "FORGEBENCH_GATEWAY_TOKEN": "golden-gateway-token",
+    "GEMINI_API_KEY": "golden-key-gemini"
+  },
+  "accounting": "none",
+  "policy": null,
+  "clients": [],
+  "request": {
+    "method": "POST",
+    "path": "/v1beta/interactions",
+    "headers": [["content-type", "application/json"], ["authorization", "Bearer golden-gateway-token"]],
+    "body": "{\"model\":\"public-alias\",\"input\":\"Say hello.\",\"stream\":true}"
+  },
+  "provider": [
+    {
+      "expect": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/interactions?alt=sse",
+        "headers": [
+          ["accept", "*/*"],
+          ["accept-encoding", "gzip, deflate"],
+          ["user-agent", "python-httpx/0.28.1"],
+          ["content-type", "application/json"],
+          ["api-revision", "2026-05-20"],
+          ["x-goog-api-key", "golden-key-gemini"]
+        ],
+        "body": "{\"model\": \"gemini-omni-flash-preview\", \"input\": \"Say hello.\", \"stream\": true, \"store\": false}"
+      },
+      "reply": {
+        "status": 200,
+        "headers": [["content-type", "text/event-stream"]],
+        "chunks": [
+          {
+            "base64": "ZXZlbnQ6IGludGVyYWN0aW9uLmNyZWF0ZWQKZGF0YTogeyJldmVudF90eXBlIjoiaW50ZXJhY3Rpb24uY3JlYXRlZCIsImludGVyYWN0aW9uIjp7ImlkIjoiaW50LXVwMSIsInN0YXR1cyI6ImluX3Byb2dyZXNzIiwibW9kZWwiOiJnZW1pbmktb21uaS1mbGFzaC1wcmV2aWV3In19CgpldmVudDogc3RlcC5zdGFydApkYXRhOiB7ImV2ZW50X3R5cGUiOiJzdGVwLnN0YXJ0IiwiaW5kZXgiOjAsInN0ZXAiOnsidHlwZSI6Im1vZGVsX291dHB1dCJ9fQoKZXZlbnQ6IHN0ZXAuZGVsdGEKZGF0YTogeyJldmVudF90eXBlIjoic3RlcC5kZWx0YSIsImluZGV4IjowLCJkZWx0YSI6eyJ0eXBlIjoidGV4dCIsInRleHQiOiJIZWz/bG8ifX0KCmV2ZW50OiBzdGVwLmRlbHRhCmRhdGE6IHsiZXZlbnRfdHlwZSI6InN0ZXAuZGVsdGEiLCJpbmRleCI6MCwiZGVsdGEiOnsidHlwZSI6InRleHQiLCJ0ZXh0IjoiIHfDtnJsZCJ9fQoKZXZlbnQ6IHN0ZXAuZGVsdGEKZGF0YTogeyJldmVudF90eXBlIjoic3RlcC5kZWx0YSIsImluZGV4IjowLCJkZWx0YSI6eyJ0eXBlIjoidGV4dCIsInRleHQiOiIg8J+MjVxuXCJxdW90ZWRcIiBcXCBkb25lIn19CgpldmVudDogc3RlcC5zdG9wCmRhdGE6IHsiZXZlbnRfdHlwZSI6InN0ZXAuc3RvcCIsImluZGV4IjowfQoKZXZlbnQ6IGludGVyYWN0aW9uLmNvbXBsZXRlZApkYXRhOiB7ImV2ZW50X3R5cGUiOiJpbnRlcmFjdGlvbi5jb21wbGV0ZWQiLCJpbnRlcmFjdGlvbiI6eyJpZCI6ImludC11cDEiLCJzdGF0dXMiOiJjb21wbGV0ZWQiLCJtb2RlbCI6ImdlbWluaS1vbW5pLWZsYXNoLXByZXZpZXciLCJ1c2FnZSI6eyJ0b3RhbF9pbnB1dF90b2tlbnMiOjExLCJ0b3RhbF9vdXRwdXRfdG9rZW5zIjo3LCJ0b3RhbF90b2tlbnMiOjE4fX19CgpldmVudDogZG9uZQpkYXRhOiBbRE9ORV0KCg=="
+          }
+        ],
+        "end": "clean"
+      }
+    }
+  ],
+  "response": {
+    "status": 200,
+    "headers": [["content-type", "text/event-stream; charset=utf-8"], ["x-request-id", "<gen:0:hex32>"]],
+    "writes": [
+      {
+        "base64": "ZXZlbnQ6IGludGVyYWN0aW9uLmNyZWF0ZWQKZGF0YTogeyJldmVudF90eXBlIjoiaW50ZXJhY3Rpb24uY3JlYXRlZCIsImludGVyYWN0aW9uIjp7ImlkIjoiaW50LXVwMSIsInN0YXR1cyI6ImluX3Byb2dyZXNzIiwibW9kZWwiOiJnZW1pbmktb21uaS1mbGFzaC1wcmV2aWV3In19CgpldmVudDogc3RlcC5zdGFydApkYXRhOiB7ImV2ZW50X3R5cGUiOiJzdGVwLnN0YXJ0IiwiaW5kZXgiOjAsInN0ZXAiOnsidHlwZSI6Im1vZGVsX291dHB1dCJ9fQoKZXZlbnQ6IHN0ZXAuZGVsdGEKZGF0YTogeyJldmVudF90eXBlIjoic3RlcC5kZWx0YSIsImluZGV4IjowLCJkZWx0YSI6eyJ0eXBlIjoidGV4dCIsInRleHQiOiJIZWz/bG8ifX0KCmV2ZW50OiBzdGVwLmRlbHRhCmRhdGE6IHsiZXZlbnRfdHlwZSI6InN0ZXAuZGVsdGEiLCJpbmRleCI6MCwiZGVsdGEiOnsidHlwZSI6InRleHQiLCJ0ZXh0IjoiIHfDtnJsZCJ9fQoKZXZlbnQ6IHN0ZXAuZGVsdGEKZGF0YTogeyJldmVudF90eXBlIjoic3RlcC5kZWx0YSIsImluZGV4IjowLCJkZWx0YSI6eyJ0eXBlIjoidGV4dCIsInRleHQiOiIg8J+MjVxuXCJxdW90ZWRcIiBcXCBkb25lIn19CgpldmVudDogc3RlcC5zdG9wCmRhdGE6IHsiZXZlbnRfdHlwZSI6InN0ZXAuc3RvcCIsImluZGV4IjowfQoKZXZlbnQ6IGludGVyYWN0aW9uLmNvbXBsZXRlZApkYXRhOiB7ImV2ZW50X3R5cGUiOiJpbnRlcmFjdGlvbi5jb21wbGV0ZWQiLCJpbnRlcmFjdGlvbiI6eyJpZCI6ImludC11cDEiLCJzdGF0dXMiOiJjb21wbGV0ZWQiLCJtb2RlbCI6ImdlbWluaS1vbW5pLWZsYXNoLXByZXZpZXciLCJ1c2FnZSI6eyJ0b3RhbF9pbnB1dF90b2tlbnMiOjExLCJ0b3RhbF9vdXRwdXRfdG9rZW5zIjo3LCJ0b3RhbF90b2tlbnMiOjE4fX19CgpldmVudDogZG9uZQpkYXRhOiBbRE9ORV0KCg=="
+      }
+    ],
+    "end": "clean"
+  },
+  "call": null,
+  "held": null,
+  "outcome": null,
+  "charged": null
+}

@@ -1,0 +1,78 @@
+{
+  "id": "elevenlabs/speech/hosted/provider-speech-elevenlabs.2",
+  "python": "2a92e11563d11b9b06efae61feec25b6f2d7952135634e6a6e00c29a9b7154d8",
+  "now": 1797336000,
+  "env": {
+    "FORGEBENCH_GATEWAY_MODELS": "{\"public-alias\": \"elevenlabs/resolved\"}",
+    "FORGEBENCH_GATEWAY_TOKEN": "golden-gateway-token",
+    "ELEVENLABS_API_KEY": "golden-key-elevenlabs"
+  },
+  "accounting": "policy",
+  "policy": {
+    "version": 1,
+    "key_db": "${STATE}/keys.db",
+    "budget_db": "${STATE}/spend.db",
+    "client_budgets": {"client-a": {"daily": 1000000000000000}},
+    "model_prices": {
+      "elevenlabs": {
+        "resolved": {
+          "text": {"input_per_token": 3, "output_per_token": 15},
+          "embeddings_input_per_token": 2,
+          "speech_per_character": 7
+        }
+      }
+    }
+  },
+  "clients": [{"key": "golden-client-key", "client": "client-a", "models": ["public-alias"], "operations": null}],
+  "request": {
+    "method": "POST",
+    "path": "/v1/audio/speech",
+    "headers": [["content-type", "application/json"], ["authorization", "Bearer golden-client-key"]],
+    "body": "{\"model\":\"public-alias\",\"input\":\"café\",\"voice\":\"alloy\",\"response_format\":\"mp3\"}"
+  },
+  "provider": [
+    {
+      "expect": {
+        "method": "POST",
+        "url": "https://api.elevenlabs.io/v1/text-to-speech/21m00Tcm4TlvDq8ikWAM?output_format=mp3_44100_128",
+        "headers": [
+          ["accept", "*/*"],
+          ["accept-encoding", "gzip, deflate"],
+          ["user-agent", "python-httpx/0.28.1"],
+          ["content-type", "application/json"],
+          ["xi-api-key", "golden-key-elevenlabs"]
+        ],
+        "body": "{\"text\": \"café\", \"model_id\": \"resolved\"}"
+      },
+      "reply": {
+        "status": 200,
+        "headers": [["content-type", "application/octet-stream"]],
+        "chunks": [{"base64": "/wCA"}],
+        "end": "clean"
+      }
+    }
+  ],
+  "response": {
+    "status": 200,
+    "headers": [["content-type", "application/octet-stream"], ["x-request-id", "<gen:0:hex32>"]],
+    "body": {"base64": "/wCA"}
+  },
+  "call": {
+    "op": "speech",
+    "alias": "public-alias",
+    "family": "elevenlabs",
+    "upstream_model": "resolved",
+    "stream": false,
+    "units": ["characters", "4"],
+    "python": {"n_documents": null}
+  },
+  "held": 28,
+  "outcome": {
+    "state": "complete",
+    "status": 200,
+    "proof": {"final_units": "4"},
+    "python": {"state": "complete", "status": 200, "actual_quantity": "4"}
+  },
+  "charged": 28,
+  "note": "tests/test_provider_speech.py::test_elevenlabs"
+}

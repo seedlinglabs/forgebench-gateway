@@ -1,0 +1,78 @@
+{
+  "id": "openrouter/embeddings/error/403",
+  "python": "2a92e11563d11b9b06efae61feec25b6f2d7952135634e6a6e00c29a9b7154d8",
+  "now": 1797336000,
+  "env": {
+    "FORGEBENCH_GATEWAY_MODELS": "{\"public-alias\": \"openrouter/openai/text-embedding-3-small\"}",
+    "FORGEBENCH_GATEWAY_TOKEN": "golden-gateway-token",
+    "OPENROUTER_API_KEY": "golden-key-openrouter"
+  },
+  "accounting": "policy",
+  "policy": {
+    "version": 1,
+    "key_db": "${STATE}/keys.db",
+    "budget_db": "${STATE}/spend.db",
+    "client_budgets": {"client-a": {"daily": 1000000000000000}},
+    "model_prices": {
+      "openrouter": {
+        "openai/text-embedding-3-small": {"text": {"input_per_token": 3, "output_per_token": 15}, "embeddings_input_per_token": 2}
+      }
+    }
+  },
+  "clients": [{"key": "golden-client-key", "client": "client-a", "models": ["public-alias"], "operations": null}],
+  "request": {
+    "method": "POST",
+    "path": "/v1/embeddings",
+    "headers": [["content-type", "application/json"], ["authorization", "Bearer golden-client-key"]],
+    "body": "{\"model\":\"public-alias\",\"input\":\"hello world\"}"
+  },
+  "provider": [
+    {
+      "expect": {
+        "method": "POST",
+        "url": "https://openrouter.ai/api/v1/embeddings",
+        "headers": [
+          ["accept", "*/*"],
+          ["accept-encoding", "gzip, deflate"],
+          ["user-agent", "python-httpx/0.28.1"],
+          ["authorization", "Bearer golden-key-openrouter"],
+          ["content-type", "application/json"]
+        ],
+        "body": "{\"model\":\"openai/text-embedding-3-small\",\"input\":[\"hello world\"]}"
+      },
+      "reply": {
+        "status": 403,
+        "headers": [
+          ["content-type", "application/json"],
+          ["retry-after", "7"],
+          ["x-request-id", "req_up1"],
+          ["request-id", "req_up1"],
+          ["x-ratelimit-remaining-requests", "0"],
+          ["set-cookie", "a=b"],
+          ["server", "golden"]
+        ],
+        "chunks": [
+          "{\"error\":{\"message\":\"Not allowed\",\"type\":\"permission_error\",\"param\":null,\"code\":null}}"
+        ],
+        "end": "clean"
+      }
+    }
+  ],
+  "response": {
+    "status": 403,
+    "headers": [["retry-after", "7"], ["content-type", "application/json"], ["x-request-id", "<gen:0:hex32>"]],
+    "body": "{\"error\":{\"message\":\"Not allowed\",\"type\":\"permission_error\"}}"
+  },
+  "call": {
+    "op": "embeddings",
+    "alias": "public-alias",
+    "family": "openrouter",
+    "upstream_model": "openai/text-embedding-3-small",
+    "stream": false,
+    "units": ["tokens", "3"],
+    "python": {"n_documents": null}
+  },
+  "held": 6,
+  "outcome": {"state": "failed", "status": 403, "proof": "unknown", "python": {"state": "failed", "status": 403}},
+  "charged": null
+}

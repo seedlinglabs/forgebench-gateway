@@ -1,0 +1,64 @@
+{
+  "id": "fireworks_ai/rerank/hosted/standalone-gateway-every-registered-operation-crosses-the-authenticated-api.1",
+  "python": "2a92e11563d11b9b06efae61feec25b6f2d7952135634e6a6e00c29a9b7154d8",
+  "now": 1797336000,
+  "env": {
+    "FORGEBENCH_GATEWAY_MODELS": "{\"public-alias\": \"fireworks_ai/fireworks/qwen3-reranker-8b\"}",
+    "FORGEBENCH_GATEWAY_TOKEN": "golden-gateway-token",
+    "FIREWORKS_AI_API_KEY": "golden-key-fireworks-ai"
+  },
+  "accounting": "hooks",
+  "policy": null,
+  "clients": [],
+  "request": {
+    "method": "POST",
+    "path": "/v1/rerank",
+    "headers": [["content-type", "application/json"], ["authorization", "Bearer golden-gateway-token"]],
+    "body": "{\"model\":\"public-alias\",\"query\":\"a\",\"documents\":[\"b\"]}"
+  },
+  "provider": [
+    {
+      "expect": {
+        "method": "POST",
+        "url": "https://api.fireworks.ai/inference/v1/rerank",
+        "headers": [
+          ["accept", "*/*"],
+          ["accept-encoding", "gzip, deflate"],
+          ["user-agent", "python-httpx/0.28.1"],
+          ["authorization", "Bearer golden-key-fireworks-ai"],
+          ["content-type", "application/json"]
+        ],
+        "body": "{\"model\": \"fireworks/qwen3-reranker-8b\", \"query\": \"a\", \"documents\": [\"b\"]}"
+      },
+      "reply": {
+        "status": 200,
+        "headers": [["content-type", "application/json"]],
+        "chunks": ["{\"data\":[{\"index\":0,\"relevance_score\":0.7}],\"usage\":{\"total_tokens\":3}}"],
+        "end": "clean"
+      }
+    }
+  ],
+  "response": {
+    "status": 200,
+    "headers": [["content-type", "application/json"], ["x-request-id", "<gen:0:hex32>"]],
+    "body": "{\"id\":\"<gen:1:uuid>\",\"model\":\"public-alias\",\"results\":[{\"index\":0,\"relevance_score\":0.7}],\"meta\":{\"billed_units\":{\"total_tokens\":3,\"search_units\":3},\"tokens\":{\"input_tokens\":0,\"output_tokens\":0}}}"
+  },
+  "call": {
+    "op": "rerank",
+    "alias": "public-alias",
+    "family": "fireworks_ai",
+    "upstream_model": "fireworks/qwen3-reranker-8b",
+    "stream": false,
+    "units": ["tokens", "2"],
+    "python": {"n_documents": 1}
+  },
+  "held": null,
+  "outcome": {
+    "state": "complete",
+    "status": 200,
+    "proof": "unknown",
+    "python": {"state": "complete", "status": 200, "actual_quantity": "3", "total_tokens": 3, "search_units": 3}
+  },
+  "charged": null,
+  "note": "tests/test_standalone_gateway.py::test_every_registered_operation_crosses_the_authenticated_api"
+}

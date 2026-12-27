@@ -1,0 +1,96 @@
+{
+  "id": "cohere/chat/stream/large-event",
+  "python": "2a92e11563d11b9b06efae61feec25b6f2d7952135634e6a6e00c29a9b7154d8",
+  "now": 1797336000,
+  "env": {
+    "FORGEBENCH_GATEWAY_MODELS": "{\"public-alias\": \"cohere/command-a-03-2025\"}",
+    "FORGEBENCH_GATEWAY_TOKEN": "golden-gateway-token",
+    "COHERE_API_KEY": "golden-key-cohere"
+  },
+  "accounting": "policy",
+  "policy": {
+    "version": 1,
+    "key_db": "${STATE}/keys.db",
+    "budget_db": "${STATE}/spend.db",
+    "client_budgets": {"client-a": {"daily": 1000000000000000}},
+    "model_prices": {
+      "cohere": {
+        "command-a-03-2025": {"text": {"input_per_token": 3, "output_per_token": 15}, "embeddings_input_per_token": 2}
+      }
+    }
+  },
+  "clients": [{"key": "golden-client-key", "client": "client-a", "models": ["public-alias"], "operations": null}],
+  "request": {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "headers": [["content-type", "application/json"], ["authorization", "Bearer golden-client-key"]],
+    "body": "{\"model\":\"public-alias\",\"messages\":[{\"role\":\"user\",\"content\":\"Say hello.\"}],\"stream\":true}"
+  },
+  "provider": [
+    {
+      "expect": {
+        "method": "POST",
+        "url": "https://api.cohere.com/v2/chat",
+        "headers": [
+          ["accept-encoding", "gzip, deflate"],
+          ["user-agent", "python-httpx/0.28.1"],
+          ["authorization", "Bearer golden-key-cohere"],
+          ["content-type", "application/json"],
+          ["accept", "text/event-stream"]
+        ],
+        "body": "{\"model\": \"command-a-03-2025\", \"messages\": [{\"role\": \"user\", \"content\": \"Say hello.\"}], \"stream\": true}"
+      },
+      "reply": {
+        "status": 200,
+        "headers": [["content-type", "text/event-stream"]],
+        "chunks": [
+          "event: message-start\ndata: {\"type\":\"message-start\",\"id\":\"co-up1\",\"delta\":{\"message\":{\"role\":\"assistant\",\"content\":[],\"tool_plan\":\"\",\"tool_calls\":[],\"citations\":[]}}}\n\n",
+          "event: content-start\ndata: {\"type\":\"content-start\",\"index\":0,\"delta\":{\"message\":{\"content\":{\"type\":\"text\",\"text\":\"\"}}}}\n\n",
+          "event: content-delta\ndata: {\"type\":\"content-delta\",\"index\":0,\"delta\":{\"message\":{\"content\":{\"text\":\"Hello\"}}}}\n\n",
+          "event: content-delta\ndata: {\"type\":\"content-delta\",\"index\":0,\"delta\":{\"message\":{\"content\":{\"text\":\" wörld\"}}}}\n\n",
+          "event: content-delta\ndata: {\"type\":\"content-delta\",\"index\":0,\"delta\":{\"message\":{\"content\":{\"text\":\" 🌍\\n\\\"quoted\\\" \\\\ done\"}}}}\n\n",
+          "event: content-end\ndata: {\"type\":\"content-end\",\"index\":0}\n\n",
+          "event: message-end\ndata: {\"type\":\"message-end\",\"delta\":{\"finish_reason\":\"COMPLETE\",\"usage\":{\"billed_units\":{\"input_tokens\":9,\"output_tokens\":7},\"tokens\":{\"input_tokens\":11,\"output_tokens\":7}}}}\n\n"
+        ],
+        "end": "clean"
+      }
+    }
+  ],
+  "response": {
+    "status": 200,
+    "headers": [["content-type", "text/event-stream; charset=utf-8"], ["x-request-id", "<gen:0:hex32>"]],
+    "writes": [
+      "data: {\"id\": \"co-up1\", \"model\": \"public-alias\", \"created\": 1797336000, \"object\": \"chat.completion.chunk\", \"choices\": [{\"index\": 0, \"delta\": {\"role\": \"assistant\"}, \"finish_reason\": null}]}\n\n",
+      "data: {\"id\": \"co-up1\", \"model\": \"public-alias\", \"created\": 1797336000, \"object\": \"chat.completion.chunk\", \"choices\": [{\"index\": 0, \"delta\": {\"content\": \"Hello\"}, \"finish_reason\": null}]}\n\n",
+      "data: {\"id\": \"co-up1\", \"model\": \"public-alias\", \"created\": 1797336000, \"object\": \"chat.completion.chunk\", \"choices\": [{\"index\": 0, \"delta\": {\"content\": \" w\\u00f6rld\"}, \"finish_reason\": null}]}\n\n",
+      "data: {\"id\": \"co-up1\", \"model\": \"public-alias\", \"created\": 1797336000, \"object\": \"chat.completion.chunk\", \"choices\": [{\"index\": 0, \"delta\": {\"content\": \" \\ud83c\\udf0d\\n\\\"quoted\\\" \\\\ done\"}, \"finish_reason\": null}]}\n\n",
+      "data: {\"id\": \"co-up1\", \"model\": \"public-alias\", \"created\": 1797336000, \"object\": \"chat.completion.chunk\", \"choices\": [{\"index\": 0, \"delta\": {}, \"finish_reason\": \"stop\"}]}\n\n",
+      "data: [DONE]\n\n"
+    ],
+    "end": "clean"
+  },
+  "call": {
+    "op": "chat",
+    "alias": "public-alias",
+    "family": "cohere",
+    "upstream_model": "command-a-03-2025",
+    "stream": true,
+    "prompt_tokens": 3,
+    "completion_tokens": 16,
+    "bound": {"text": 46, "unbounded": false, "cache_writes": false, "has_media": false},
+    "requested_output": null,
+    "python": {"max_output_tokens": null, "prompt_bound": {"text": 46}}
+  },
+  "held": 249,
+  "outcome": {
+    "state": "complete",
+    "status": 200,
+    "proof": "unknown",
+    "python": {
+      "state": "complete",
+      "usage": {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18},
+      "status": 200
+    }
+  },
+  "charged": null
+}

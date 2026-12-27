@@ -1,0 +1,83 @@
+{
+  "id": "gemini/chat/hosted/standalone-tool-permissions-http-buffered-tool-permissions.2",
+  "python": "2a92e11563d11b9b06efae61feec25b6f2d7952135634e6a6e00c29a9b7154d8",
+  "now": 1797336000,
+  "env": {
+    "FORGEBENCH_GATEWAY_MODELS": "{\"public-alias\": \"gemini/gemini-2.5-flash\"}",
+    "FORGEBENCH_GATEWAY_TOKEN": "golden-gateway-token",
+    "GEMINI_API_KEY": "golden-key-gemini"
+  },
+  "accounting": "policy",
+  "policy": {
+    "version": 1,
+    "key_db": "${STATE}/keys.db",
+    "budget_db": "${STATE}/spend.db",
+    "client_budgets": {"client-a": {"daily": 1000000000000000}},
+    "model_prices": {
+      "gemini": {
+        "gemini-2.5-flash": {"text": {"input_per_token": 3, "output_per_token": 15}, "embeddings_input_per_token": 2}
+      }
+    }
+  },
+  "clients": [{"key": "golden-client-key", "client": "client-a", "models": ["public-alias"], "operations": null}],
+  "request": {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "headers": [["content-type", "application/json"], ["authorization", "Bearer golden-client-key"]],
+    "body": "{\"messages\":[{\"role\":\"user\",\"content\":\"Find the ticket.\"}],\"max_tokens\":16,\"model\":\"public-alias\",\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\",\"properties\":{}}}}],\"tool_choice\":{\"type\":\"function\",\"function\":{\"name\":\"lookup\"}}}"
+  },
+  "provider": [
+    {
+      "expect": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+        "headers": [
+          ["accept-encoding", "gzip, deflate"],
+          ["user-agent", "python-httpx/0.28.1"],
+          ["x-goog-api-key", "golden-key-gemini"],
+          ["content-type", "application/json"],
+          ["accept", "application/json"]
+        ],
+        "body": "{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"Find the ticket.\"}]}],\"generationConfig\":{\"max_output_tokens\":16},\"tools\":[{\"function_declarations\":[{\"name\":\"lookup\",\"parameters\":{\"type\":\"object\"}}]}],\"toolConfig\":{\"functionCallingConfig\":{\"mode\":\"ANY\",\"allowed_function_names\":[\"lookup\"]}}}"
+      },
+      "reply": {
+        "status": 200,
+        "headers": [["content-type", "application/json"]],
+        "chunks": [
+          "{\"candidates\":[{\"finishReason\":\"STOP\",\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"name\":\"other\",\"args\":{}}}]}}],\"usageMetadata\":{\"promptTokenCount\":5,\"candidatesTokenCount\":3,\"totalTokenCount\":8}}"
+        ],
+        "end": "clean"
+      }
+    }
+  ],
+  "response": {
+    "status": 200,
+    "headers": [["content-type", "application/json"], ["x-request-id", "<gen:0:hex32>"]],
+    "body": "{\"id\":\"chatcmpl-<gen:1:uuid>\",\"object\":\"chat.completion\",\"created\":1797336000,\"model\":\"public-alias\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"images\":[],\"thinking_blocks\":[],\"tool_calls\":[{\"id\":\"call_<gen:2:hex28>\",\"index\":0,\"type\":\"function\",\"function\":{\"name\":\"other\",\"arguments\":\"{}\"}}]},\"finish_reason\":\"tool_calls\",\"provider_specific_fields\":{\"native_finish_reason\":\"STOP\"}}],\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":3,\"total_tokens\":8},\"vertex_ai_grounding_metadata\":[],\"vertex_ai_url_context_metadata\":[],\"vertex_ai_safety_results\":[],\"vertex_ai_citation_metadata\":[]}"
+  },
+  "call": {
+    "op": "chat",
+    "alias": "public-alias",
+    "family": "gemini",
+    "upstream_model": "gemini-2.5-flash",
+    "stream": false,
+    "prompt_tokens": 40,
+    "completion_tokens": 16,
+    "bound": {"text": 1234, "unbounded": false, "cache_writes": false, "has_media": false},
+    "requested_output": 16,
+    "python": {"max_output_tokens": 16, "prompt_bound": {"text": 1234, "extra_text_tokens": 36}}
+  },
+  "held": 360,
+  "outcome": {
+    "state": "complete",
+    "status": 200,
+    "proof": {"final": {"prompt": 5, "completion": 3}},
+    "python": {
+      "state": "complete",
+      "usage": {"prompt_tokens": 5, "completion_tokens": 3, "total_tokens": 8},
+      "status": 200
+    }
+  },
+  "charged": 60,
+  "note": "tests/test_standalone_tool_permissions_http.py::test_buffered_tool_permissions"
+}

@@ -1,0 +1,96 @@
+{
+  "id": "gemini/chat/hosted/standalone-gemini-sdk-uncertain-stream-does-not-settle-spend.4",
+  "python": "2a92e11563d11b9b06efae61feec25b6f2d7952135634e6a6e00c29a9b7154d8",
+  "now": 1797336000,
+  "env": {
+    "FORGEBENCH_GATEWAY_MODELS": "{\"public-alias\": \"gemini/gemini-2.5-flash\"}",
+    "FORGEBENCH_GATEWAY_TOKEN": "golden-gateway-token",
+    "GEMINI_API_KEY": "golden-key-gemini"
+  },
+  "accounting": "policy",
+  "policy": {
+    "version": 1,
+    "key_db": "${STATE}/keys.db",
+    "budget_db": "${STATE}/spend.db",
+    "client_budgets": {"client-a": {"daily": 1000000000000000}},
+    "model_prices": {
+      "gemini": {
+        "gemini-2.5-flash": {"text": {"input_per_token": 3, "output_per_token": 15}, "embeddings_input_per_token": 2}
+      }
+    }
+  },
+  "clients": [{"key": "golden-client-key", "client": "client-a", "models": ["public-alias"], "operations": null}],
+  "request": {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "headers": [["content-type", "application/json"], ["authorization", "Bearer golden-client-key"]],
+    "body": "{\"model\":\"public-alias\",\"messages\":[{\"role\":\"user\",\"content\":\"Say hello\"}],\"stream\":true}"
+  },
+  "provider": [
+    {
+      "expect": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse",
+        "headers": [
+          ["accept-encoding", "gzip, deflate"],
+          ["user-agent", "python-httpx/0.28.1"],
+          ["x-goog-api-key", "golden-key-gemini"],
+          ["content-type", "application/json"],
+          ["accept", "text/event-stream"]
+        ],
+        "body": "{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"Say hello\"}]}]}"
+      },
+      "reply": {
+        "status": 200,
+        "headers": [],
+        "chunks": [
+          "data: {\"candidates\": [{\"content\": {\"parts\": [{\"text\": \"partial\"}]}}]}\r\n\r\n",
+          "data: {\"modelVersion\": \"private-model\", \"responseId\": \"answer\", \"usageMetadata\": {\"promptTokenCount\": 8, \"candidatesTokenCount\": 2, \"thoughtsTokenCount\": 3, \"cachedContentTokenCount\": 4, \"totalTokenCount\": 13}, \"candidates\": [{\"content\": {\"role\": \"model\", \"parts\": [{\"text\": \"hello\"}]}, \"finishReason\": \"STOP\"}]}\r\n\r\n",
+          "data: {\"usageMetadata\": {\"promptTokenCount\": 8, \"candidatesTokenCount\": 3, \"thoughtsTokenCount\": 3, \"cachedContentTokenCount\": 4, \"totalTokenCount\": 14}}\r\n\r\n"
+        ],
+        "end": "clean"
+      }
+    }
+  ],
+  "response": {
+    "status": 200,
+    "headers": [["content-type", "text/event-stream; charset=utf-8"], ["x-request-id", "<gen:0:hex32>"]],
+    "writes": [
+      "data: {\"object\":\"chat.completion.chunk\",\"id\":\"chatcmpl-<gen:1:uuid>\",\"created\":1797336000,\"model\":\"public-alias\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"partial\"},\"finish_reason\":null}]}\n\n",
+      "data: {\"object\":\"chat.completion.chunk\",\"id\":\"chatcmpl-<gen:1:uuid>\",\"created\":1797336000,\"model\":\"public-alias\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hello\"},\"finish_reason\":\"stop\"}]}\n\n",
+      "data: [DONE]\n\n"
+    ],
+    "end": "clean"
+  },
+  "call": {
+    "op": "chat",
+    "alias": "public-alias",
+    "family": "gemini",
+    "upstream_model": "gemini-2.5-flash",
+    "stream": true,
+    "prompt_tokens": 2,
+    "completion_tokens": 16,
+    "bound": {"text": 45, "unbounded": false, "cache_writes": false, "has_media": false},
+    "requested_output": null,
+    "python": {"max_output_tokens": null, "prompt_bound": {"text": 45}}
+  },
+  "held": 246,
+  "outcome": {
+    "state": "complete",
+    "status": 200,
+    "proof": "unknown",
+    "python": {
+      "state": "complete",
+      "usage": {
+        "prompt_tokens": 8,
+        "completion_tokens": 6,
+        "total_tokens": 14,
+        "prompt_tokens_details": {"cached_tokens": 4},
+        "completion_tokens_details": {"reasoning_tokens": 3}
+      },
+      "status": 200
+    }
+  },
+  "charged": null,
+  "note": "tests/test_standalone_gemini_sdk.py::test_uncertain_stream_does_not_settle_spend"
+}

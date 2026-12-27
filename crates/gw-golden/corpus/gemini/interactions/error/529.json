@@ -1,0 +1,59 @@
+{
+  "id": "gemini/interactions/error/529",
+  "python": "2a92e11563d11b9b06efae61feec25b6f2d7952135634e6a6e00c29a9b7154d8",
+  "now": 1797336000,
+  "env": {
+    "FORGEBENCH_GATEWAY_MODELS": "{\"public-alias\": \"gemini/gemini-omni-flash-preview\"}",
+    "FORGEBENCH_GATEWAY_TOKEN": "golden-gateway-token",
+    "GEMINI_API_KEY": "golden-key-gemini"
+  },
+  "accounting": "none",
+  "policy": null,
+  "clients": [],
+  "request": {
+    "method": "POST",
+    "path": "/v1beta/interactions",
+    "headers": [["content-type", "application/json"], ["authorization", "Bearer golden-gateway-token"]],
+    "body": "{\"model\":\"public-alias\",\"input\":\"Say hello.\"}"
+  },
+  "provider": [
+    {
+      "expect": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/interactions",
+        "headers": [
+          ["accept", "*/*"],
+          ["accept-encoding", "gzip, deflate"],
+          ["user-agent", "python-httpx/0.28.1"],
+          ["content-type", "application/json"],
+          ["api-revision", "2026-05-20"],
+          ["x-goog-api-key", "golden-key-gemini"]
+        ],
+        "body": "{\"model\": \"gemini-omni-flash-preview\", \"input\": \"Say hello.\", \"store\": false}"
+      },
+      "reply": {
+        "status": 529,
+        "headers": [
+          ["content-type", "application/json"],
+          ["retry-after", "7"],
+          ["x-request-id", "req_up1"],
+          ["request-id", "req_up1"],
+          ["x-ratelimit-remaining-requests", "0"],
+          ["set-cookie", "a=b"],
+          ["server", "golden"]
+        ],
+        "chunks": ["{\"error\":{\"code\":null,\"message\":\"Overloaded\",\"status\":\"OVERLOADED_ERROR\"}}"],
+        "end": "clean"
+      }
+    }
+  ],
+  "response": {
+    "status": 529,
+    "headers": [["retry-after", "7"], ["content-type", "application/json"], ["x-request-id", "<gen:0:hex32>"]],
+    "body": "{\"error\":{\"message\":\"Overloaded\"}}"
+  },
+  "call": null,
+  "held": null,
+  "outcome": null,
+  "charged": null
+}

@@ -1,0 +1,107 @@
+{
+  "id": "openai_compatible_responses/responses/hosted/customer-responses-stream-terminal-charged-once-at-flat-rates.2",
+  "python": "2a92e11563d11b9b06efae61feec25b6f2d7952135634e6a6e00c29a9b7154d8",
+  "now": 1797336000,
+  "env": {
+    "FORGEBENCH_GATEWAY_MODELS": "{\"public-alias\": \"openai_compatible_responses/team/private\"}",
+    "FORGEBENCH_GATEWAY_TOKEN": "golden-gateway-token",
+    "OPENAI_COMPATIBLE_API_KEY": "golden-key-openai-compatible",
+    "OPENAI_COMPATIBLE_HOST": "models.golden.example"
+  },
+  "accounting": "policy",
+  "policy": {
+    "version": 1,
+    "key_db": "${STATE}/keys.db",
+    "budget_db": "${STATE}/spend.db",
+    "client_budgets": {"client-a": {"daily": 1000000000000000}},
+    "model_prices": {
+      "openai_compatible_responses": {
+        "team/private": {"text": {"input_per_token": 3, "output_per_token": 15}, "embeddings_input_per_token": 2}
+      }
+    }
+  },
+  "clients": [{"key": "golden-client-key", "client": "client-a", "models": ["public-alias"], "operations": null}],
+  "request": {
+    "method": "POST",
+    "path": "/v1/responses",
+    "headers": [["content-type", "application/json"], ["authorization", "Bearer golden-client-key"]],
+    "body": "{\"model\":\"public-alias\",\"input\":\"hello\",\"store\":false,\"max_output_tokens\":20,\"stream\":true}"
+  },
+  "provider": [
+    {
+      "expect": {
+        "method": "POST",
+        "url": "https://models.golden.example/v1/responses",
+        "headers": [
+          ["accept-encoding", "gzip, deflate"],
+          ["user-agent", "python-httpx/0.28.1"],
+          ["authorization", "Bearer golden-key-openai-compatible"],
+          ["content-type", "application/json"],
+          ["accept", "text/event-stream"]
+        ],
+        "body": "{\"model\":\"team/private\",\"input\":\"hello\",\"store\":false,\"max_output_tokens\":20,\"stream\":true}"
+      },
+      "reply": {
+        "status": 200,
+        "headers": [
+          ["content-type", "text/event-stream; charset=utf-8"],
+          ["x-litellm-response-cost", "999"],
+          ["x-private", "golden-key-openai-compatible"]
+        ],
+        "chunks": [
+          ": synthetic-operator-key\r\n\r\nevent: response.created\ndata: {\"type\": \"response.created\", \"model\": \"team/private\", \"response\": {\"object\": \"response\", \"model\": \"team/private\", \"id\": \"resp_123\", \"status\": \"in_progress\", \"output\": [], \"usage\": null}}\n\n",
+          {
+            "base64": "ZXZlbnQ6IHJlc3BvbnNlLm91dHB1dF90ZXh0LmRlbHRhCmRhdGE6IHsidHlwZSI6ICJyZXNwb25zZS5vdXRwdXRfdGV4dC5kZWx0YSIsICJtb2RlbCI6ICJ0ZWFtL3ByaXZhdGUiLCAiZGVsdGEiOiAiSMM="
+          },
+          {"base64": "qWxsbyJ9CgpldmVudDog"},
+          "response.incomplete\ndata: {\"type\": \"response.incomplete\", \"model\": \"team/private\", \"response\": {\"object\": \"response\", \"model\": \"team/private\", \"id\": \"resp_123\", \"status\": \"incomplete\", \"output\": [], \"usage\": {\"input_tokens\": 8, \"output_tokens\": 4, \"total_tokens\": 12, \"input_tokens_details\": {\"cached_tokens\": 5}, \"output_tokens_details\": {\"reasoning_tokens\": 1}}, \"incomplete_details\": {\"reason\": \"max_output_tokens\"}}}\n\n",
+          "data: [DONE]\n\n"
+        ],
+        "end": "clean"
+      }
+    }
+  ],
+  "response": {
+    "status": 200,
+    "headers": [["content-type", "text/event-stream; charset=utf-8"], ["x-request-id", "<gen:0:hex32>"]],
+    "writes": [
+      "event: response.created\ndata: {\"type\":\"response.created\",\"model\":\"public-alias\",\"response\":{\"object\":\"response\",\"model\":\"public-alias\",\"id\":\"resp_123\",\"status\":\"in_progress\",\"output\":[],\"usage\":null}}\n\n",
+      "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"model\":\"public-alias\",\"delta\":\"Héllo\"}\n\n",
+      "event: response.incomplete\ndata: {\"type\":\"response.incomplete\",\"model\":\"public-alias\",\"response\":{\"object\":\"response\",\"model\":\"public-alias\",\"id\":\"resp_123\",\"status\":\"incomplete\",\"output\":[],\"usage\":{\"input_tokens\":8,\"output_tokens\":4,\"total_tokens\":12,\"input_tokens_details\":{\"cached_tokens\":5},\"output_tokens_details\":{\"reasoning_tokens\":1}},\"incomplete_details\":{\"reason\":\"max_output_tokens\"}}}\n\ndata: [DONE]\n\n"
+    ],
+    "end": "clean"
+  },
+  "call": {
+    "op": "responses",
+    "alias": "public-alias",
+    "family": "openai_compatible_responses",
+    "upstream_model": "team/private",
+    "stream": true,
+    "prompt_tokens": 2,
+    "completion_tokens": 16,
+    "bound": {"text": 41, "unbounded": false, "cache_writes": false, "has_media": false},
+    "requested_output": 20,
+    "python": {"max_output_tokens": 20, "prompt_bound": {"text": 41}}
+  },
+  "held": 246,
+  "outcome": {
+    "state": "incomplete",
+    "status": 200,
+    "proof": {"final": {"prompt": 8, "completion": 4}},
+    "python": {
+      "state": "incomplete",
+      "usage": {
+        "prompt_tokens": 8,
+        "completion_tokens": 4,
+        "total_tokens": 12,
+        "cache_read_input_tokens": 5,
+        "prompt_tokens_details": {"cached_tokens": 5},
+        "completion_tokens_details": {"reasoning_tokens": 1}
+      },
+      "status": 200,
+      "usage_final": true
+    }
+  },
+  "charged": 84,
+  "note": "tests/test_customer_responses.py::test_stream_terminal_charged_once_at_flat_rates"
+}

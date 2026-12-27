@@ -1,0 +1,86 @@
+{
+  "id": "openai/responses/hosted/standalone-responses-function-output-sdk-forwards-prompt-cache-key.2",
+  "python": "2a92e11563d11b9b06efae61feec25b6f2d7952135634e6a6e00c29a9b7154d8",
+  "now": 1797336000,
+  "env": {
+    "FORGEBENCH_GATEWAY_MODELS": "{\"public-alias\": \"openai/gpt-4o-mini\"}",
+    "FORGEBENCH_GATEWAY_TOKEN": "golden-gateway-token",
+    "OPENAI_API_KEY": "golden-key-openai"
+  },
+  "accounting": "policy",
+  "policy": {
+    "version": 1,
+    "key_db": "${STATE}/keys.db",
+    "budget_db": "${STATE}/spend.db",
+    "client_budgets": {"client-a": {"daily": 1000000000000000}},
+    "model_prices": {
+      "openai": {
+        "gpt-4o-mini": {
+          "text": {"input_per_token": 3, "output_per_token": 15},
+          "embeddings_input_per_token": 2,
+          "speech_per_character": 7
+        }
+      }
+    }
+  },
+  "clients": [{"key": "golden-client-key", "client": "client-a", "models": ["public-alias"], "operations": null}],
+  "request": {
+    "method": "POST",
+    "path": "/v1/responses",
+    "headers": [["content-type", "application/json"], ["authorization", "Bearer golden-client-key"]],
+    "body": "{\"input\":\"Hello\",\"model\":\"public-alias\",\"prompt_cache_key\":\"session-1\",\"store\":false,\"stream\":true}"
+  },
+  "provider": [
+    {
+      "expect": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/responses",
+        "headers": [
+          ["accept-encoding", "gzip, deflate"],
+          ["user-agent", "python-httpx/0.28.1"],
+          ["authorization", "Bearer golden-key-openai"],
+          ["content-type", "application/json"],
+          ["accept", "text/event-stream"]
+        ],
+        "body": "{\"input\":\"Hello\",\"model\":\"gpt-4o-mini\",\"prompt_cache_key\":\"session-1\",\"store\":false,\"stream\":true}"
+      },
+      "reply": {
+        "status": 200,
+        "headers": [["content-type", "text/event-stream"]],
+        "chunks": [
+          "data: {\"type\": \"response.completed\", \"response\": {\"object\": \"response\", \"model\": \"gpt-4o-mini\", \"status\": \"completed\"}}\n\n"
+        ],
+        "end": "clean"
+      }
+    }
+  ],
+  "response": {
+    "status": 200,
+    "headers": [["content-type", "text/event-stream; charset=utf-8"], ["x-request-id", "<gen:0:hex32>"]],
+    "writes": [
+      "data: {\"type\":\"response.completed\",\"response\":{\"object\":\"response\",\"model\":\"public-alias\",\"status\":\"completed\"}}\n\n"
+    ],
+    "end": "clean"
+  },
+  "call": {
+    "op": "responses",
+    "alias": "public-alias",
+    "family": "openai",
+    "upstream_model": "gpt-4o-mini",
+    "stream": true,
+    "prompt_tokens": 2,
+    "completion_tokens": 16,
+    "bound": {"text": 41, "unbounded": false, "cache_writes": false, "has_media": false},
+    "requested_output": null,
+    "python": {"max_output_tokens": null, "prompt_bound": {"text": 41}}
+  },
+  "held": 246,
+  "outcome": {
+    "state": "complete",
+    "status": 200,
+    "proof": "unknown",
+    "python": {"state": "complete", "status": 200}
+  },
+  "charged": null,
+  "note": "tests/test_standalone_responses_function_output.py::test_sdk_forwards_prompt_cache_key"
+}

@@ -1,0 +1,43 @@
+# Intended differences from Python. Source: PORT_MAP.md section 5, "Recommended" column.
+# Every other difference fails. See README.md for the fields.
+
+[[ruling]]
+id = "connect-failure-is-free"
+source = "PORT_MAP.md section 5, checks 9.4 and 9.5"
+reason = "No byte left the gateway, and the native client can prove it, so the hold is released."
+cases = ["*/error/connect*", "*/retry/connect-off", "*/replicas/both-refuse*"]
+when = { accounting = "policy", "outcome.proof" = "unknown" }
+expect = { "outcome.proof" = "unsent", charged = "0" }
+
+[[ruling]]
+id = "connect-failure-is-free-unpriced"
+source = "PORT_MAP.md section 5, checks 9.4 and 9.5"
+reason = "The same rule for calls that have no price."
+cases = ["*/error/connect*"]
+when = { accounting = "hooks", "outcome.proof" = "unknown" }
+expect = { "outcome.proof" = "unsent" }
+
+[[ruling]]
+id = "duplicate-keys"
+source = "PORT_MAP.md section 5, check 3.3"
+reason = "Raw forwarding is only safe if both sides read the same value. The parser refuses, so the text of the message may differ too."
+cases = ["*/body/duplicate"]
+expect = { "response.status" = "400", "provider.count" = "0", "attempts.count" = "0" }
+ignore = ["response.*", "provider*", "attempts*", "call*", "outcome*", "held", "charged"]
+
+[[ruling]]
+id = "deep-nesting"
+source = "PORT_MAP.md section 5, check 3.5"
+reason = "JSON deeper than 512 levels is refused while parsing, before any other check."
+cases = ["*/body/deep"]
+expect = { "response.status" = "400", "attempts.count" = "0" }
+ignore = ["response.*", "provider*", "attempts*", "call*", "outcome*", "held", "charged"]
+
+[[ruling]]
+id = "refuse-before-admission"
+source = "PORT_MAP.md section 5, \"a request that a translated provider can't serve\""
+reason = "Nothing is held and no minute request is used up when the adapter refuses the request."
+cases = ["*"]
+when = { "outcome.proof" = "unsent", "provider.count" = "0" }
+expect = { "attempts.count" = "0" }
+ignore = ["attempts*", "call*", "outcome*", "held", "charged"]

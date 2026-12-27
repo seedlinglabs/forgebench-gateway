@@ -1,0 +1,66 @@
+{
+  "id": "jina_ai/rerank/error/500-html",
+  "python": "2a92e11563d11b9b06efae61feec25b6f2d7952135634e6a6e00c29a9b7154d8",
+  "now": 1797336000,
+  "env": {
+    "FORGEBENCH_GATEWAY_MODELS": "{\"public-alias\": \"jina_ai/jina-reranker-v2-base-multilingual\"}",
+    "FORGEBENCH_GATEWAY_TOKEN": "golden-gateway-token",
+    "JINA_AI_API_KEY": "golden-key-jina-ai"
+  },
+  "accounting": "hooks",
+  "policy": null,
+  "clients": [],
+  "request": {
+    "method": "POST",
+    "path": "/v1/rerank",
+    "headers": [["content-type", "application/json"], ["authorization", "Bearer golden-gateway-token"]],
+    "body": "{\"model\":\"public-alias\",\"query\":\"greeting\",\"documents\":[\"hello\",\"goodbye\"]}"
+  },
+  "provider": [
+    {
+      "expect": {
+        "method": "POST",
+        "url": "https://api.jina.ai/v1/rerank",
+        "headers": [
+          ["accept", "*/*"],
+          ["accept-encoding", "gzip, deflate"],
+          ["user-agent", "python-httpx/0.28.1"],
+          ["authorization", "Bearer golden-key-jina-ai"],
+          ["content-type", "application/json"]
+        ],
+        "body": "{\"model\": \"jina-reranker-v2-base-multilingual\", \"query\": \"greeting\", \"documents\": [\"hello\", \"goodbye\"]}"
+      },
+      "reply": {
+        "status": 502,
+        "headers": [
+          ["content-type", "text/html"],
+          ["retry-after", "7"],
+          ["x-request-id", "req_up1"],
+          ["request-id", "req_up1"],
+          ["x-ratelimit-remaining-requests", "0"],
+          ["set-cookie", "a=b"],
+          ["server", "golden"]
+        ],
+        "chunks": ["<html><body>Bad gateway</body></html>"],
+        "end": "clean"
+      }
+    }
+  ],
+  "response": {
+    "status": 502,
+    "headers": [["retry-after", "7"], ["content-type", "application/json"], ["x-request-id", "<gen:0:hex32>"]],
+    "body": "{\"error\":{\"message\":\"<html><body>Bad gateway</body></html>\"}}"
+  },
+  "call": {
+    "op": "rerank",
+    "alias": "public-alias",
+    "family": "jina_ai",
+    "upstream_model": "jina-reranker-v2-base-multilingual",
+    "stream": false,
+    "units": ["tokens", "6"],
+    "python": {"n_documents": 2}
+  },
+  "held": null,
+  "outcome": {"state": "failed", "status": 502, "proof": "unknown", "python": {"state": "failed", "status": 502}},
+  "charged": null
+}

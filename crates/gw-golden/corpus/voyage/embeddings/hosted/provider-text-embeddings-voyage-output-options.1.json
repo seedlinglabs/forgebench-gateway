@@ -1,0 +1,74 @@
+{
+  "id": "voyage/embeddings/hosted/provider-text-embeddings-voyage-output-options.1",
+  "python": "2a92e11563d11b9b06efae61feec25b6f2d7952135634e6a6e00c29a9b7154d8",
+  "now": 1797336000,
+  "env": {
+    "FORGEBENCH_GATEWAY_MODELS": "{\"public-alias\": \"voyage/resolved\"}",
+    "FORGEBENCH_GATEWAY_TOKEN": "golden-gateway-token",
+    "VOYAGE_API_KEY": "golden-key-voyage"
+  },
+  "accounting": "policy",
+  "policy": {
+    "version": 1,
+    "key_db": "${STATE}/keys.db",
+    "budget_db": "${STATE}/spend.db",
+    "client_budgets": {"client-a": {"daily": 1000000000000000}},
+    "model_prices": {
+      "voyage": {
+        "resolved": {"text": {"input_per_token": 3, "output_per_token": 15}, "embeddings_input_per_token": 2}
+      }
+    }
+  },
+  "clients": [{"key": "golden-client-key", "client": "client-a", "models": ["public-alias"], "operations": null}],
+  "request": {
+    "method": "POST",
+    "path": "/v1/embeddings",
+    "headers": [["content-type", "application/json"], ["authorization", "Bearer golden-client-key"]],
+    "body": "{\"model\":\"public-alias\",\"input\":\"café\",\"output_dimension\":256,\"output_dtype\":\"float\",\"encoding_format\":\"float\"}"
+  },
+  "provider": [
+    {
+      "expect": {
+        "method": "POST",
+        "url": "https://api.voyageai.com/v1/embeddings",
+        "headers": [
+          ["accept", "*/*"],
+          ["accept-encoding", "gzip, deflate"],
+          ["user-agent", "python-httpx/0.28.1"],
+          ["authorization", "Bearer golden-key-voyage"],
+          ["content-type", "application/json"]
+        ],
+        "body": "{\"model\": \"resolved\", \"output_dimension\": 256, \"output_dtype\": \"float\", \"input\": \"café\", \"encoding_format\": \"float\"}"
+      },
+      "reply": {
+        "status": 200,
+        "headers": [["content-type", "application/json"]],
+        "chunks": ["{\"data\":[{\"index\":0,\"embedding\":[0.25]}],\"usage\":{\"total_tokens\":2}}"],
+        "end": "clean"
+      }
+    }
+  ],
+  "response": {
+    "status": 200,
+    "headers": [["content-type", "application/json"], ["x-request-id", "<gen:0:hex32>"]],
+    "body": "{\"object\":\"list\",\"model\":\"public-alias\",\"data\":[{\"object\":\"embedding\",\"index\":0,\"embedding\":[0.25]}],\"usage\":{\"prompt_tokens\":2,\"total_tokens\":2}}"
+  },
+  "call": {
+    "op": "embeddings",
+    "alias": "public-alias",
+    "family": "voyage",
+    "upstream_model": "resolved",
+    "stream": false,
+    "units": ["tokens", "1"],
+    "python": {"n_documents": null}
+  },
+  "held": 2,
+  "outcome": {
+    "state": "complete",
+    "status": 200,
+    "proof": {"final": {"prompt": 2, "completion": 0}},
+    "python": {"state": "complete", "status": 200, "actual_quantity": "2", "prompt_tokens": 2, "total_tokens": 2}
+  },
+  "charged": 4,
+  "note": "tests/test_provider_text_embeddings.py::test_voyage_output_options"
+}

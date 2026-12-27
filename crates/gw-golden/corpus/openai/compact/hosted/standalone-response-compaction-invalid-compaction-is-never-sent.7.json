@@ -1,0 +1,55 @@
+{
+  "id": "openai/compact/hosted/standalone-response-compaction-invalid-compaction-is-never-sent.7",
+  "python": "2a92e11563d11b9b06efae61feec25b6f2d7952135634e6a6e00c29a9b7154d8",
+  "now": 1797336000,
+  "env": {
+    "FORGEBENCH_GATEWAY_MODELS": "{\"public-alias\": \"openai/gpt-4o-mini\"}",
+    "FORGEBENCH_GATEWAY_TOKEN": "golden-gateway-token",
+    "OPENAI_API_KEY": "golden-key-openai"
+  },
+  "accounting": "policy",
+  "policy": {
+    "version": 1,
+    "key_db": "${STATE}/keys.db",
+    "budget_db": "${STATE}/spend.db",
+    "client_budgets": {"client-a": {"daily": 1000000000000000}},
+    "model_prices": {
+      "openai": {
+        "gpt-4o-mini": {
+          "text": {"input_per_token": 3, "output_per_token": 15},
+          "embeddings_input_per_token": 2,
+          "speech_per_character": 7
+        }
+      }
+    }
+  },
+  "clients": [
+    {
+      "key": "golden-client-key",
+      "client": "client-a",
+      "models": ["public-alias"],
+      "operations": ["/v1/responses/compact"]
+    }
+  ],
+  "request": {
+    "method": "POST",
+    "path": "/v1/responses/compact",
+    "headers": [["content-type", "application/json"], ["authorization", "Bearer golden-client-key"]],
+    "body": "{\"model\":\"public-alias\",\"instructions\":\"Keep names.\",\"input\":[{\"type\":\"compaction\",\"id\":\"foreign_id\",\"encrypted_content\":\"gAAAAABZm9yZ2ViZW5jaC1vcGFxdWUZm9yZ2ViZW5jaC1vcGFxdWUZm9yZ2ViZW5jaC1vcGFxdWUZm9yZ2ViZW5jaC1vcGFxdWUZm9yZ2ViZW5jaC1vcGFxdWUZm9yZ2ViZW5jaC1vcGFxdWUZm9yZ2ViZW5jaC1vcGFxdWUZm9yZ2ViZW5jaC1vcGFxdWU==\"}]}"
+  },
+  "provider": [],
+  "response": {
+    "status": 400,
+    "headers": [
+      ["content-type", "application/json"],
+      ["x-request-id", "<gen:0:hex32>"],
+      ["x-should-retry", "false"]
+    ],
+    "body": "{\"error\":{\"message\":\"Unsupported OpenAI compaction request\"}}"
+  },
+  "call": null,
+  "held": null,
+  "outcome": null,
+  "charged": null,
+  "note": "tests/test_standalone_response_compaction.py::test_invalid_compaction_is_never_sent"
+}

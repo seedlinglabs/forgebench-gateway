@@ -1,0 +1,82 @@
+{
+  "id": "anthropic/messages/hosted/standalone-deployment-state-messages-references-require-a-fixed-target.10",
+  "python": "2a92e11563d11b9b06efae61feec25b6f2d7952135634e6a6e00c29a9b7154d8",
+  "now": 1797336000,
+  "env": {
+    "FORGEBENCH_GATEWAY_MODELS": "{\"public-alias\": \"anthropic/claude-opus-4-8\"}",
+    "FORGEBENCH_GATEWAY_TOKEN": "golden-gateway-token",
+    "ANTHROPIC_API_KEY": "golden-key-anthropic"
+  },
+  "accounting": "policy",
+  "policy": {
+    "version": 1,
+    "key_db": "${STATE}/keys.db",
+    "budget_db": "${STATE}/spend.db",
+    "client_budgets": {"client-a": {"daily": 1000000000000000}},
+    "model_prices": {
+      "anthropic": {
+        "claude-opus-4-8": {"text": {"input_per_token": 3, "output_per_token": 15}, "embeddings_input_per_token": 2}
+      }
+    }
+  },
+  "clients": [{"key": "golden-client-key", "client": "client-a", "models": ["public-alias"], "operations": null}],
+  "request": {
+    "method": "POST",
+    "path": "/v1/messages",
+    "headers": [["content-type", "application/json"], ["authorization", "Bearer golden-client-key"]],
+    "body": "{\"model\":\"public-alias\",\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"hi\"}]}],\"container\":{\"id\":\"cont_private\"},\"max_tokens\":10}"
+  },
+  "provider": [
+    {
+      "expect": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "headers": [
+          ["accept", "*/*"],
+          ["accept-encoding", "gzip, deflate"],
+          ["user-agent", "python-httpx/0.28.1"],
+          ["anthropic-version", "2023-06-01"],
+          ["content-type", "application/json"],
+          ["x-api-key", "golden-key-anthropic"]
+        ],
+        "body": "{\"model\":\"claude-opus-4-8\",\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"hi\"}]}],\"container\":{\"id\":\"cont_private\"},\"max_tokens\":10}"
+      },
+      "reply": {
+        "status": 200,
+        "headers": [["content-type", "application/json"]],
+        "chunks": ["{\"id\":\"msg_1\",\"status\":\"completed\",\"input_tokens\":1}"],
+        "end": "clean"
+      }
+    }
+  ],
+  "response": {
+    "status": 200,
+    "headers": [
+      ["content-type", "application/json"],
+      ["x-request-id", "<gen:0:hex32>"],
+      ["request-id", "<gen:0:hex32>"]
+    ],
+    "body": "{\"id\":\"msg_1\",\"status\":\"completed\",\"input_tokens\":1}"
+  },
+  "call": {
+    "op": "messages",
+    "alias": "public-alias",
+    "family": "anthropic",
+    "upstream_model": "claude-opus-4-8",
+    "stream": false,
+    "prompt_tokens": 1,
+    "completion_tokens": 10,
+    "bound": {"text": 38, "unbounded": false, "cache_writes": false, "has_media": false},
+    "requested_output": 10,
+    "python": {"max_output_tokens": 10, "prompt_bound": {"text": 38}}
+  },
+  "held": 153,
+  "outcome": {
+    "state": "complete",
+    "status": 200,
+    "proof": "unknown",
+    "python": {"state": "complete", "status": 200}
+  },
+  "charged": null,
+  "note": "tests/test_standalone_deployment_state.py::test_messages_references_require_a_fixed_target"
+}

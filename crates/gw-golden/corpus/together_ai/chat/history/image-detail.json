@@ -1,0 +1,29 @@
+{
+  "id": "together_ai/chat/history/image-detail",
+  "python": "2a92e11563d11b9b06efae61feec25b6f2d7952135634e6a6e00c29a9b7154d8",
+  "now": 1797336000,
+  "env": {
+    "FORGEBENCH_GATEWAY_MODELS": "{\"public-alias\": \"together_ai/meta-llama/Llama-3.3-70B-Instruct-Turbo\"}",
+    "FORGEBENCH_GATEWAY_TOKEN": "golden-gateway-token",
+    "TOGETHER_AI_API_KEY": "golden-key-together-ai"
+  },
+  "accounting": "hooks",
+  "policy": null,
+  "clients": [],
+  "request": {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "headers": [["content-type", "application/json"], ["authorization", "Bearer golden-gateway-token"]],
+    "body": "{\"model\":\"public-alias\",\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"What is this?\"},{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==\",\"detail\":\"low\"}}]}]}"
+  },
+  "provider": [],
+  "response": {
+    "status": 400,
+    "headers": [["content-type", "application/json"], ["x-request-id", "<gen:0:hex32>"]],
+    "body": "{\"error\":{\"message\":\"Unsupported chat parameters for this model\",\"type\":\"invalid_request_error\",\"param\":null,\"code\":null},\"detail\":\"Unsupported chat parameters for this model\"}"
+  },
+  "call": null,
+  "held": null,
+  "outcome": null,
+  "charged": null
+}

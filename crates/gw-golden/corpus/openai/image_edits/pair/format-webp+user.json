@@ -1,0 +1,79 @@
+{
+  "id": "openai/image_edits/pair/format-webp+user",
+  "python": "2a92e11563d11b9b06efae61feec25b6f2d7952135634e6a6e00c29a9b7154d8",
+  "now": 1797336000,
+  "env": {
+    "FORGEBENCH_GATEWAY_MODELS": "{\"public-alias\": \"openai/gpt-image-1\"}",
+    "FORGEBENCH_GATEWAY_TOKEN": "golden-gateway-token",
+    "OPENAI_API_KEY": "golden-key-openai"
+  },
+  "accounting": "hooks",
+  "policy": null,
+  "clients": [],
+  "request": {
+    "method": "POST",
+    "path": "/v1/images/edits",
+    "headers": [
+      ["content-type", "multipart/form-data; boundary=golden-boundary"],
+      ["authorization", "Bearer golden-gateway-token"]
+    ],
+    "body": {
+      "base64": "LS1nb2xkZW4tYm91bmRhcnkNCmNvbnRlbnQtZGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0ibW9kZWwiDQoNCnB1YmxpYy1hbGlhcw0KLS1nb2xkZW4tYm91bmRhcnkNCmNvbnRlbnQtZGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0icHJvbXB0Ig0KDQpNYWtlIGl0IGJsdWUNCi0tZ29sZGVuLWJvdW5kYXJ5DQpjb250ZW50LWRpc3Bvc2l0aW9uOiBmb3JtLWRhdGE7IG5hbWU9ImltYWdlIjsgZmlsZW5hbWU9ImluLnBuZyINCmNvbnRlbnQtdHlwZTogaW1hZ2UvcG5nDQoNColQTkcNChoKAAAADUlIRFIAAAABAAAAAQgGAAAAHxXEiQAAAA1JREFUeNpjZPjPUA8AA4YBgFo0fWsAAAAASUVORK5CYIINCi0tZ29sZGVuLWJvdW5kYXJ5DQpjb250ZW50LWRpc3Bvc2l0aW9uOiBmb3JtLWRhdGE7IG5hbWU9Im91dHB1dF9mb3JtYXQiDQoNCndlYnANCi0tZ29sZGVuLWJvdW5kYXJ5DQpjb250ZW50LWRpc3Bvc2l0aW9uOiBmb3JtLWRhdGE7IG5hbWU9Im91dHB1dF9jb21wcmVzc2lvbiINCg0KODANCi0tZ29sZGVuLWJvdW5kYXJ5DQpjb250ZW50LWRpc3Bvc2l0aW9uOiBmb3JtLWRhdGE7IG5hbWU9InVzZXIiDQoNCnUxDQotLWdvbGRlbi1ib3VuZGFyeS0tDQo="
+    }
+  },
+  "provider": [
+    {
+      "expect": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/images/edits",
+        "headers": [
+          ["accept", "*/*"],
+          ["accept-encoding", "gzip, deflate"],
+          ["user-agent", "python-httpx/0.28.1"],
+          ["authorization", "Bearer golden-key-openai"],
+          ["content-type", "multipart/form-data; boundary=golden-boundary"]
+        ],
+        "body": {
+          "base64": "LS1nb2xkZW4tYm91bmRhcnkNCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0ibW9kZWwiDQoNCmdwdC1pbWFnZS0xDQotLWdvbGRlbi1ib3VuZGFyeQ0KQ29udGVudC1EaXNwb3NpdGlvbjogZm9ybS1kYXRhOyBuYW1lPSJwcm9tcHQiDQoNCk1ha2UgaXQgYmx1ZQ0KLS1nb2xkZW4tYm91bmRhcnkNCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0ib3V0cHV0X2Zvcm1hdCINCg0Kd2VicA0KLS1nb2xkZW4tYm91bmRhcnkNCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0ib3V0cHV0X2NvbXByZXNzaW9uIg0KDQo4MA0KLS1nb2xkZW4tYm91bmRhcnkNCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0idXNlciINCg0KdTENCi0tZ29sZGVuLWJvdW5kYXJ5DQpDb250ZW50LURpc3Bvc2l0aW9uOiBmb3JtLWRhdGE7IG5hbWU9ImltYWdlW10iOyBmaWxlbmFtZT0iaW4ucG5nIg0KQ29udGVudC1UeXBlOiBpbWFnZS9wbmcNCg0KiVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg0KLS1nb2xkZW4tYm91bmRhcnktLQ0K"
+        }
+      },
+      "reply": {
+        "status": 200,
+        "headers": [["content-type", "application/json"]],
+        "chunks": [
+          "{\"created\":1700000000,\"data\":[{\"b64_json\":\"aGVsbG8=\"}],\"usage\":{\"input_tokens\":5,\"output_tokens\":9,\"total_tokens\":14,\"input_tokens_details\":{\"text_tokens\":5,\"image_tokens\":0}}}"
+        ],
+        "end": "clean"
+      }
+    }
+  ],
+  "response": {
+    "status": 200,
+    "headers": [["content-type", "application/json"], ["x-request-id", "<gen:0:hex32>"]],
+    "body": "{\"created\":1700000000,\"data\":[{\"b64_json\":\"aGVsbG8=\"}],\"usage\":{\"input_tokens\":5,\"output_tokens\":9,\"total_tokens\":14,\"input_tokens_details\":{\"text_tokens\":5,\"image_tokens\":0}},\"model\":\"public-alias\"}"
+  },
+  "call": {
+    "op": "image_edits",
+    "alias": "public-alias",
+    "family": "openai",
+    "upstream_model": "gpt-image-1",
+    "stream": false,
+    "units": ["images", "1"],
+    "python": {"n_documents": null}
+  },
+  "held": null,
+  "outcome": {
+    "state": "complete",
+    "status": 200,
+    "proof": "unknown",
+    "python": {
+      "state": "complete",
+      "status": 200,
+      "actual_quantity": "1",
+      "prompt_tokens": 5,
+      "completion_tokens": 9,
+      "total_tokens": 14
+    }
+  },
+  "charged": null
+}

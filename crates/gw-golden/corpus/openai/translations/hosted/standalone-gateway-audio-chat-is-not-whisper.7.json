@@ -1,0 +1,33 @@
+{
+  "id": "openai/translations/hosted/standalone-gateway-audio-chat-is-not-whisper.7",
+  "python": "2a92e11563d11b9b06efae61feec25b6f2d7952135634e6a6e00c29a9b7154d8",
+  "now": 1797336000,
+  "env": {
+    "FORGEBENCH_GATEWAY_MODELS": "{\"public-alias\": \"openai/gpt-audio-mini\"}",
+    "FORGEBENCH_GATEWAY_TOKEN": "golden-gateway-token",
+    "OPENAI_API_KEY": "golden-key-openai"
+  },
+  "accounting": "hooks",
+  "policy": null,
+  "clients": [],
+  "request": {
+    "method": "POST",
+    "path": "/v1/audio/translations",
+    "headers": [
+      ["content-type", "multipart/form-data; boundary=golden-boundary"],
+      ["authorization", "Bearer golden-gateway-token"]
+    ],
+    "body": "--golden-boundary\r\ncontent-disposition: form-data; name=\"file\"; filename=\"clip.wav\"\r\ncontent-type: audio/wav\r\n\r\nwaveform\r\n--golden-boundary\r\ncontent-disposition: form-data; name=\"model\"\r\n\r\npublic-alias\r\n--golden-boundary--\r\n"
+  },
+  "provider": [],
+  "response": {
+    "status": 400,
+    "headers": [["content-type", "application/json"], ["x-request-id", "<gen:0:hex32>"]],
+    "body": "{\"error\":{\"message\":\"Cannot determine reservation units\"}}"
+  },
+  "call": null,
+  "held": null,
+  "outcome": null,
+  "charged": null,
+  "note": "tests/test_standalone_gateway.py::test_audio_chat_is_not_whisper"
+}

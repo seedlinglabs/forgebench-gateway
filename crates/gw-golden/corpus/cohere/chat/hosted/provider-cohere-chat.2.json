@@ -1,0 +1,90 @@
+{
+  "id": "cohere/chat/hosted/provider-cohere-chat.2",
+  "python": "2a92e11563d11b9b06efae61feec25b6f2d7952135634e6a6e00c29a9b7154d8",
+  "now": 1797336000,
+  "env": {
+    "FORGEBENCH_GATEWAY_MODELS": "{\"public-alias\": \"cohere/command-r-plus-08-2024\"}",
+    "FORGEBENCH_GATEWAY_TOKEN": "golden-gateway-token",
+    "COHERE_API_KEY": "golden-key-cohere"
+  },
+  "accounting": "policy",
+  "policy": {
+    "version": 1,
+    "key_db": "${STATE}/keys.db",
+    "budget_db": "${STATE}/spend.db",
+    "client_budgets": {"client-a": {"daily": 1000000000000000}},
+    "model_prices": {
+      "cohere": {
+        "command-r-plus-08-2024": {"text": {"input_per_token": 3, "output_per_token": 15}, "embeddings_input_per_token": 2}
+      }
+    }
+  },
+  "clients": [{"key": "golden-client-key", "client": "client-a", "models": ["public-alias"], "operations": null}],
+  "request": {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "headers": [["content-type", "application/json"], ["authorization", "Bearer golden-client-key"]],
+    "body": "{\"model\":\"public-alias\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"stream\":true,\"max_completion_tokens\":8,\"top_p\":0.7,\"stop\":\"end\",\"n\":1}"
+  },
+  "provider": [
+    {
+      "expect": {
+        "method": "POST",
+        "url": "https://api.cohere.com/v2/chat",
+        "headers": [
+          ["accept-encoding", "gzip, deflate"],
+          ["user-agent", "python-httpx/0.28.1"],
+          ["authorization", "Bearer golden-key-cohere"],
+          ["content-type", "application/json"],
+          ["accept", "text/event-stream"]
+        ],
+        "body": "{\"model\": \"command-r-plus-08-2024\", \"messages\": [{\"role\": \"user\", \"content\": \"hi\"}], \"stream\": true, \"p\": 0.7, \"max_tokens\": 8, \"stop_sequences\": [\"end\"]}"
+      },
+      "reply": {
+        "status": 200,
+        "headers": [["x-request-id", "abc"]],
+        "chunks": [
+          ": ping\r\n\r\nevent: message-st",
+          "art\r\ndata: {\"type\": \"message-start\", \"id\": \"reply\", \"delta\": {\"message\": {\"role\": \"assistant\"}}}\r\n\r\nevent: content-start\r\ndata: {\"type\": \"content-start\", \"delta\": {\"message\": {\"content\": {\"type\": \"text\", \"text\": \"hi\"}}}}\r\n\r\nevent: content-delta\r\n",
+          "data: {\"type\": \"content-delta\", \"delta\": {\"message\": {\"content\": {\"text\": \"!\"}}}}\r\n\r\nevent: content-end\r\ndata: {\"type\": \"content-end\"}\r\n\r\nevent: message-end\r\ndata: {\"type\": \"message-end\", \"delta\": {\"finish_reason\": \"MAX_TOKENS\", \"usage\": {\"tokens\": {\"input_tokens\": 4, \"output_tokens\": 2}, \"billed_units\": {\"input_tokens\": 1, \"output_tokens\": 1}}}}"
+        ],
+        "end": "clean"
+      }
+    }
+  ],
+  "response": {
+    "status": 200,
+    "headers": [["content-type", "text/event-stream; charset=utf-8"], ["x-request-id", "<gen:0:hex32>"]],
+    "writes": [
+      "data: {\"id\": \"reply\", \"model\": \"public-alias\", \"created\": 1797336000, \"object\": \"chat.completion.chunk\", \"choices\": [{\"index\": 0, \"delta\": {\"role\": \"assistant\"}, \"finish_reason\": null}]}\n\ndata: {\"id\": \"reply\", \"model\": \"public-alias\", \"created\": 1797336000, \"object\": \"chat.completion.chunk\", \"choices\": [{\"index\": 0, \"delta\": {\"content\": \"hi\"}, \"finish_reason\": null}]}\n\n",
+      "data: {\"id\": \"reply\", \"model\": \"public-alias\", \"created\": 1797336000, \"object\": \"chat.completion.chunk\", \"choices\": [{\"index\": 0, \"delta\": {\"content\": \"!\"}, \"finish_reason\": null}]}\n\n",
+      "data: {\"id\": \"reply\", \"model\": \"public-alias\", \"created\": 1797336000, \"object\": \"chat.completion.chunk\", \"choices\": [{\"index\": 0, \"delta\": {}, \"finish_reason\": \"length\"}]}\n\ndata: [DONE]\n\n"
+    ],
+    "end": "clean"
+  },
+  "call": {
+    "op": "chat",
+    "alias": "public-alias",
+    "family": "cohere",
+    "upstream_model": "command-r-plus-08-2024",
+    "stream": true,
+    "prompt_tokens": 1,
+    "completion_tokens": 8,
+    "bound": {"text": 38, "unbounded": false, "cache_writes": false, "has_media": false},
+    "requested_output": 8,
+    "python": {"max_output_tokens": 8, "prompt_bound": {"text": 38}}
+  },
+  "held": 123,
+  "outcome": {
+    "state": "complete",
+    "status": 200,
+    "proof": "unknown",
+    "python": {
+      "state": "complete",
+      "usage": {"prompt_tokens": 4, "completion_tokens": 2, "total_tokens": 6},
+      "status": 200
+    }
+  },
+  "charged": null,
+  "note": "tests/test_provider_cohere.py::test_chat"
+}

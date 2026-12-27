@@ -1,0 +1,57 @@
+{
+  "id": "bedrock/chat/hosted/hosted-bedrock-chat-schema-stays-off-native-transport.36",
+  "python": "2a92e11563d11b9b06efae61feec25b6f2d7952135634e6a6e00c29a9b7154d8",
+  "now": 1797336000,
+  "env": {
+    "FORGEBENCH_GATEWAY_MODELS": "{\"public-alias\": \"bedrock/amazon.nova-micro-v1:0\"}",
+    "FORGEBENCH_GATEWAY_TOKEN": "golden-gateway-token",
+    "BEDROCK_API_KEY": "golden-key-bedrock",
+    "BEDROCK_REGION": "us-east-1"
+  },
+  "accounting": "policy",
+  "policy": {
+    "version": 1,
+    "key_db": "${STATE}/keys.db",
+    "budget_db": "${STATE}/spend.db",
+    "client_budgets": {"client-a": {"daily": 1000000000000000}},
+    "model_prices": {
+      "bedrock": {
+        "amazon.nova-micro-v1:0": {"text": {"input_per_token": 3, "output_per_token": 15}, "embeddings_input_per_token": 2}
+      }
+    }
+  },
+  "clients": [{"key": "golden-client-key", "client": "client-a", "models": ["public-alias"], "operations": null}],
+  "request": {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "headers": [["content-type", "application/json"], ["authorization", "Bearer golden-client-key"]],
+    "body": "{\"model\":\"public-alias\",\"messages\":[{\"role\":\"user\",\"content\":\"hello\"}],\"max_tokens\":10,\"stream\":true,\"stream_options\":{\"include_usage\":true},\"response_format\":{\"type\":\"json_schema\",\"json_schema\":{\"name\":\"answer\",\"strict\":true,\"schema\":{\"type\":\"object\",\"properties\":{\"label\":{\"type\":\"string\"},\"count\":{\"type\":\"integer\"},\"score\":{\"type\":\"number\"},\"valid\":{\"type\":\"boolean\"}},\"required\":[\"label\",\"count\",\"score\",\"valid\"],\"additionalProperties\":false}}},\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\"}}],\"tool_choice\":\"auto\"}"
+  },
+  "provider": [],
+  "response": {
+    "status": 400,
+    "headers": [["content-type", "application/json"], ["x-request-id", "<gen:0:hex32>"]],
+    "body": "{\"error\":{\"message\":\"Invalid or unsupported Bedrock Converse request\"}}"
+  },
+  "call": {
+    "op": "chat",
+    "alias": "public-alias",
+    "family": "bedrock",
+    "upstream_model": "amazon.nova-micro-v1:0",
+    "stream": true,
+    "prompt_tokens": 87,
+    "completion_tokens": 10,
+    "bound": {"text": 1444, "unbounded": false, "cache_writes": false, "has_media": false},
+    "requested_output": 10,
+    "python": {"max_output_tokens": 10, "prompt_bound": {"text": 1444, "extra_text_tokens": 85}}
+  },
+  "held": 411,
+  "outcome": {
+    "state": "failed",
+    "status": 400,
+    "proof": "unsent",
+    "python": {"state": "failed", "status": 400, "unsent": true}
+  },
+  "charged": 0,
+  "note": "tests/test_hosted_bedrock_chat.py::BedrockEligibility::test_schema_stays_off_native_transport"
+}
