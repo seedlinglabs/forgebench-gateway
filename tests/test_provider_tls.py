@@ -23,6 +23,7 @@ class Edge:
         self.context = context
         self.connections = self.waiting = 0
         self.writers = {}
+        self.bodies = []
         self.gate = asyncio.Event()
         self.gate.set()
 
@@ -42,8 +43,8 @@ class Edge:
         self.writers[number] = writer
         try:
             while True:
-                await reader.readuntil(b"\r\n\r\n")
-                await reader.readexactly(2)
+                head = await reader.readuntil(b"\r\n\r\n")
+                self.bodies.append(await reader.readexactly(int(head.lower().split(b"content-length:")[1].split()[0])))
                 self.waiting += 1
                 await self.gate.wait()
                 self.waiting -= 1
@@ -126,6 +127,31 @@ class ProviderTLSTest(unittest.IsolatedAsyncioTestCase):
                 self.assertNotEqual(other, newest)
                 self.assertEqual(await edge.send(), other)
                 self.assertEqual(edge.connections, 5)
+
+    async def test_large_bodies_arrive_whole_in_bounded_writes(self):
+        import aiohttp
+        from forgebench_gateway.providers.aiohttp_transport import TLS_WRITE_BYTES
+
+        real, writes = aiohttp.http_writer.StreamWriter.write, []
+
+        async def record(writer, chunk, **options):
+            writes.append(len(chunk))
+            await real(writer, chunk, **options)
+
+        exact, more = TLS_WRITE_BYTES, 2 * TLS_WRITE_BYTES + 1
+        for context, size, expected in (
+            (self.server, exact, [exact]), (self.server, more, [exact, exact, 1]), (None, more, [more]),
+        ):
+            for alternates in ((), (("https://localhost/v1", {}),)):  # An alternate selects the traced path.
+                with self.subTest(tls=context is not None, size=size, traced=bool(alternates)):
+                    pools, body = self.pools(), os.urandom(size)
+                    async with Edge(context) as edge, pools.lifespan():
+                        with pools.bind(), patch.object(aiohttp.http_writer.StreamWriter, "write", record):
+                            writes.clear()
+                            url = f"{'https' if context else 'http'}://localhost:{edge.port}/v1"
+                            await transport.send(url, headers={}, content=body, timeout=20, alternates=alternates)
+                    self.assertEqual(edge.bodies, [body])
+                    self.assertEqual(writes, expected)
 
     async def test_an_expired_connection_is_not_used(self):
         with patch.object(transport, "KEEPALIVE_EXPIRY_S", 0.2):

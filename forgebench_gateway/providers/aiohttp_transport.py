@@ -57,7 +57,24 @@ def _trace_config():
     return config
 
 
-class _Payload(aiohttp.BytesPayload):
+# The TLS layer keeps a buffer as large as the largest write for the life of its connection.
+TLS_WRITE_BYTES = 128 * 1024
+
+
+class _Body(aiohttp.BytesPayload):
+    """Encrypt a large body in slices, so that an idle connection does not hold its size in memory."""
+
+    async def write_with_length(self, writer, content_length):
+        body, size = self._value, TLS_WRITE_BYTES
+        if len(body) > size and (transport := writer.transport) is not None and transport.get_extra_info("ssl_object"):
+            body = memoryview(body)[:content_length]
+            while len(body) > size:
+                await writer.write(body[:size], drain=False)
+                body = body[size:]
+        await writer.write(body[:content_length])
+
+
+class _Payload(_Body):
     """Report a complete send only after the writer accepts the entire request."""
 
     def __init__(self, request: httpx.Request):
@@ -342,7 +359,7 @@ class AiohttpTransport(httpx.AsyncBaseTransport):
     async def post(self, request: BufferedPost) -> httpx.Response:
         """Send a request whose caller owns the deadline, so only connecting needs timers."""
         response, stream = await self._exchange(
-            "POST", request.target, request.headers, aiohttp.BytesPayload(request.content),
+            "POST", request.target, request.headers, _Body(request.content),
             pool=request.connect, connect=request.connect,
         )
         if 200 <= response.status < 300 and "Content-Encoding" not in response.headers:
