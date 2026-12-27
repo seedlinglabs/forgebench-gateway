@@ -1,0 +1,34 @@
+[package]
+name = "gw-store-local"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.93"
+description = "Minute limits, replay and slots kept on one host"
+license = "LicenseRef-Proprietary"
+publish = false
+
+[dependencies]
+bytes = "1"
+getrandom = "0.3"
+gw-types = { path = "../gw-types" }
+rusqlite = { version = "0.37", features = ["bundled"] }
+rustix = { version = "1", features = ["process"] }
+sha2 = "0.10"
+tokio = { version = "1", features = ["sync"] }
+
+[dev-dependencies]
+serde_json = { version = "1", features = ["float_roundtrip"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
+
+# Not `cfg(loom)`: tokio reacts to that name and then fails to build.
+[target.'cfg(gw_loom)'.dependencies]
+loom = "0.7"
+
+[lints.rust]
+missing_docs = "warn"
+unsafe_code = "forbid"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(gw_loom)"] }
+
+# The differential tests run SQLite for hundreds of thousands of steps.
+[profile.dev.package."*"]
+opt-level = 2
