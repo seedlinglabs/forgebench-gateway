@@ -55,6 +55,8 @@ const CONTENT: [&str; 4] = ["text", "thinking", "redacted_thinking", "tool_use"]
 enum Keep {
     /// A string or null.
     Text,
+    /// Anything but a list or an object.
+    Scalar,
     /// As it is. For counters, citations and arguments, where no client looks for a call.
     Any,
     /// Only these members of an object.
@@ -63,11 +65,16 @@ enum Keep {
     Block,
     /// A list of content blocks.
     Blocks,
+    /// The delta of a content block.
+    Delta,
 }
-use Keep::{Any, Block, Blocks, Only, Text};
+use Keep::{Any, Block, Blocks, Delta, Only, Scalar, Text};
 
 /// The members of an object that a client may see. All others are left out: a new one could hold
 /// a call, and a client that ignores case would read `Name` over the checked `name`.
+///
+/// The same lists as Python's `providers/reply_members.py`, from Anthropic's API reference of
+/// December 2026. Left out on purpose: `incomplete_content`, which can hold unfinished calls.
 type Known = &'static [(&'static str, Keep)];
 
 const MESSAGE: Known = &[
@@ -76,23 +83,17 @@ const MESSAGE: Known = &[
     ("role", Text),
     ("model", Text),
     ("content", Blocks),
+    ("diagnostics", Any),
     ("stop_reason", Text),
     ("stop_sequence", Text),
     ("stop_details", Any),
-    ("usage", Any),
     ("container", Any),
+    ("usage", Any),
     ("context_management", Any),
+    ("input_transformations", Any),
 ];
 const STOP: Known =
     &[("stop_reason", Text), ("stop_sequence", Text), ("stop_details", Any), ("container", Any)];
-const DELTA: Known = &[
-    ("type", Text),
-    ("text", Text),
-    ("citation", Any),
-    ("thinking", Text),
-    ("signature", Text),
-    ("partial_json", Text),
-];
 
 /// The members of a content block of this kind.
 fn block_members(kind: &str) -> Known {
@@ -100,10 +101,30 @@ fn block_members(kind: &str) -> Known {
         "text" => &[("type", Text), ("text", Text), ("citations", Any)],
         "thinking" => &[("type", Text), ("thinking", Text), ("signature", Text)],
         "redacted_thinking" => &[("type", Text), ("data", Text)],
-        // `caller` was checked.
-        "tool_use" => {
-            &[("type", Text), ("id", Text), ("name", Text), ("input", Any), ("caller", Any)]
-        }
+        // `caller` and `toolset_name` were checked: the client runs the call.
+        "tool_use" => &[
+            ("type", Text),
+            ("id", Text),
+            ("name", Text),
+            ("input", Any),
+            ("caller", Any),
+            ("toolset_name", Text),
+        ],
+        _ => &[],
+    }
+}
+
+const DELTAS: [&str; 5] =
+    ["text_delta", "citations_delta", "thinking_delta", "signature_delta", "input_json_delta"];
+
+/// The members of a delta of this kind.
+fn delta_members(kind: &str) -> Known {
+    match kind {
+        "text_delta" => &[("type", Text), ("text", Text)],
+        "citations_delta" => &[("type", Text), ("citation", Any)],
+        "thinking_delta" => &[("type", Text), ("thinking", Text), ("estimated_tokens", Scalar)],
+        "signature_delta" => &[("type", Text), ("signature", Text)],
+        "input_json_delta" => &[("type", Text), ("partial_json", Text)],
         _ => &[],
     }
 }
@@ -112,12 +133,18 @@ fn block_members(kind: &str) -> Known {
 fn event_members(kind: &str) -> Known {
     match kind {
         "message_start" => &[("type", Text), ("message", Only(MESSAGE))],
-        "content_block_start" => &[("type", Text), ("index", Any), ("content_block", Block)],
-        "content_block_delta" => &[("type", Text), ("index", Any), ("delta", Only(DELTA))],
-        "content_block_stop" => &[("type", Text), ("index", Any)],
-        "message_delta" => {
-            &[("type", Text), ("delta", Only(STOP)), ("usage", Any), ("context_management", Any)]
+        "content_block_start" => &[("type", Text), ("index", Scalar), ("content_block", Block)],
+        "content_block_delta" => {
+            &[("type", Text), ("index", Scalar), ("delta", Delta), ("replayed", Scalar)]
         }
+        "content_block_stop" => &[("type", Text), ("index", Scalar), ("incomplete", Scalar)],
+        "message_delta" => &[
+            ("type", Text),
+            ("delta", Only(STOP)),
+            ("usage", Any),
+            ("context_management", Any),
+            ("input_transformations", Any),
+        ],
         _ => &[("type", Text)],
     }
 }
@@ -141,7 +168,12 @@ fn copy(node: &Node<'_>, known: Known, out: &mut Vec<u8>) -> Valid {
                 require(value.is_text() || matches!(value.kind, Kind::Null))?;
                 out.extend_from_slice(value.raw);
             }
+            Scalar => {
+                require(!matches!(value.kind, Kind::Array(_) | Kind::Object(_)))?;
+                out.extend_from_slice(value.raw);
+            }
             Any => compact(value.raw, out),
+            Delta => copy(value, delta_members(value.get("type")?.one_of(&DELTAS)?), out)?,
             Only(known) => copy(value, known, out)?,
             Block => copy_block(value, out)?,
             Blocks => {

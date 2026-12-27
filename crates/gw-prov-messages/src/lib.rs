@@ -3,6 +3,7 @@
 //! | Module | Replaces in Python |
 //! | --- | --- |
 //! | `native`, `headers`, `alias` | `providers/anthropic_messages.py` |
+//! | `hide` | nothing: Python shows errors inside a 2xx as they are |
 //! | `customer` | `providers/customer_messages.py` |
 //! | `checked`, `checked_messages` | `providers/checked_messages.py` |
 //! | `checked`, `checked_chat` | `providers/checked_chat_stream.py` |
@@ -30,9 +31,11 @@ mod alias;
 mod checked;
 mod checked_chat;
 mod checked_messages;
+mod closing;
 mod customer;
 mod encoding;
 mod headers;
+mod hide;
 mod json;
 mod native;
 mod sizing;

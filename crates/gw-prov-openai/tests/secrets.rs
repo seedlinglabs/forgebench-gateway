@@ -152,11 +152,16 @@ fn no_disguise_gets_a_key_to_the_client() {
                 assert!(value.get("error").is_some());
                 hidden(&py_dumps(&value, PyStyle::CompactUnicode).unwrap(), &body);
             }
-            for before in ["", good] {
+            // The name may hold an escape, and the event may look like an ordinary one.
+            let name = body.replacen("error", "\\u0065rr\\u006Fr", 1);
+            let late = name.replacen('{', r#"{"model":"gpt-4o-mini","choices":[],"#, 1);
+            for (before, body) in
+                [("", &body), (good, &body), ("", &name), (good, &name), (good, &late)]
+            {
                 let wire = format!("{before}\n\ndata: {body}\n\n");
                 let shown = streamed(start, wire.as_bytes());
                 assert!(shown.contains("error"), "{shown}");
-                hidden(&shown, &body);
+                hidden(&shown, body);
             }
         }
         // Not JSON, or JSON but no object.

@@ -6,6 +6,7 @@
 
 use crate::json::{Node, blank, client, compact, quoted, strict};
 use crate::native::{Usage, validate, with_model};
+use crate::sizing::Scan;
 use crate::unprintable::printable;
 use crate::{headers, sizing};
 use bytes::Bytes;
@@ -54,7 +55,11 @@ fn require(valid: bool) -> Valid {
 
 /// A string with something in it besides space.
 fn has_text(node: &Node<'_>) -> bool {
-    node.string().is_some_and(|text| !blank(&text))
+    // Nearly every text says so with its first character. Don't decode the rest.
+    let plain = |b: &u8| b.is_ascii_graphic() && *b != b'\\';
+    node.is_text()
+        && (node.inner().first().is_some_and(plain)
+            || node.string().is_some_and(|text| !blank(&text)))
 }
 
 /// A text, or a list of plain text blocks.
@@ -148,7 +153,8 @@ impl Translator for CustomerMessages {
         }
         // The pipeline checks this earlier. Never drop a beta if it didn't.
         headers::require_customer_messages(&req.headers, false)?;
-        validate(req)?;
+        let scan = Scan::customer(req);
+        validate(req, &scan)?;
         let (host, limit) = check_request(req, target)
             .ok_or_else(|| GatewayError::unsupported("Unsupported customer Messages request"))?;
         Ok(Prepared {
@@ -158,7 +164,7 @@ impl Translator for CustomerMessages {
                 auth: AuthStyle::XApiKey,
                 body: with_model(&req.text, &target.model)?,
             },
-            call: sizing::customer(req, target)?,
+            call: sizing::customer(req, target, scan)?,
             reply: Box::new(CustomerReply {
                 rules: Rules { alias: quoted(&req.alias), limit, key: target.key.clone() },
             }),

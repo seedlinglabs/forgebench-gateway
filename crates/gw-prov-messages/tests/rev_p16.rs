@@ -192,6 +192,68 @@ fn a_buffered_chat_reply_holds_no_unchecked_call() {
     assert!(leaks.is_empty(), "reached the client: {leaks:?}");
 }
 
+/// Gemini's signature may stand on a call. Any other member there could be, or hold, a call.
+#[test]
+fn a_call_keeps_its_gemini_signature_and_nothing_else() {
+    let check = |call: &str, function: &str| {
+        let text = format!(
+            r#"{{"choices":[{{"index":0,"message":{{"role":"assistant","tool_calls":[{{"id":"a","index":0,"type":"function","function":{{"name":"lookup","arguments":"{{}}"{function}}}{call}}}]}},"finish_reason":"tool_calls","provider_specific_fields":{{"native_finish_reason":"STOP"}}}}]}}"#
+        );
+        check_chat_reply(text.as_bytes(), &offered()).is_ok()
+    };
+    let signed = r#","provider_specific_fields":{"thought_signature":"S"}"#;
+    assert!(check("", "") && check(signed, ""));
+    let hidden = call();
+    for bad in [
+        format!(r#","provider_specific_fields":{{"thought_signature":{hidden}}}"#),
+        format!(r#","provider_specific_fields":{{"thought_signature":"S","call":{hidden}}}"#),
+        format!(r#","provider_specific_fields":{{"tool_calls":[{hidden}]}}"#),
+        format!(r#","provider_specific_fields":[{hidden}]"#),
+        r#","provider_specific_fields":{"thought_signature":"S","a":"b"}"#.to_owned(),
+        r#","provider_specific_fields":{"thought_signature":null}"#.to_owned(),
+        r#","provider_specific_fields":"S""#.to_owned(),
+        r#","Provider_Specific_Fields":{"thought_signature":"S"}"#.to_owned(),
+        format!(r#","custom":{hidden}"#),
+        r#","Name":"other""#.to_owned(),
+    ] {
+        assert!(!check(&bad, ""), "on the call: {bad}");
+        assert!(!check("", &bad), "on the function: {bad}");
+    }
+    assert!(!check("", signed));
+}
+
+/// What OpenAI, Azure and the gateway's own adapters write beside the checked members.
+#[test]
+fn a_buffered_chat_reply_keeps_its_known_members() {
+    let reply = |top: &str, choice: &str, message: &str| {
+        format!(
+            r#"{{"id":"x","choices":[{{"index":0,"message":{{"role":"assistant","content":"a"{message}}},"finish_reason":"stop"{choice}}}]{top}}}"#
+        )
+    };
+    let gemini = r#","vertex_ai_safety_results":[{"a":1}],"vertex_ai_grounding_metadata":[]"#;
+    for good in [
+        reply(r#","metadata":{"a":"b"},"moderation":{"flagged":false}"#, "", ""),
+        reply(r#","prompt_filter_results":[{"a":{}}]"#, r#","logprobs":{"content":[]}"#, ""),
+        reply(
+            gemini,
+            r#","provider_specific_fields":{"native_finish_reason":"STOP"}"#,
+            r#","images":[],"thinking_blocks":[{"type":"thinking"}],"reasoning_content":"r""#,
+        ),
+    ] {
+        assert!(check_chat_reply(good.as_bytes(), &offered()).is_ok(), "{good}");
+    }
+    let list = r#","metadata":[1]"#;
+    for bad in [
+        reply("", "", list),
+        reply("", list, ""),
+        reply(r#","annotations":[1]"#, "", ""),
+        reply(r#","service_tier":["a"]"#, "", ""),
+        reply(r#","created":[]"#, "", ""),
+    ] {
+        assert!(check_chat_reply(bad.as_bytes(), &offered()).is_err(), "{bad}");
+    }
+}
+
 /// A caller that ignores an error of the stage before the check must not announce success.
 #[test]
 fn a_failure_before_the_check_never_ends_in_success() {

@@ -5,15 +5,19 @@
 //! event.
 
 use crate::alias::Alias;
+use crate::closing::closing_quote;
+use crate::hide::{Errors, hidden, reports};
 use crate::json::{Kind, parse, quoted, strict};
+use crate::sizing::Scan;
 use crate::{encoding, headers, sizing};
 use bytes::Bytes;
 use gw_types::{
     ApiRequest, AuthStyle, Body, BufferedReply, ErrorKind, Family, GatewayError, JsonText,
-    Operation, Outbound, Outcome, Prepared, Proof, ReplyHead, ReplyReader, Splice, StreamStage,
-    Target, Translator, Value,
+    Operation, Outbound, Outcome, Prepared, Proof, PyStyle, ReplyHead, ReplyReader, Secret, Splice,
+    StreamStage, Target, Translator, Value, py_dumps,
 };
 use gw_wire::observe::{Ending, Evidence, UsageObserver, buffered};
+use std::sync::Arc;
 
 pub(crate) const FAMILY: Family = Family("anthropic");
 const API_BASE: &str = "https://api.anthropic.com";
@@ -32,10 +36,15 @@ impl AnthropicMessages {
 }
 
 /// The checks that Python makes for every Messages request, whatever the provider.
-pub(crate) fn validate(req: &ApiRequest) -> Result<(), GatewayError> {
+pub(crate) fn validate(req: &ApiRequest, scan: &Scan) -> Result<(), GatewayError> {
     let bytes = req.text.bytes();
     let member = |name: &str| req.text.member(name).and_then(|span| bytes.get(span));
-    let messages = member("messages").is_some_and(is_list_of_objects);
+    // The scan refuses elements that aren't objects, but not an empty list.
+    let filled = |raw: &[u8]| {
+        raw.get(1..).and_then(|rest| rest.trim_ascii_start().first()).is_some_and(|c| *c != b']')
+    };
+    let messages = member("messages")
+        .is_some_and(|raw| if scan.plain() { filled(raw) } else { is_list_of_objects(raw) });
     if !messages {
         return Err(GatewayError::unsupported("Expected messages"));
     }
@@ -58,18 +67,10 @@ fn is_list_of_objects(raw: &[u8]) -> bool {
         match c {
             b' ' | b'\n' | b'\r' | b'\t' => continue,
             b'"' => {
-                if depth < 2 {
+                let Some(end) = closing_quote(raw, at).filter(|_| depth > 1) else {
                     return false;
-                }
-                // Skip the string. An escape hides the byte after it.
-                while let Some(i) = memchr::memchr2(b'"', b'\\', raw.get(at..).unwrap_or_default())
-                {
-                    at += i + 1;
-                    if raw.get(at - 1) == Some(&b'"') {
-                        break;
-                    }
-                    at += 1;
-                }
+                };
+                at = end + 1;
             }
             b'[' if depth == 0 => (depth, fresh) = (1, true),
             b'{' if depth == 1 && fresh => (depth, fresh, found) = (2, false, true),
@@ -102,8 +103,9 @@ impl Translator for AnthropicMessages {
             (Operation::CountTokens, true) => "/v1/messages/count_tokens",
             _ => return Err(GatewayError::unsupported("Unsupported provider operation")),
         };
-        validate(req)?;
-        let needs = (!self.counting).then_some(&req.text);
+        let scan = Scan::native(req);
+        validate(req, &scan)?;
+        let needs = (!self.counting).then_some((&req.text, scan.plain()));
         Ok(Prepared {
             out: Outbound {
                 url: format!("{API_BASE}{path}"),
@@ -111,12 +113,13 @@ impl Translator for AnthropicMessages {
                 auth: AuthStyle::XApiKey,
                 body: with_model(&req.text, &target.model)?,
             },
-            call: sizing::native(req, target)?,
+            call: sizing::native(req, target, scan)?,
             reply: Box::new(NativeReply {
                 op: req.op,
                 family: target.family,
                 rename: *req.alias != *target.model,
-                alias: quoted(&req.alias),
+                alias: req.alias.clone(),
+                key: target.key.clone(),
             }),
         })
     }
@@ -204,8 +207,8 @@ struct NativeReply {
     family: Family,
     /// The provider's name differs from the alias.
     rename: bool,
-    /// As JSON.
-    alias: Vec<u8>,
+    alias: Arc<str>,
+    key: Secret,
 }
 
 impl ReplyReader for NativeReply {
@@ -233,7 +236,22 @@ impl ReplyReader for NativeReply {
                 ..GatewayError::reply_rejected("Upstream response could not be encoded as JSON")
             });
         }
-        let mut out = Vec::with_capacity(text.len() + self.alias.len() + 16);
+        // An error inside a success, or something that is no message at all.
+        if (root.object().is_none() || reports(root))
+            && let Some(mut value) = hidden(root, self.key.expose())
+        {
+            if value.get("model").is_some() {
+                value.set("model", (*self.alias).into());
+            } else if value.as_object().is_none() {
+                value = Value::Object(vec![("data".to_owned(), value)]);
+            }
+            // Depth and numbers were checked, so this can't fail.
+            let body = py_dumps(&value, PyStyle::CompactUnicode).unwrap_or_default().into();
+            let (status, mime) = (head.status, "application/json");
+            return Ok(BufferedReply { status, mime, body, outcome });
+        }
+        let alias = quoted(&self.alias);
+        let mut out = Vec::with_capacity(text.len() + alias.len() + 16);
         match &root.kind {
             Kind::Object(members) if parsed.repeated => {
                 // Readers disagree on a repeated name, so send each one once.
@@ -243,7 +261,7 @@ impl ReplyReader for NativeReply {
                     out.extend_from_slice(member.raw_name);
                     out.push(b':');
                     if *member.name == *b"model" {
-                        out.extend_from_slice(&self.alias);
+                        out.extend_from_slice(&alias);
                     } else {
                         member.value.write(&mut out);
                     }
@@ -253,7 +271,7 @@ impl ReplyReader for NativeReply {
             Kind::Object(_) => match root.get("model") {
                 Some(model) => {
                     out.extend_from_slice(&text[..model.at]);
-                    out.extend_from_slice(&self.alias);
+                    out.extend_from_slice(&alias);
                     out.extend_from_slice(&text[model.at + model.raw.len()..]);
                 }
                 None => out.extend_from_slice(&text),
@@ -270,7 +288,8 @@ impl ReplyReader for NativeReply {
 
     fn stream(self: Box<Self>, _: &ReplyHead) -> Box<dyn StreamStage> {
         let usage = Usage::new(self.family);
-        Box::new(NativeStream { alias: self.rename.then(|| Alias::new(self.alias)), usage })
+        let alias = self.rename.then(|| Alias::new(quoted(&self.alias)));
+        Box::new(NativeStream { alias, errors: Errors::new(self.key), usage })
     }
 }
 
@@ -308,6 +327,7 @@ impl Usage {
 
 struct NativeStream {
     alias: Option<Alias>,
+    errors: Errors,
     usage: Usage,
 }
 
@@ -316,11 +336,13 @@ impl StreamStage for NativeStream {
         let from = out.len();
         match &mut self.alias {
             Some(alias) => {
-                if alias.feed(chunk, out) {
+                let mut renamed = Vec::with_capacity(chunk.len() + 64);
+                if alias.feed(chunk, &mut renamed) {
                     self.alias = None;
                 }
+                self.errors.feed(&renamed, out)?;
             }
-            None => out.extend_from_slice(chunk),
+            None => self.errors.feed(chunk, out)?,
         }
         let seen = self.usage.feed(out.get(from..).unwrap_or_default());
         if seen.is_err() {
@@ -333,11 +355,13 @@ impl StreamStage for NativeStream {
         if let Some(outcome) = self.usage.ended() {
             return Ok(outcome);
         }
+        let mut tail = Vec::new();
         if let Some(alias) = self.alias.take() {
-            let tail = alias.finish();
-            self.usage.feed(&tail)?;
-            out.extend_from_slice(&tail);
+            self.errors.feed(&alias.finish(), &mut tail)?;
         }
+        self.errors.finish(&mut tail);
+        self.usage.feed(&tail)?;
+        out.extend_from_slice(&tail);
         Ok(self.usage.end(Ending::Clean(Evidence::default())))
     }
 

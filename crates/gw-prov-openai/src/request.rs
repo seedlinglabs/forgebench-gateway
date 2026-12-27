@@ -6,7 +6,6 @@
 //! again. Both ways give the same request, and `tests/` checks that they do.
 
 use crate::catalog::{self, Provider, Rules};
-use crate::history::portable_history;
 use crate::plain::{self, Facts};
 use crate::tree::{self, CACHE, is, strip_key, truthy};
 use bytes::Bytes;
@@ -1218,9 +1217,6 @@ pub(crate) fn build(
         builder.messages.tree(text)?;
     }
     if let Messages::Tree { list, changed, .. } = &mut builder.messages {
-        if matches!(provider.name, "openai" | "mistral") {
-            portable_history(list, changed).map_err(|text| Refusal::Request(text.into()))?;
-        }
         if list.iter().any(|message| message.as_object().is_none()) {
             return Err(Refusal::Adapter("Expected messages"));
         }

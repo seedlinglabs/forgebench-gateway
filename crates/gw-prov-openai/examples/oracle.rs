@@ -2,6 +2,9 @@
 //! length in front. Numbers are 32-bit little endian.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "../tests/common/mod.rs"]
+mod common;
+
 use bytes::Bytes;
 use gw_prov_openai::OpenAiChat;
 use gw_types::{
@@ -63,11 +66,25 @@ fn prepare(
     model: &str,
     body: &[u8],
     parse: bool,
+    bridged: bool,
 ) -> (Result<Prepared, GatewayError>, bool) {
-    let json = match JsonText::client(Bytes::copy_from_slice(body)) {
+    let mut json = match JsonText::client(Bytes::copy_from_slice(body)) {
         Ok(json) => json,
         Err(_) => return (Err(GatewayError::request("Expected JSON")), false),
     };
+    if !bridged {
+        // Python checks these two first.
+        let odd = |name: &&str| {
+            json.member_value(name).is_some_and(|v| !v.is_null() && v.as_str().is_none())
+        };
+        if let Some(name) = ["source", "trace_id"].iter().find(|name| odd(name)) {
+            return (Err(GatewayError::request(format!("Expected a string for {name}"))), false);
+        }
+        json = match common::portable(json, family) {
+            Ok(json) => json,
+            Err(why) => return (Err(GatewayError::request(why)), false),
+        };
+    }
     let request = ApiRequest {
         op: Operation::Chat,
         alias: json.member_value("model").and_then(|m| m.as_str().map(Into::into)).unwrap(),
@@ -96,8 +113,8 @@ fn prepare(
     (chat.prepare(&request, &target), chat.is_plain(&request, model))
 }
 
-fn request(family: &str, model: &str, body: &[u8], parse: bool) -> Fields {
-    let (result, plain) = prepare(family, model, body, parse);
+fn request(family: &str, model: &str, body: &[u8], parse: bool, bridged: bool) -> Fields {
+    let (result, plain) = prepare(family, model, body, parse, bridged);
     match result {
         Err(error) => refused(&error),
         Ok(prepared) => {
@@ -143,7 +160,7 @@ fn reply(fields: &Fields) -> Fields {
     let body = format!(
         r#"{{"model":{alias},"messages":[{{"role":"user","content":"a"}}],"stream":{stream}{tools}}}"#
     );
-    let (prepared, _) = prepare(family, model, body.as_bytes(), false);
+    let (prepared, _) = prepare(family, model, body.as_bytes(), false, false);
     let reader = prepared.unwrap().reply;
     let head = ReplyHead { status: 200, headers: Vec::new() };
     if !stream {
@@ -171,8 +188,9 @@ fn answer(fields: &Fields) -> Fields {
     match text(&fields[0]) {
         "request" => {
             let (family, model) = (text(&fields[1]), text(&fields[2]));
-            let fast = request(family, model, &fields[3], false);
-            let slow = request(family, model, &fields[3], true);
+            let bridged = text(&fields[4]) == "true";
+            let fast = request(family, model, &fields[3], false, bridged);
+            let slow = request(family, model, &fields[3], true, bridged);
             [vec![vec![u8::try_from(fast.len()).unwrap()]], fast, slow].concat()
         }
         "options" => {

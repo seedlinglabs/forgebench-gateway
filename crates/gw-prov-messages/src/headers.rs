@@ -17,10 +17,10 @@ pub(crate) fn plain() -> Headers {
 }
 
 /// Version and beta names from the client, plus the betas that the body needs. `body` is `None`
-/// for a token count, which adds none.
+/// for a token count, which adds none. Its flag says that messages have only a role and content.
 pub(crate) fn native(
     client: &[(String, String)],
-    body: Option<&JsonText>,
+    body: Option<(&JsonText, bool)>,
 ) -> Result<Headers, GatewayError> {
     // Python keeps the last header of a name.
     let last = |name: &str| {
@@ -31,8 +31,8 @@ pub(crate) fn native(
     let mut betas: BTreeSet<&str> =
         sent.split(',').map(|b| b.trim_matches(crate::json::is_space)).collect();
     betas.remove("");
-    if let Some(body) = body {
-        needed(body, &mut betas);
+    if let Some((body, plain)) = body {
+        needed(body, plain, &mut betas);
     }
     let safe = |text: &str| text.bytes().all(|b| matches!(b, b'\t' | b' '..=b'~'));
     if !safe(version) || !betas.iter().all(|b| safe(b)) {
@@ -48,7 +48,7 @@ pub(crate) fn native(
     Ok(headers)
 }
 
-fn needed(body: &JsonText, betas: &mut BTreeSet<&str>) {
+fn needed(body: &JsonText, plain: bool, betas: &mut BTreeSet<&str>) {
     let bytes = body.bytes();
     let member = |name: &str| body.member(name).and_then(|span| bytes.get(span));
     let tree = |name: &str| member(name).and_then(strict);
@@ -80,7 +80,8 @@ fn needed(body: &JsonText, betas: &mut BTreeSet<&str>) {
     let large = |name: &str, marks: &[&str]| {
         member(name).filter(|raw| may_hold(raw, marks)).and_then(strict)
     };
-    if let Some(messages) = large("messages", &["output_config"])
+    if !plain
+        && let Some(messages) = large("messages", &["output_config"])
         && messages.array().unwrap_or_default().iter().any(|m| m.get("output_config").is_some())
     {
         betas.insert("per-turn-control-2026-07-01");

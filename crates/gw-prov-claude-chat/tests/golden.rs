@@ -11,7 +11,7 @@ use gw_prov_claude_chat::{AnthropicChat, VertexChat};
 use gw_types as t;
 use gw_wire::observe::{Ending, UsageObserver};
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -127,6 +127,8 @@ fn stream(
     let family = t::Family(if case.family() == "vertex" { "vertex" } else { "anthropic" });
     let mut observer = UsageObserver::new(t::Operation::Chat, family).unwrap();
     let mut stage = reply.stream(head);
+    // A lost connection has no status. An error that the stage finds before that has one.
+    let mut lost = false;
     let (mut out, mut error) = (Vec::new(), None);
     for chunk in chunks {
         if let Err(e) = stage.feed(chunk, &mut out) {
@@ -144,7 +146,10 @@ fn stream(
             End::Idle => Some("ReadTimeout: Provider stream idle timeout"),
         };
         match broken {
-            Some(what) => error = Some(t::GatewayError::reply_rejected(what)),
+            Some(what) => {
+                lost = true;
+                error = Some(t::GatewayError::reply_rejected(what));
+            }
             None => match stage.finish(&mut out) {
                 Ok(outcome) => settled = Some(outcome),
                 Err(e) => error = Some(e),
@@ -152,8 +157,7 @@ fn stream(
         }
     }
     if let (Some(e), true) = (&error, out.is_empty()) {
-        // Without an answer there is no status either.
-        let status = if end == End::Clean { e.status } else { None };
+        let status = if lost { None } else { e.status };
         return (refusal(e), t::Outcome { status, ..failed(e) });
     }
     let mut clean = error.is_none();
@@ -186,6 +190,14 @@ fn tidied(body: &[u8]) -> Vec<u8> {
         }
     }
     if value == before { body.to_vec() } else { value.to_string().into_bytes() }
+}
+
+/// The recorder had no reply for the call that Python made, so what it recorded after admission
+/// is the recorder's own failure. Only the admission says something.
+fn unscripted(case: &Case) -> bool {
+    case.provider.is_empty()
+        && case.response.status == 500
+        && case.response.body == b"Internal Server Error"
 }
 
 /// Why a case says nothing about a translator.
@@ -282,7 +294,7 @@ fn run(case: &Case, replies: &[Reply]) -> Result<Observed, String> {
         }
     }
     Ok(Observed {
-        provider,
+        provider: provider.filter(|_| !unscripted(case)),
         response,
         attempts: (!case.attempts.is_empty()).then(|| vec![attempt]),
     })
@@ -290,11 +302,13 @@ fn run(case: &Case, replies: &[Reply]) -> Result<Observed, String> {
 
 #[test]
 fn recorded_cases() {
-    let root = Path::new("../gw-golden/corpus");
+    // Set this to work on a copy, which may hold only a part.
+    let copy = std::env::var_os("GW_GOLDEN").map(PathBuf::from);
+    let root = copy.clone().unwrap_or_else(|| "../gw-golden".into()).join("corpus");
     let mut skipped: BTreeMap<&str, usize> = BTreeMap::new();
     let mut cases = Vec::new();
     for pattern in ["anthropic/chat/*", "vertex/chat/*"] {
-        for case in gw_golden::load_all(root, pattern).unwrap() {
+        for case in gw_golden::load_all(&root, pattern).unwrap() {
             let Some(why) = unrelated(&case) else {
                 cases.push(case);
                 continue;
@@ -303,9 +317,11 @@ fn recorded_cases() {
         }
     }
     println!("skipped: {skipped:?}");
-    assert!(cases.len() > 900, "{} cases", cases.len());
+    assert!(copy.is_some() || cases.len() > 900, "{} cases", cases.len());
+    let count = cases.iter().filter(|case| unscripted(case)).count();
+    println!("{count} cases have no recorded reply. Only their admission is compared.");
     let report = gw_golden::replay(&cases, &mut run, &Rulings::default(), &Options::default());
-    println!("{}", report.text(4));
+    println!("{}", report.text(200));
     // A sum beyond 64 bits is no proof here. The hold stays pending.
     let known = ["anthropic/chat/reply/usage-huge-count"];
     assert!(

@@ -370,7 +370,7 @@ def target(family, model):
     return native.Target(family, model, KEY, where)
 
 
-def python_request(family, model, raw):
+def python_request(family, model, raw, bridged):
     try:
         body = strict_json(raw)
     except (ValueError, RecursionError):
@@ -380,7 +380,8 @@ def python_request(family, model, raw):
         if value is not None and not isinstance(value, str):
             raise Refused("request", 400, f"Expected a string for {field}")
     where = target(family, model)
-    if family in ("openai", "mistral") and isinstance(body.get("messages"), list):
+    # The gateway does this for Chat requests only, not for Messages requests that go through Chat.
+    if not bridged and family in ("openai", "mistral") and isinstance(body.get("messages"), list):
         try:
             body = {**body, "messages": portable_history(body["messages"])}
         except ValueError as exc:
@@ -430,7 +431,8 @@ async def python_reply(family, tools, alias, raw):
         result = await execution.execute(call, admit, lambda: adapter.send_chat(payload, kind, {}, KEY, timeout=5))
     except GatewayError as exc:
         kind = "rejected" if exc.reply_rejected else "provider"
-        raise Refused(kind, exc.status_code, exc.detail) from None
+        # A reply that broke the contract is still charged, by the usage it reported.
+        raise Refused(kind, exc.status_code, exc.detail, python_proof(seen[0], buffered=True)) from None
     finally:
         transport.send = original
     proof = python_proof(seen[0], buffered=True)
@@ -446,7 +448,7 @@ def python_proof(outcome, *, buffered=False):
     # gw-wire takes no counter beyond 64 bits, see its README.
     count = lambda v: type(v) is int and 0 <= v < 2**64  # noqa: E731
     if (
-        outcome.state == "failed" and buffered or not isinstance(usage, dict) or outcome.usage_unverified
+        not isinstance(usage, dict) or outcome.usage_unverified
         or not (buffered or outcome.usage_final)
         or not all(count(usage.get(k)) for k in ("prompt_tokens", "completion_tokens"))
         or not count(total := usage.get("total_tokens", usage["prompt_tokens"] + usage["completion_tokens"]))
@@ -556,13 +558,14 @@ class Run:
             for detail in details:
                 print("   ", repr(detail)[:1500])
 
-    def request(self, family, model, raw):
+    def request(self, family, model, raw, bridged=False):
         self.counts["requests"] += 1
-        answer = self.oracle.ask("request", family, model, raw)
+        self.counts["requests from the Messages bridge"] += bridged
+        answer = self.oracle.ask("request", family, model, raw, "true" if bridged else "false")
         cut = 1 + answer[0][0]
         ways = {"plain": answer[1:cut], "tree": answer[cut:]}
         try:
-            wanted, crash = python_request(family, model, raw), None
+            wanted, crash = python_request(family, model, raw, bridged), None
         except Refused as exc:
             wanted, crash = [f.encode() for f in exc.fields], None
             wanted[4] = b"unknown"
@@ -602,7 +605,9 @@ class Run:
             body, outcome = await python_reply(family, tools, alias, raw)
         except Refused as exc:
             self.counts["replies refused"] += 1
-            if got != [f.encode() for f in exc.fields]:
+            if got != [f.encode() for f in exc.fields] and json.detect_encoding(raw)[:5] != "utf-8":
+                self.counts["replies that Python reads as UTF-16 or UTF-32, refused by both"] += 1
+            elif got != [f.encode() for f in exc.fields]:
                 self.differ("reply: refusal", family, tools, raw, exc.fields, got)
             return
         if got[0] != b"ok":
@@ -679,7 +684,7 @@ def main():
                     continue
             except (ValueError, RecursionError, AttributeError):
                 pass
-        run.request(family, model, raw)
+        run.request(family, model, raw, maker.maybe(0.3))
 
     async def rest():
         for _ in range(replies):

@@ -4,6 +4,7 @@
 //! all of that and the gateway mostly passes it on, so this reader accepts it too and notes it in
 //! [`Cursor::seen`]. Errors have the text that Python shows to clients.
 
+use crate::closing::closing_quote;
 use std::borrow::Cow;
 use std::ops::Range;
 
@@ -114,6 +115,8 @@ pub(crate) struct Key<'a> {
 struct Frame<'a> {
     object: bool,
     base: usize,
+    /// One bit for each name so far, by its tag. Most new names find theirs unset.
+    seen: u64,
     many: Option<std::collections::HashSet<Cow<'a, [u8]>>>,
 }
 
@@ -253,21 +256,17 @@ impl<'a, const CHECK: bool> Cursor<'a, CHECK> {
         }
     }
 
-    /// The end of a valid string: the first quote that no backslash escapes. Escaped line ends
-    /// are frequent in long texts, and this passes over them.
+    /// The end of a valid string.
     #[inline]
     fn closing_quote(&mut self, start: usize) -> Read<Text> {
-        let rest = self.b.get(start..).unwrap_or_default();
-        for i in memchr::memchr_iter(b'"', rest).map(|n| start + n) {
-            let before = self.b.get(start..i).unwrap_or_default();
-            if before.iter().rev().take_while(|c| **c == b'\\').count() % 2 == 0 {
-                self.at = i + 1;
-                // Only names are asked about this, and names are short.
-                let escaped = before.len() < 256 && before.contains(&b'\\');
-                return Ok(Text { inner: start..i, escaped: escaped || before.len() >= 256 });
-            }
-        }
-        self.fail(start - 1, Why::Unterminated)
+        let Some(end) = closing_quote(self.b, start) else {
+            return self.fail(start - 1, Why::Unterminated);
+        };
+        self.at = end + 1;
+        // Only names are asked about this, and names are short.
+        let inner = self.b.get(start..end).unwrap_or_default();
+        let escaped = inner.len() >= 256 || inner.contains(&b'\\');
+        Ok(Text { inner: start..end, escaped })
     }
 
     fn escape(&mut self, i: usize, begin: usize) -> Read<usize> {
@@ -367,7 +366,7 @@ impl<'a, const CHECK: bool> Cursor<'a, CHECK> {
             return self.fail(self.at, Why::Depth { object });
         }
         self.at += 1;
-        Ok(Frame { object, base: self.keys.len(), many: None })
+        Ok(Frame { object, base: self.keys.len(), seen: 0, many: None })
     }
 
     fn close(&mut self, frame: &Frame<'a>) {
@@ -418,7 +417,8 @@ impl<'a, const CHECK: bool> Cursor<'a, CHECK> {
         }
         let open = self.keys.get(frame.base..).unwrap_or_default();
         let tag = tag(name);
-        if open.iter().any(|(t, n)| *t == tag && n == name) {
+        let bit = 1 << (tag.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 58);
+        if frame.seen & bit != 0 && open.iter().any(|(t, n)| *t == tag && n == name) {
             return false;
         }
         if open.len() == FEW_KEYS {
@@ -427,6 +427,7 @@ impl<'a, const CHECK: bool> Cursor<'a, CHECK> {
             many.insert(name.clone());
             frame.many = Some(many);
         } else {
+            frame.seen |= bit;
             self.keys.push((tag, name.clone()));
         }
         true

@@ -101,50 +101,88 @@ fn shared_rules(body: &Node<'_>, offered: &BTreeSet<String>) -> Result<(), Gatew
     gw_policy_rules::check_response_tools(&rule(body), offered).map_err(|_| blocked())
 }
 
-/// Members with structured content that is no call.
-const INERT: [&str; 15] = [
+/// Members with structured content that is no call, for each place. The same as the `opaque` ones
+/// of Python's `providers/reply_members.py`, from the API references of OpenAI and Azure of
+/// December 2026. The last ones of each list are what the gateway's own Anthropic and Gemini
+/// adapters write, from `vertex_ai_`, `provider_specific_fields` and `citations` on.
+const INERT_REPLY: [&str; 9] = [
+    "usage",
+    "metadata",
+    "moderation",
+    "prompt_filter_results",
+    "prompt_annotations",
+    "vertex_ai_citation_metadata",
+    "vertex_ai_grounding_metadata",
+    "vertex_ai_safety_results",
+    "vertex_ai_url_context_metadata",
+];
+const INERT_CHOICE: [&str; 4] =
+    ["logprobs", "content_filter_results", "content_filter_offsets", "provider_specific_fields"];
+const INERT_MESSAGE: [&str; 7] = [
     "annotations",
     "audio",
     "citations",
-    "content_filter_offsets",
-    "content_filter_results",
     "images",
-    "logprobs",
-    "prompt_annotations",
-    "prompt_filter_results",
     "provider_specific_fields",
-    "reasoning",
-    "reasoning_content",
     "reasoning_details",
     "thinking_blocks",
-    "usage",
 ];
+
+/// Members that are a text or null, for each place.
+const TEXT_REPLY: [&str; 5] = ["id", "object", "model", "service_tier", "system_fingerprint"];
+const TEXT_MESSAGE: [&str; 3] = ["refusal", "reasoning", "reasoning_content"];
 
 /// Refuse what the shared rules don't look at and a client could take for a call: an unknown list
 /// or object, any other member of a call, and a checked name in another case, since some clients
 /// ignore case.
 fn no_other_calls(body: &Node<'_>) -> Valid {
-    let known = |node: &Node<'_>, checked: &[&str]| {
+    let known = |node: &Node<'_>, checked: &[&str], inert: &[&str]| {
         require(node.object()?.iter().all(|m| {
             let is = |name: &&str| *m.name == *name.as_bytes();
             let structured = matches!(m.value.kind, Kind::Array(_) | Kind::Object(_));
             checked.iter().any(is)
                 || !m.value.truthy()
                 || (!checked.iter().any(|name| m.name.eq_ignore_ascii_case(name.as_bytes()))
-                    && (!structured || INERT.iter().any(is)))
+                    && (!structured || inert.iter().any(is)))
         }))
     };
-    known(body, &["choices"])?;
+    let texts = |node: &Node<'_>, names: &[&str]| {
+        require(names.iter().all(|name| node.some(name).is_none_or(Node::is_text)))
+    };
+    known(body, &["choices"], &INERT_REPLY)?;
+    texts(body, &TEXT_REPLY)?;
+    let single = |node: Option<&Node<'_>>| {
+        require(node.is_none_or(|n| !matches!(n.kind, Kind::Array(_) | Kind::Object(_))))
+    };
+    single(body.get("created"))?;
     for choice in body.get("choices")?.array()? {
-        known(choice, &["index", "message", "finish_reason"])?;
+        known(choice, &["message"], &INERT_CHOICE)?;
+        texts(choice, &["finish_reason"])?;
+        single(choice.get("index"))?;
         let message = choice.get("message")?;
-        known(message, &["role", "content", "refusal", "tool_calls", "function_call"])?;
+        known(message, &["role", "content", "tool_calls", "function_call"], &INERT_MESSAGE)?;
+        texts(message, &TEXT_MESSAGE)?;
+        require(message.some("content").is_none_or(|content| no_call(content)))?;
         for call in message.some("tool_calls").and_then(Node::array).unwrap_or_default() {
             only(call, &["index", "id", "type", "function", "provider_specific_fields"])?;
-            only(call.get("function")?, &["name", "arguments", "provider_specific_fields"])?;
+            only(call.get("function")?, &["name", "arguments"])?;
+            // The gateway's Gemini adapter puts the call's signature here, and nothing else.
+            if let Some(fields) = call.get("provider_specific_fields") {
+                require(fields.exactly(&["thought_signature"]))?;
+                require(fields.get("thought_signature")?.is_text())?;
+            }
         }
     }
     Some(())
+}
+
+/// Content is a text. Some providers send a list of parts instead, which may hold text and thinking.
+fn no_call(content: &Node<'_>) -> bool {
+    let plain = |part: &Node<'_>| {
+        part.get("type").is_some_and(|kind| kind.one_of(&["text", "thinking"]).is_some())
+    };
+    content.is_text()
+        || content.array().is_some_and(|parts| !parts.is_empty() && parts.iter().all(plain))
 }
 
 /// The same for an `openai_compatible` server, held to the rules of a checked stream. Returns

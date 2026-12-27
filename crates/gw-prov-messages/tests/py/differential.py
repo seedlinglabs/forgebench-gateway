@@ -1,7 +1,10 @@
 """Compare this crate with the Python gateway's own functions over random requests and replies.
 
     cargo build --release --example oracle
-    PYTHONPATH=/p/src python3 tests/py/differential.py /target/release/examples/oracle SEED COUNT
+    PYTHONPATH=/p/wt-tool-holes python3 tests/py/differential.py /target/release/examples/oracle SEED COUNT
+
+The members that a checked reply may keep are those of `reply_members.py`, which only that tree has.
+With an older one, `checked_only` stands in for it.
 
 Python runs each request through native.invoke with a mock provider, then checks and renders the
 reply as standalone_dispatch does. Its chunks hold one event each. The oracle cuts the same bytes
@@ -83,7 +86,8 @@ def mutate(value):
     elif kind == 2:
         del node[last]
     elif kind == 3 and isinstance(node, dict):
-        node[pick("extra", "caller", "error", "type", "toolset_name", "citations", "function_call", "delta")] = R.choice(JUNK)
+        node[pick("extra", "caller", "error", "type", "toolset_name", "citations", "function_call", "delta", "diagnostics",
+                  "input_transformations", "estimated_tokens", "replayed", "incomplete", "metadata", "moderation", "logprobs", "annotations")] = R.choice(JUNK)
     elif kind == 4 and isinstance(node, list):
         node.insert(R.randint(0, len(node)), node[last])
     elif isinstance(node[last], str):
@@ -658,16 +662,18 @@ def difference(ours, theirs):
     return None
 
 
-STRINGS = {"id", "type", "role", "model", "stop_reason", "stop_sequence", "text", "thinking", "signature", "data", "name", "partial_json"}
+SCALARS = {"index", "estimated_tokens", "replayed", "incomplete"}
+STRINGS = {"toolset_name", "id", "type", "role", "model", "stop_reason", "stop_sequence", "text", "thinking", "signature", "data", "name", "partial_json"}
 MEMBERS = {
-    "message": {"id", "type", "role", "model", "content", "stop_reason", "stop_sequence", "stop_details", "usage", "container", "context_management"},
+    "message": {"id", "type", "role", "model", "content", "stop_reason", "stop_sequence", "stop_details", "usage", "container", "context_management", "diagnostics", "input_transformations"},
     "text": {"type", "text", "citations"}, "thinking": {"type", "thinking", "signature"}, "redacted_thinking": {"type", "data"},
-    "tool_use": {"type", "id", "name", "input", "caller"},
-    "delta": {"type", "text", "citation", "thinking", "signature", "partial_json"},
+    "tool_use": {"type", "id", "name", "input", "caller", "toolset_name"},
+    "text_delta": {"type", "text"}, "citations_delta": {"type", "citation"}, "thinking_delta": {"type", "thinking", "estimated_tokens"},
+    "signature_delta": {"type", "signature"}, "input_json_delta": {"type", "partial_json"},
     "message_delta.delta": {"stop_reason", "stop_sequence", "stop_details", "container"},
     "message_start": {"type", "message"}, "content_block_start": {"type", "index", "content_block"},
-    "content_block_delta": {"type", "index", "delta"}, "content_block_stop": {"type", "index"},
-    "message_delta": {"type", "delta", "usage", "context_management"}, "error": {"type", "error"},
+    "content_block_delta": {"type", "index", "delta", "replayed"}, "content_block_stop": {"type", "index", "incomplete"},
+    "message_delta": {"type", "delta", "usage", "context_management", "input_transformations"}, "error": {"type", "error"},
 }
 
 
@@ -679,6 +685,8 @@ def checked_only(value, kind):
             continue
         if key in STRINGS and item is not None and not isinstance(item, str):
             raise TypeError(key)
+        if key in SCALARS and isinstance(item, (dict, list)):
+            raise TypeError(key)
         if key == "message":
             item = checked_only(item, "message")
         elif key == "content":
@@ -686,7 +694,7 @@ def checked_only(value, kind):
         elif key == "content_block":
             item = checked_only(item, item["type"])
         elif key == "delta":
-            item = checked_only(item, "message_delta.delta" if kind == "message_delta" else "delta")
+            item = checked_only(item, "message_delta.delta" if kind == "message_delta" else item["type"])
         out[key] = item
     return out
 
@@ -708,8 +716,54 @@ def unknown_member(part, ours, theirs):
     return part == "body" and same(cleaned, loads(ours["body"]))
 
 
+CHAT = {
+    "reply": {"id", "object", "created", "model", "service_tier", "system_fingerprint", "usage", "metadata", "moderation",
+              "prompt_filter_results", "prompt_annotations", "choices"},
+    "choice": {"index", "finish_reason", "logprobs", "content_filter_results", "content_filter_offsets", "message"},
+    "message": {"role", "content", "refusal", "tool_calls", "function_call", "annotations", "audio", "reasoning_content", "reasoning"},
+    "call": {"id", "type", "index", "function"}, "function": {"name", "arguments"},
+}
+
+
+def chat_only(value, kind="reply"):
+    """The members of a buffered Chat reply that `reply_members.py` passes on."""
+    inner = {"choices": "choice", "message": "message", "tool_calls": "call", "function": "function"}
+    out = {k: v for k, v in value.items() if k in CHAT[kind]}
+    for name, inside in inner.items():
+        if name in out and name in CHAT[kind] and out[name] is not None:
+            out[name] = [chat_only(v, inside) for v in out[name]] if isinstance(out[name], list) else chat_only(out[name], inside)
+    return out
+
+
+def shows_less(ours, theirs):
+    """Python shows a key in an error inside a 2xx, and nothing else differs."""
+    def hide(value, error=False):
+        if isinstance(value, dict):
+            error = error or value.get("type") == "error" or value.get("error") is not None
+            return {k: hide(v, error) for k, v in value.items()}
+        if isinstance(value, list):
+            return [hide(v, error) for v in value]
+        return value.replace(KEY, "***") if error and isinstance(value, str) else value
+    if "stream" in theirs:
+        # A line with a space before its name counts as a name in `sse`.
+        plain = lambda n: [line.replace(KEY, "***") if "error" in line else line for line in n]  # noqa: E731
+        return same([[plain(n), hide(v, any("error" in line for line in n))] for n, v in sse(theirs["stream"])], sse(ours["stream"]))
+    return same(hide(loads(theirs["body"])), loads(ours["body"]))
+
+
 def accepted(part, ours, theirs):
     """Differences that stay. README.md gives the reasons."""
+    if part in ("events", "body") and shows_less(ours, theirs):
+        return "key in an error inside a success, which only Python shows"
+    if part == "events" and not ours["clean"] and theirs["stream"].startswith(ours["stream"]) and "\n" not in theirs["stream"][len(ours["stream"]):]:
+        return "unfinished line at the end of a lost stream, which only Python sends"
+    if part == "status" and "ReadError" in ours["body"] and "stream" in theirs and "\n" not in theirs["stream"]:
+        return "stream lost within its first line: 502 instead of 200"
+    if part == "events" and "upstream_stream_failed" in ours["stream"] and "upstream_stream_failed" in theirs["stream"] \
+            and theirs["stream"].startswith(ours["stream"].rpartition("event: error")[0]):
+        return "refused at an event that Python was still holding back: fewer events before the same error"
+    if part == "body" and "choices" in loads(theirs["body"]) and same(chat_only(loads(ours["body"])), loads(theirs["body"])):
+        return "unknown member of a checked Chat reply, which Python leaves out"
     if part == "outcome" and ours["outcome"][0] == theirs["outcome"][0] and ours["outcome"][1] is None and theirs["outcome"][1]:
         return "counter above 64 bits" if max(theirs["outcome"][1]) >= 2**64 else None
     if part == "status" and "ReadError" in ours["body"] and [

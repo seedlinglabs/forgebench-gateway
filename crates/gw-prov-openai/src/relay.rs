@@ -22,12 +22,15 @@ use std::sync::{Arc, LazyLock};
 
 struct Markers {
     error: Finder<'static>,
+    /// An escaped ASCII letter, which could spell any of the other names.
+    escaped: Finder<'static>,
     reasoning: Finder<'static>,
     usage: Finder<'static>,
 }
 
 static MARKERS: LazyLock<Markers> = LazyLock::new(|| Markers {
     error: Finder::new("\"error\""),
+    escaped: Finder::new("\\u00"),
     reasoning: Finder::new("\"reasoning\""),
     usage: Finder::new("\"usage\""),
 });
@@ -171,6 +174,11 @@ fn hide_lines(raw: &[u8], key: &str, out: &mut Vec<u8>) {
     }
 }
 
+/// The text, with replacement characters where it isn't UTF-8.
+fn decoded(data: &[u8]) -> Cow<'_, str> {
+    simdutf8::basic::from_utf8(data).map_or_else(|_| String::from_utf8_lossy(data), Cow::Borrowed)
+}
+
 fn undecodable() -> GatewayError {
     GatewayError::reply_rejected("the provider's stream event could not be decoded")
 }
@@ -184,7 +192,8 @@ impl Translator {
         out: &mut Vec<u8>,
     ) -> Result<(), GatewayError> {
         let raw = frame.raw;
-        let error = MARKERS.error.find(raw).is_some();
+        // Python doesn't see an error with an escape in its name. A client would.
+        let error = MARKERS.error.find(raw).is_some() || MARKERS.escaped.find(raw).is_some();
         if !error && self.compact(raw, out) {
             self.started = true;
             return Ok(());
@@ -192,7 +201,7 @@ impl Translator {
         let Some(data) = frame.data() else { return Ok(()) };
         // Python decodes with replacement characters. They reach the client only if something
         // else has to change too.
-        let text = String::from_utf8_lossy(&data);
+        let text = decoded(&data);
         let mut facts = None;
         if !text.is_empty() && text != "[DONE]" {
             let mut cursor = Check::new(&text);
@@ -202,6 +211,14 @@ impl Translator {
                 // Not JSON. Python passes it on as it is. Here without keys.
                 Err(_) => None,
             };
+            // The marker was inside, or in a text.
+            if error
+                && facts.as_ref().is_some_and(|facts| facts.error.is_none())
+                && self.compact(raw, out)
+            {
+                self.started = true;
+                return Ok(());
+            }
             if let Some(facts) = &facts
                 && cursor.seen & REPEATED != 0
                 && (!error || facts.error.is_none())
@@ -221,11 +238,10 @@ impl Translator {
             return Ok(());
         }
         self.started = true;
-        if error && self.compact(raw, out) {
-            return Ok(());
-        }
         let Some(facts) = facts else {
             // Text that isn't a JSON object is often a provider's or a proxy's error.
+            let mut renamed = Vec::new();
+            let raw = if error && self.compact(raw, &mut renamed) { &renamed } else { raw };
             hide_lines(raw, key.expose(), out);
             return Ok(());
         };
@@ -257,8 +273,9 @@ impl Translator {
             edits.write(text.as_bytes(), out);
             // Valid JSON has line ends only between its tokens. In an event they would end the
             // line.
-            for b in out.iter_mut().skip(start).filter(|b| matches!(b, b'\n' | b'\r')) {
-                *b = b' ';
+            let new = out.get_mut(start..).unwrap_or_default();
+            if memchr::memchr2(b'\n', b'\r', new).is_some() {
+                new.iter_mut().filter(|b| matches!(b, b'\n' | b'\r')).for_each(|b| *b = b' ');
             }
         });
         Ok(())
@@ -484,7 +501,7 @@ impl HideUsage {
 
 fn usage_only(frame: SseFrame<'_>) -> bool {
     let Some(data) = frame.data() else { return false };
-    let text = String::from_utf8_lossy(&data);
+    let text = decoded(&data);
     let mut c = Check::new(&text);
     c.space();
     if c.peek() != b'{' {

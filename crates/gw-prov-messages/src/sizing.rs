@@ -4,12 +4,37 @@ use crate::json::{Kind, Node, client, strict};
 use gw_size::{Api, Extra, Sizes, claude_media_sizes, completion_size, scan_request, token_sizes};
 use gw_types::{ApiRequest, Call, GatewayError, JsonText, Operation, Target, Value};
 
+/// What one pass over a plain text request tells: its sizes, and that `messages` is a list of
+/// objects. `None` for anything else, such as attachments. Then each question needs its own pass.
+pub(crate) struct Scan(Option<Sizes>);
+
+impl Scan {
+    /// As Anthropic's own API is sized.
+    pub fn native(req: &ApiRequest) -> Self {
+        Self::of(req, Api::Messages)
+    }
+
+    /// As the operator's server is sized.
+    pub fn customer(req: &ApiRequest) -> Self {
+        Self::of(req, Api::Chat)
+    }
+
+    fn of(req: &ApiRequest, api: Api) -> Self {
+        Self(scan_request(req.text.bytes(), api).ok().map(|scanned| scanned.sizes))
+    }
+
+    /// In the format of Messages, each message has only a role and content.
+    pub fn plain(&self) -> bool {
+        self.0.is_some()
+    }
+}
+
 /// The estimate for a request that goes to Anthropic. Assistant turns are left out, as in Python.
-pub(crate) fn native(req: &ApiRequest, target: &Target) -> Result<Call, GatewayError> {
-    let sizes = match scan_request(req.text.bytes(), Api::Messages) {
-        Ok(scanned) => scanned.sizes,
+pub(crate) fn native(req: &ApiRequest, target: &Target, scan: Scan) -> Result<Call, GatewayError> {
+    let sizes = match scan.0 {
+        Some(sizes) => sizes,
         // Attachments and unusual shapes.
-        Err(_) => {
+        None => {
             let tree = client(&req.text).ok_or_else(refused)?;
             // An image counts the same whatever its size, so don't copy it.
             let image = |node: &Node<'_>, name: &[u8]| {
@@ -35,10 +60,14 @@ pub(crate) fn native(req: &ApiRequest, target: &Target) -> Result<Call, GatewayE
 
 /// The estimate for a text-only request to an operator's server. Every turn counts, as in Chat,
 /// and the system prompt is one more. `prepare` has checked the shape.
-pub(crate) fn customer(req: &ApiRequest, target: &Target) -> Result<Call, GatewayError> {
-    let mut sizes = match scan_request(req.text.bytes(), Api::Chat) {
-        Ok(scanned) => scanned.sizes,
-        Err(_) => {
+pub(crate) fn customer(
+    req: &ApiRequest,
+    target: &Target,
+    scan: Scan,
+) -> Result<Call, GatewayError> {
+    let mut sizes = match scan.0 {
+        Some(sizes) => sizes,
+        None => {
             let body = req.text.value();
             let messages = body.get("messages").and_then(Value::as_array).unwrap_or_default();
             token_sizes(messages, &Extra::from_body(&body), &[], false).map_err(|_| refused())?

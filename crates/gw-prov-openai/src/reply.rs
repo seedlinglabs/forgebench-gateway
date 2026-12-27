@@ -227,7 +227,9 @@ pub(crate) fn buffered(
         GatewayError::reply_rejected(format!("non-JSON response from the provider: {why}"))
     };
     let body = body.strip_prefix(b"\xef\xbb\xbf").unwrap_or(body);
-    let Ok(text) = std::str::from_utf8(body) else { return Err(not_json(utf8_message(body))) };
+    let Ok(text) = simdutf8::basic::from_utf8(body) else {
+        return Err(not_json(utf8_message(body)));
+    };
     let mut c = Check::new(text);
     let facts = read(&mut c).map_err(|fault| not_json(fault.message(text)))?.ok_or_else(|| {
         GatewayError::reply_rejected("the provider's response is not a JSON object")
@@ -235,9 +237,6 @@ pub(crate) fn buffered(
     if let Some(error) = facts.error.clone().filter(|_| !facts.choices) {
         let (status, message) = provider_error(text, error);
         return Err(GatewayError::provider(status, mask(&message, [key])));
-    }
-    if !tools && facts.said.iter().any(|said| said.calls) {
-        return Err(violation_error());
     }
 
     let usage = facts.usage.clone().and_then(|span| {
@@ -247,6 +246,9 @@ pub(crate) fn buffered(
     let report = Value::Object(usage.map(|u| ("usage".to_owned(), u)).into_iter().collect());
     let outcome = observe::buffered(Operation::Chat, family, &report).outcome(Some(200));
     // The provider did its work, so the usage counts even if the client can't have the reply.
+    if !tools && facts.said.iter().any(|said| said.calls) {
+        return Err(GatewayError { proof: outcome.proof, ..violation_error() });
+    }
     let unusable = || GatewayError {
         proof: outcome.proof,
         ..GatewayError::reply_rejected("Upstream response could not be encoded as JSON")
@@ -402,6 +404,11 @@ mod tests {
             r#"{"a":"\ud800","usage":{"prompt_tokens":1,"completion_tokens":2,"total_tokens":3}}"#;
         assert!(matches!(run(text).unwrap_err().proof, Proof::Final(_)));
         let call = r#"{"choices":[{"message":{"tool_calls":[{}]}}]}"#;
-        assert_eq!(run(call).unwrap_err().code.as_deref(), Some("upstream_contract_violation"));
+        let error = run(call).unwrap_err();
+        assert_eq!(error.code.as_deref(), Some("upstream_contract_violation"));
+        assert_eq!(error.proof, Proof::Unknown);
+        let paid = r#"{"choices":[{"message":{"tool_calls":[{}]}}],"usage":{"prompt_tokens":5,"completion_tokens":3}}"#;
+        let usage = TokenUsage { prompt: 5, completion: 3, ..TokenUsage::default() };
+        assert_eq!(run(paid).unwrap_err().proof, Proof::Final(usage));
     }
 }

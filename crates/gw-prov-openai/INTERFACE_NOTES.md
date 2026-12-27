@@ -5,7 +5,7 @@
 3. **`Translator::prepare` doesn't know whether a call is metered.** See `searches_the_web`.
 4. **`Translator::chat_options` can't say "unknown".** Python answers 400 for `openrouter`, `vultr` and `openai_compatible`. Use `OpenAiChat::known_options`.
 5. **`source` and `trace_id`** are dropped here, because `JsonText` can't be edited.
-6. **Usage of a reply that breaks the contract** isn't returned. Python uses it for metering only.
+6. **A buffered reply that breaks the contract** carries its usage in `GatewayError::proof`, as Python charges it. Its state is `Failed` with status 502. Don't take it for a complete reply because of its proof.
 7. **`openai_compatible`** is in this crate although PORT_MAP.md gives it to P16. Its request rules are those of the other providers. The strict check of its replies (`checked_chat_stream.py`) is left to P16, which can wrap the stage and the buffered body.
 
 # Differences from Python
@@ -20,6 +20,7 @@
 | Half a surrogate pair inside `usage` of a complete reply | 502, usage charged | 502, hold stays pending |
 | Token counter beyond 64 bits | Charged | Hold stays pending (`gw-wire`) |
 | Streamed event that repeats a name and holds NaN or half a surrogate pair | NaN is passed on | The stream breaks off |
+| Streamed error whose name holds an escape | Passed on, the stream goes on, usage charged | An error event without keys. The stream ends, hold stays pending |
 | Error object with NaN or half a surrogate pair | Shown as Python prints it | Shown as received, keys masked |
 | `error` beside choices in a complete reply | Passed on as it is | Keys masked |
 | Stream event that isn't a JSON object | Passed on as it is | Keys masked |

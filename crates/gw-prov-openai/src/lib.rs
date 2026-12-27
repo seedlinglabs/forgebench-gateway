@@ -6,6 +6,7 @@
 //! Streams are relayed event by event with the client's model name.
 
 mod catalog;
+mod closing;
 mod history;
 mod options;
 mod plain;

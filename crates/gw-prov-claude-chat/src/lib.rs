@@ -7,6 +7,7 @@
 //! Text and images of a request are copied as they were written, never decoded and encoded again.
 
 mod anthropic;
+mod closing;
 #[cfg(test)]
 mod fixtures;
 mod json;
@@ -29,7 +30,7 @@ use json::Node;
 /// Read and tidy a Chat body. The flag says whether it now differs from its text.
 fn read<'a>(req: &'a ApiRequest) -> Result<(Node<'a>, bool), GatewayError> {
     let refuse = |what: &str| GatewayError::unsupported(what);
-    let doc = json::parse_bytes(req.text.bytes()).ok_or_else(|| refuse("Expected messages"))?;
+    let doc = json::parse_checked(req.text.bytes()).ok_or_else(|| refuse("Expected messages"))?;
     let mut body = doc.root;
     let edited = request::normalize(&mut body);
     let messages = body.get("messages").and_then(Node::array).unwrap_or_default();

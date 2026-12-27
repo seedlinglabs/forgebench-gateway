@@ -7,6 +7,7 @@
 //! because Python refuses them only when a value that holds one is written again. [`Doc`] says
 //! whether there are any.
 
+use crate::closing::closing_quote;
 use memchr::memchr2;
 use std::borrow::Cow;
 
@@ -63,7 +64,11 @@ impl Doc<'_> {
 
 /// `json.loads(text)`. `None` if it raises.
 pub(crate) fn parse(text: &str) -> Option<Doc<'_>> {
-    let mut parser = Parser { text, b: text.as_bytes(), at: 0, odd: false, lone: false };
+    read(text, false)
+}
+
+fn read(text: &str, checked: bool) -> Option<Doc<'_>> {
+    let mut parser = Parser { text, b: text.as_bytes(), at: 0, checked, odd: false, lone: false };
     parser.space();
     let root = parser.value(1)?;
     parser.space();
@@ -76,10 +81,18 @@ pub(crate) fn parse_bytes(body: &[u8]) -> Option<Doc<'_>> {
     parse(text.strip_prefix('\u{feff}').unwrap_or(text))
 }
 
+/// The same for the text of a `JsonText::client`. Its strings only have to be passed over.
+pub(crate) fn parse_checked(body: &[u8]) -> Option<Doc<'_>> {
+    let text = std::str::from_utf8(body).ok()?;
+    read(text.strip_prefix('\u{feff}').unwrap_or(text), true)
+}
+
 struct Parser<'a> {
     text: &'a str,
     b: &'a [u8],
     at: usize,
+    /// It is strict JSON: no unknown escape, no control character, no half of a pair.
+    checked: bool,
     odd: bool,
     lone: bool,
 }
@@ -178,6 +191,13 @@ impl<'a> Parser<'a> {
     fn string(&mut self) -> Option<Str<'a>> {
         self.at += 1;
         let start = self.at;
+        if self.checked {
+            let end = closing_quote(self.b, start)?;
+            self.at = end + 1;
+            let raw = self.text.get(start..end)?;
+            let escaped = memchr::memchr(b'\\', raw.as_bytes()).is_some();
+            return Some(Str { raw, escaped, lone: false });
+        }
         let (mut escaped, mut lone) = (false, false);
         loop {
             let from = self.at;

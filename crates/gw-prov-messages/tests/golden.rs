@@ -10,6 +10,7 @@ mod common;
 use bytes::Bytes;
 use common::drive;
 use gw_golden::case::{Accounting, End};
+use gw_golden::replay::Finding;
 use gw_golden::{
     Attempt, Call as GoldenCall, Case, Observed, Options, Outcome as GoldenOutcome,
     Proof as GoldenProof, Reply, Response, Rulings, Sent, TokenCall, load_all, replay,
@@ -26,12 +27,40 @@ use std::time::Duration;
 
 type Headers = Vec<(String, String)>;
 
-/// Differences that stay. The README explains each.
-const KNOWN: [&str; 3] = [
-    "anthropic/messages/reply/usage-huge-count",
+/// Counters whose sum passes 64 bits are no proof in `gw-wire`, so the hold stays pending where
+/// Python charges. The README lists it.
+const HUGE: &str = "anthropic/messages/reply/usage-huge-count";
+
+/// Python drops the good events that share a read with a bad one, and then answers 502. Cut into
+/// events, the same bytes give what this crate always gives: the good ones, then the error. The
+/// hold stays pending either way. The corpus marks the first. The others were collected without a
+/// content type, so the recorder didn't try other cuts. With one it marks them all.
+const ARRIVAL: [&str; 6] = [
     "anthropic_compatible/messages/stream/bad-utf8",
-    "anthropic_compatible/messages/body/duplicate",
+    "anthropic_compatible/messages/hosted/customer-messages-invalid-stream-cannot-settle.3",
+    "anthropic_compatible/messages/hosted/customer-messages-invalid-stream-cannot-settle.4",
+    "anthropic_compatible/messages/hosted/customer-messages-invalid-stream-cannot-settle.5",
+    "anthropic_compatible/messages/hosted/customer-messages-invalid-stream-cannot-settle.6",
+    "anthropic_compatible/messages/hosted/customer-messages-invalid-stream-cannot-settle.7",
 ];
+
+/// A difference that stays. It covers only the parts named here, never the call or the money.
+fn known(finding: &Finding) -> bool {
+    let part = &*finding.difference.part;
+    match &*finding.case {
+        HUGE => part == "outcome.proof",
+        case if ARRIVAL.contains(&case) => {
+            part.starts_with("response.") || part == "outcome.status"
+        }
+        _ => false,
+    }
+}
+
+/// The recorder had no reply for the last call that Python made, so what it recorded after that
+/// is the recorder's own failure. Everything before it is compared.
+fn unscripted(case: &Case) -> bool {
+    case.response.status == 500 && case.response.body == b"Internal Server Error"
+}
 
 /// Groups that test other packages.
 fn skip(case: &Case) -> Option<&'static str> {
@@ -205,10 +234,41 @@ fn run(case: &Case, replies: &[Reply]) -> Result<Observed, String> {
     let first = prepared.out.body.to_bytes();
     send(first.to_vec());
     let mut replies = replies.iter();
+    let admitted = |outcome: Option<GoldenOutcome>| Attempt {
+        call: GoldenCall {
+            op: if op == Operation::Messages { "messages" } else { "count_tokens" }.into(),
+            alias: call.alias.to_string(),
+            family: call.family.0.into(),
+            upstream_model: call.upstream_model.to_string(),
+            stream: call.stream,
+            tokens: Some(TokenCall {
+                prompt_tokens: call.prompt_tokens,
+                completion_tokens: call.completion_tokens,
+                bound_text: call.bound.text,
+                unbounded: call.bound.unbounded,
+                has_media: call.bound.has_media,
+                cache_writes: call.bound.cache_writes,
+                requested_output: call.requested_output,
+            }),
+            units: None,
+        },
+        // Money is the price's business. Take it from the recording.
+        held: case.attempts.first().and_then(|a| a.held),
+        outcome,
+        charged: case.attempts.first().and_then(|a| a.charged),
+    };
+    if unscripted(case) {
+        let outcome = case.attempts.first().and_then(|a| a.outcome.clone());
+        let attempts = metered.then(|| vec![admitted(outcome)]);
+        let provider = (!case.provider.is_empty()).then_some(sent);
+        return Ok(Observed { provider, response: None, attempts });
+    }
     let mut answer = replies.next().ok_or("no reply")?;
+    let secrets = translator.secrets(&target);
     let failed = |reply: &Reply| match reply {
         Reply::Answer { status, headers, chunks, .. } if !(200..300).contains(status) => {
-            Some(provider_error(*status, headers, &chunks.concat(), [target.key.expose()]))
+            let secrets = secrets.iter().map(Secret::expose);
+            Some(provider_error(*status, headers, &chunks.concat(), secrets))
         }
         _ => None,
     };
@@ -281,31 +341,7 @@ fn run(case: &Case, replies: &[Reply]) -> Result<Observed, String> {
     let cost = cost_header(case, &response, outcome, stream);
     let mut response = response;
     response.headers.extend(cost);
-    let attempts = metered.then(|| {
-        vec![Attempt {
-            call: GoldenCall {
-                op: if op == Operation::Messages { "messages" } else { "count_tokens" }.into(),
-                alias: call.alias.to_string(),
-                family: call.family.0.into(),
-                upstream_model: call.upstream_model.to_string(),
-                stream: call.stream,
-                tokens: Some(TokenCall {
-                    prompt_tokens: call.prompt_tokens,
-                    completion_tokens: call.completion_tokens,
-                    bound_text: call.bound.text,
-                    unbounded: call.bound.unbounded,
-                    has_media: call.bound.has_media,
-                    cache_writes: call.bound.cache_writes,
-                    requested_output: call.requested_output,
-                }),
-                units: None,
-            },
-            // Money is the price's business. Take it from the recording.
-            held: case.attempts.first().and_then(|a| a.held),
-            outcome: Some(golden_outcome(outcome)),
-            charged: case.attempts.first().and_then(|a| a.charged),
-        }]
-    });
+    let attempts = metered.then(|| vec![admitted(Some(golden_outcome(outcome)))]);
     Ok(Observed { provider: Some(sent), response: Some(response), attempts })
 }
 
@@ -318,7 +354,11 @@ fn cost_header(case: &Case, seen: &Response, outcome: Outcome, stream: bool) -> 
 
 #[test]
 fn recorded_cases_replay() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../gw-golden");
+    // Set this to work on a copy.
+    let root = std::env::var_os("GW_GOLDEN").map_or_else(
+        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../gw-golden"),
+        std::path::PathBuf::from,
+    );
     let mut cases = Vec::new();
     let mut skipped: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     let mut total = 0;
@@ -339,9 +379,11 @@ fn recorded_cases_replay() {
     }
     let rulings = Rulings::load(&root.join("rulings.toml")).unwrap_or_default();
     let report = replay(&cases, &mut run, &rulings, &Options::default());
-    println!("{total} recorded\n{}", report.text(6));
-    let failed: BTreeSet<&str> = report.findings.iter().map(|f| f.case.as_str()).collect();
-    let new: Vec<_> = failed.iter().filter(|id| !KNOWN.contains(id)).collect();
+    println!("{total} recorded\n{}", report.text(200));
+    let count = cases.iter().filter(|case| unscripted(case)).count();
+    println!("{count} cases lack a recorded reply. What comes before it is compared.");
+    let new: BTreeSet<&str> =
+        report.findings.iter().filter(|f| !known(f)).map(|f| f.case.as_str()).collect();
     assert!(new.is_empty(), "{new:?}");
 }
 
@@ -405,7 +447,7 @@ fn recorded_chat_streams_replay() {
         Ok(Observed { provider: None, response: Some(response), attempts: None })
     };
     let report = replay(&cases, &mut run, &Rulings::default(), &Options::default());
-    println!("{recorded} recorded\n{}", report.text(6));
+    println!("{recorded} recorded\n{}", report.text(200));
     assert!(report.passed());
 }
 

@@ -5,6 +5,7 @@
 //! the client sees them. Text need not be UTF-8: [`strict`] checks that, and the alias rewrite
 //! must work without it.
 
+use crate::closing::closing_quote;
 use gw_types::Value;
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -86,11 +87,14 @@ impl Problem {
 
 /// Parse a complete text.
 pub(crate) fn parse(text: &[u8]) -> Result<Parsed<'_>, Problem> {
-    let mut parser = Parser { b: text, at: 0, repeated: false, odd: false };
+    read(Parser { b: text, at: 0, checked: false, repeated: false, odd: false })
+}
+
+fn read(mut parser: Parser<'_>) -> Result<Parsed<'_>, Problem> {
     parser.space();
     let root = parser.value(1)?;
     parser.space();
-    if parser.at < text.len() {
+    if parser.at < parser.b.len() {
         return Err(Problem::At(parser.at, "Extra data"));
     }
     Ok(Parsed { root, repeated: parser.repeated, odd: parser.odd })
@@ -104,12 +108,15 @@ pub(crate) fn strict(text: &[u8]) -> Option<Node<'_>> {
 
 /// The tree of a client's body. It is UTF-8 and strict already.
 pub(crate) fn client(text: &gw_types::JsonText) -> Option<Node<'_>> {
-    parse(text.bytes()).ok().map(|p| p.root)
+    let b = text.bytes();
+    read(Parser { b, at: 0, checked: true, repeated: false, odd: false }).ok().map(|p| p.root)
 }
 
 struct Parser<'a> {
     b: &'a [u8],
     at: usize,
+    /// It is strict JSON, so a string only has to be passed over.
+    checked: bool,
     repeated: bool,
     odd: bool,
 }
@@ -234,6 +241,12 @@ impl<'a> Parser<'a> {
     /// Whether the string holds an escape.
     fn string(&mut self) -> Result<bool, Problem> {
         let start = self.at;
+        if self.checked
+            && let Some(end) = closing_quote(self.b, start + 1)
+        {
+            self.at = end + 1;
+            return Ok(memchr::memchr(b'\\', &self.b[start..end]).is_some());
+        }
         let open = Err(Problem::At(start, "Unterminated string starting at"));
         self.at += 1;
         let mut escaped = false;
