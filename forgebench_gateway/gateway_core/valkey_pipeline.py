@@ -86,7 +86,8 @@ class _Link:
         for _, result in waiting:
             if not result.done():
                 result.set_exception(ConnectionError("Valkey reply lost"))
-        self.connection._writer.close()
+        # close() would keep sending queued scripts after their callers have failed.
+        self.connection._writer.transport.abort()
 
     async def aclose(self) -> None:
         self.fail(ConnectionError("Valkey client closed"))
@@ -95,14 +96,30 @@ class _Link:
         await self.connection.disconnect(nowait=True)
 
 
+class _Slot:
+    """The current link and any connection attempt on one event loop."""
+
+    def __init__(self):
+        self.link: _Link | None = None
+        self.opening: asyncio.Task | None = None
+
+    def close(self) -> None:
+        if self.opening is not None:
+            self.opening.cancel()
+        if self.link is not None:
+            self.link.fail(ConnectionError("Valkey client closed"))
+
+
 class PipelinedScripts:
     """Bind to a redis-py client. Only register_script and aclose are used in serving."""
 
     def __init__(self, client, *, timeout: float = 2):
+        # A RESP3 push looks like a reply and would shift every later one.
+        if str(client.connection_pool.connection_kwargs.get("protocol") or 2) != "2":
+            raise ValueError("Pipelined scripts require RESP2")
         self._client = client
         self._timeout = timeout
-        self._link: _Link | None = None
-        self._opening = asyncio.Lock()
+        self._slots: dict[asyncio.AbstractEventLoop, _Slot] = {}
 
     async def __aenter__(self):
         return self
@@ -125,22 +142,57 @@ class PipelinedScripts:
         return run
 
     async def _send(self, payload: bytes):
-        link = self._link
-        if link is None or link.error is not None or link.loop is not asyncio.get_running_loop():
-            link = await self._open()
+        loop = asyncio.get_running_loop()
+        slot = self._slots.get(loop)
+        if slot is None:
+            for old in list(self._slots):
+                if old.is_closed():
+                    self._slots.pop(old, None)
+            slot = self._slots[loop] = _Slot()
+        link = slot.link
+        if link is None or link.error is not None:
+            link = await self._open(slot)
         return await link.send(payload)
 
-    async def _open(self) -> _Link:
-        async with self._opening:
-            link = self._link
-            if link is not None and link.error is None and link.loop is asyncio.get_running_loop():
-                return link
-            connection = self._client.connection_pool.make_connection()
-            await connection.connect()
-            self._link = _Link(connection, self._timeout)
-            return self._link
+    async def _open(self, slot: _Slot) -> _Link:
+        # Everyone waiting shares one attempt and its outcome. Taking turns would
+        # make each caller wait out the timeouts of all callers ahead of it.
+        opening = slot.opening
+        if opening is None:
+            opening = slot.opening = asyncio.create_task(self._connect(slot))
+            opening.add_done_callback(lambda task: task.cancelled() or task.exception())
+        # Cancelling a caller must not cancel the attempt for the others.
+        await asyncio.wait({opening})
+        if opening.cancelled():
+            raise ConnectionError("Valkey client closed")
+        if (error := opening.exception()) is not None:
+            raise ConnectionError("Valkey connection failed") from error
+        return opening.result()
+
+    async def _connect(self, slot: _Slot) -> _Link:
+        connection = self._client.connection_pool.make_connection()
+        try:
+            async with asyncio.timeout(self._timeout):
+                await connection.connect()
+            slot.link = _Link(connection, self._timeout)
+            return slot.link
+        except BaseException:
+            await connection.disconnect(nowait=True)
+            raise
+        finally:
+            slot.opening = None
 
     async def aclose(self) -> None:
-        if self._link is not None:
-            await self._link.aclose()
+        current = asyncio.get_running_loop()
+        for loop, slot in list(self._slots.items()):
+            if loop is current:
+                opening = slot.opening
+                slot.close()
+                if opening is not None:
+                    await asyncio.wait({opening})
+                if slot.link is not None:
+                    await slot.link.aclose()
+            elif not loop.is_closed():
+                loop.call_soon_threadsafe(slot.close)
+        self._slots.clear()
         await self._client.aclose()
