@@ -48,7 +48,7 @@ CONNECT_TIMEOUT_S = 5.0  # as LiteLLM's provider clients; also the longest wait 
 # Per origin and event loop. LiteLLM's provider pool allows 500 connections per host and keeps them 120 s.
 MAX_CONNECTIONS = 500
 MAX_KEEPALIVE_CONNECTIONS = 200
-KEEPALIVE_EXPIRY_S = 120.0
+KEEPALIVE_EXPIRY_S = 120.0  # an idle connection is not reused after this; aiohttp may close it up to 120 s later
 # Unlike the built-in providers, registered customer authorities are unbounded.
 MAX_PINNED_ORIGINS = 64
 MAX_PINNED_KEEPALIVE_CONNECTIONS = 8
@@ -413,13 +413,17 @@ def client(origin: str, *, pinned: bool = False) -> httpx.AsyncClient:
     pool_key = ("pinned", None) if pinned else (origin, transport_name)
     pool = clients.get(pool_key)
     if pool is None or pool.is_closed:
-        limits = httpx.Limits(
-            max_connections=MAX_CONNECTIONS,
-            max_keepalive_connections=MAX_PINNED_KEEPALIVE_CONNECTIONS if pinned else MAX_KEEPALIVE_CONNECTIONS,
-            keepalive_expiry=KEEPALIVE_EXPIRY_S,
-        )
         # Only HTTPX honors the explicit sni_hostname request extension.
         backend = None if pinned else _aiohttp_backend(transport_name)
+        # aiohttp finds an idle connection in constant time, so it can keep every one.
+        # Otherwise each request above the idle limit pays for a new TLS handshake.
+        # HTTPcore scans its whole pool for each request.
+        limits = httpx.Limits(
+            max_connections=MAX_CONNECTIONS,
+            max_keepalive_connections=(MAX_PINNED_KEEPALIVE_CONNECTIONS if pinned
+                                       else MAX_KEEPALIVE_CONNECTIONS if backend is None else MAX_CONNECTIONS),
+            keepalive_expiry=KEEPALIVE_EXPIRY_S,
+        )
         adapter: httpx.AsyncBaseTransport | None = _PinnedTransport(limits) if pinned else None
         if backend is not None:
             url = urlsplit(origin)
