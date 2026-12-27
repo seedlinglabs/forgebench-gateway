@@ -786,13 +786,13 @@ class OpenAIChatSender:
         return headers
 
     async def send_chat(
-        self, payload: dict[str, Any], family: Family, upstream: dict[str, Any], key: str, *, timeout: float,
-        verify_wire_json: bool = False,
+        self, payload: dict[str, Any], family: Family, upstream: dict[str, Any] | Dispatch, key: str,
+        *, timeout: float, verify_wire_json: bool = False,
     ) -> GatewayCompletion:
         metrics = self._metrics()
 
         model, secrets = payload["model"], (key,)
-        content = _encode(upstream)
+        content = upstream.content if isinstance(upstream, Dispatch) else _encode(upstream)
         if metrics is not None:
             metrics.gateway_inflight_inc()
         try:
