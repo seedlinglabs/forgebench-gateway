@@ -31,6 +31,21 @@ pub fn registry() -> Registry {
     table
 }
 
+/// Signed Gemini turns, made fit for another provider. The gateway does this for OpenAI, Azure,
+/// Anthropic and Mistral before any translator sees them.
+fn portable(request: ApiRequest, family: Family) -> Result<ApiRequest, GatewayError> {
+    let messages = request.text.member_value("messages");
+    let messages = messages.as_ref().and_then(Value::as_array).unwrap_or_default();
+    if family != Family("azure") {
+        return Ok(request);
+    }
+    let Some(history) = gw_prov_gemini::portable_history(messages)? else { return Ok(request) };
+    let mut body = request.text.value();
+    body.set("messages", Value::Array(history));
+    let body = py_dumps(&body, PyStyle::CompactUnicode).unwrap();
+    Ok(ApiRequest { text: JsonText::client(body.into()).unwrap(), ..request })
+}
+
 /// Parse a client's body. Correlation fields never reach a translator.
 pub fn request(body: &[u8]) -> Result<ApiRequest, GatewayError> {
     let refuse = |_| GatewayError::request("Expected JSON");
@@ -287,6 +302,15 @@ fn azure_replica(route: &serde_json::Value, env: &dyn Fn(&str) -> String) -> Tar
     }
 }
 
+/// The recorder had no reply for the call that Python made, so what it recorded after admission is
+/// the recorder's own failure. Only the admission says something. With an ordinary reply, Python
+/// sends each of these requests.
+pub fn unscripted(case: &Case) -> bool {
+    case.provider.is_empty()
+        && case.response.status == 500
+        && case.response.body == b"Internal Server Error"
+}
+
 /// The message of a refusal that comes from the pipeline around the translator.
 pub fn elsewhere(case: &Case) -> Option<&'static str> {
     if !case.provider.is_empty() {
@@ -300,6 +324,9 @@ pub fn elsewhere(case: &Case) -> Option<&'static str> {
         "Provide one positive output limit and a valid choice count",
         "Model is not configured",
         "Invalid gateway token",
+        "Routing is configured by the gateway operator",
+        // The rules for tool allowlists come before the translator's.
+        "Checked Chat requires one choice and no logprobs",
     ]
     .into_iter()
     .find(|message| body.contains(message))
@@ -358,7 +385,7 @@ pub fn run(case: &Case, replies: &[Reply]) -> Result<Observed, String> {
     let table = registry();
     let target = target(case);
     let translator = table.get(target.family, Operation::Chat).unwrap();
-    let parsed = request(&case.request.body);
+    let parsed = request(&case.request.body).and_then(|request| portable(request, target.family));
     let prepared = parsed
         .as_ref()
         .map_err(Clone::clone)
@@ -421,7 +448,7 @@ pub fn run(case: &Case, replies: &[Reply]) -> Result<Observed, String> {
         return Err(format!("sized {sized:?}, expected {:?}", recorded.call));
     }
     Ok(Observed {
-        provider: Some(sent),
+        provider: (!unscripted(case)).then_some(sent),
         // Tool allowlists rewrite these streams after the translator.
         response: answer.as_ref().filter(|_| !case.id.contains("/checked-stream/")).map(response),
         attempts: attempt.map(|attempt| vec![attempt]),

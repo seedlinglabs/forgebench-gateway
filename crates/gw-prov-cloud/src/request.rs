@@ -2,6 +2,7 @@
 
 use crate::node::{Mode, Node, Text, parse};
 use crate::text::is_printable;
+use bytes::Bytes;
 use gw_size::{Api, Extra, Sizes, estimate_tokens, scan_request, token_sizes};
 use gw_types::{ApiRequest, Call, GatewayError, Operation, Target};
 use simdutf8::basic::from_utf8;
@@ -50,6 +51,8 @@ const NULLABLE: [&str; 31] = [
 pub(crate) struct Chat<'a> {
     pub body: Node<'a>,
     source: &'a str,
+    /// The same text, to send slices of.
+    pub bytes: &'a Bytes,
     /// An unset option was left out.
     pub dropped: bool,
     /// An assistant message was cleaned.
@@ -93,7 +96,7 @@ pub(crate) fn open<'a>(req: &'a ApiRequest, target: &Target) -> Result<Chat<'a>,
         let list = Node::array(list.collect());
         body = with(&body, "messages", list);
     }
-    Ok(Chat { body, source, dropped, replayed, stream })
+    Ok(Chat { body, source, bytes: req.text.bytes(), dropped, replayed, stream })
 }
 
 /// A copy with one member replaced, or appended if there is none.

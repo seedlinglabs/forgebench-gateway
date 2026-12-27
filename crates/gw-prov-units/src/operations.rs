@@ -229,9 +229,9 @@ fn judge(root: Node<'_>, count: usize, edits: &mut Splice) -> Option<()> {
 fn is_moderation_usage(usage: Node<'_>) -> bool {
     // `Err` is a bad or contradictory count.
     let count = |names: &[&str]| {
-        let mut found: Option<u128> = None;
+        let mut found: Option<&str> = None;
         for value in names.iter().filter_map(|name| usage.get(name)) {
-            let value = value.count().ok_or(())?;
+            let value = value.digits().ok_or(())?;
             if *found.get_or_insert(value) != value {
                 return Err(());
             }
@@ -249,9 +249,27 @@ fn is_moderation_usage(usage: Node<'_>) -> bool {
         None => prompt.is_some(),
         // The documented total can exceed the two parts.
         Some(total) => {
-            prompt.unwrap_or(0).checked_add(completion.unwrap_or(0)).is_some_and(|sum| total >= sum)
+            let sum = sum(prompt.unwrap_or("0"), completion.unwrap_or("0"));
+            (total.len(), total) >= (sum.len(), &*sum)
         }
     }
+}
+
+/// The sum of two counts of any length, as Python has them.
+fn sum(a: &str, b: &str) -> String {
+    let digit = |n: &str, at: usize| {
+        n.len().checked_sub(at + 1).and_then(|i| n.as_bytes().get(i)).map_or(0, |b| b - b'0')
+    };
+    let (mut out, mut carry) = (Vec::new(), 0);
+    for at in 0..a.len().max(b.len()) {
+        let total = digit(a, at) + digit(b, at) + carry;
+        out.push(char::from(b'0' + total % 10));
+        carry = total / 10;
+    }
+    if carry > 0 {
+        out.push('1');
+    }
+    out.iter().rev().collect()
 }
 
 /// Mistral OCR.
@@ -313,4 +331,31 @@ pub(crate) fn cohere_rerank(ask: Ask<'_>) -> Refused<(Outbound, Answer)> {
 pub fn is_from_model(raw: &Bytes, upstream_model: &str) -> bool {
     JsonText::client(raw.clone())
         .is_ok_and(|text| Node::root(&text).get("model").is_some_and(|n| n.is(upstream_model)))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_total_covers_its_parts_at_any_length() {
+        let nines = "9".repeat(60);
+        let round = format!("1{}", "0".repeat(60));
+        for (prompt, completion, total, valid) in [
+            ("3", "4", "7", true),
+            ("3", "4", "9", true),
+            ("3", "4", "6", false),
+            (&nines, "1", &round, true),
+            (&nines, "2", &round, false),
+            (&round, "0", &nines, false),
+            ("-0", "5", "5", true),
+        ] {
+            let text = format!(
+                r#"{{"prompt_tokens":{prompt},"completion_tokens":{completion},"total_tokens":{total}}}"#
+            );
+            let text = gw_types::JsonText::provider(text.into()).unwrap();
+            assert_eq!(is_moderation_usage(Node::root(&text)), valid, "{prompt} {completion}");
+        }
+    }
 }

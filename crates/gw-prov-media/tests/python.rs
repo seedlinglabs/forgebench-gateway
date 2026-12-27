@@ -77,6 +77,8 @@ enum Step {
     Same,
     /// The provider's reply is JSON for Python but not for `gw-json`. Both refused it, or not.
     OddReply(bool),
+    /// Python passes on an audio type that isn't one. We send `application/octet-stream`.
+    BadType,
 }
 
 fn refusal(error: &GatewayError, python: &Value) -> Result<(), String> {
@@ -247,8 +249,14 @@ fn check(case: &Value, table: &Registry, op: Operation) -> Result<Step, String> 
                 || reply.mime == "application/json"
                     && op != Operation::Speech
                     && same_json(&reply.body, &body);
-            if Some(u64::from(reply.status)) != want[0].as_u64() || reply.mime != mime || !same_body
-            {
+            let name = |c: char| c.is_ascii_alphanumeric() || "!#$%&'*+-.^_`|~".contains(c);
+            let bad_type = op == Operation::Speech
+                && mime
+                    .strip_prefix("audio/")
+                    .is_some_and(|s| s.is_empty() || !s.chars().all(name))
+                && reply.mime == "application/octet-stream";
+            let same_type = reply.mime == mime || bad_type;
+            if Some(u64::from(reply.status)) != want[0].as_u64() || !same_type || !same_body {
                 return Err(format!(
                     "replies differ: {} {} {}\n   Python: {} {mime} {}",
                     reply.status,
@@ -269,7 +277,7 @@ fn check(case: &Value, table: &Registry, op: Operation) -> Result<Step, String> 
                     return Err(format!("proof {ours:?} for {exact:?}"));
                 }
             }
-            Ok(Step::Same)
+            Ok(if bad_type { Step::BadType } else { Step::Same })
         }
         (Err(error), None) => {
             assert_eq!((error.sent, error.proof), (Sent::Maybe, Proof::Unknown));
@@ -321,6 +329,7 @@ fn like_python() {
         .unwrap();
     assert!(status.success());
     let (mut total, mut sent, mut odd, mut wrong) = (0, 0, [0, 0], Vec::new());
+    let mut types = 0;
     for line in BufReader::new(std::fs::File::open(&file).unwrap()).lines() {
         let case = JsonText::client(line.unwrap().into()).unwrap().value();
         let settings = Settings {
@@ -340,6 +349,7 @@ fn like_python() {
         sent += usize::from(case.get("python").unwrap().get("sent").is_some());
         match check(&case, &table, op) {
             Ok(Step::Same) => {}
+            Ok(Step::BadType) => types += 1,
             Ok(Step::OddReply(both)) => odd[usize::from(both)] += 1,
             Err(what) => {
                 let body = String::from_utf8_lossy(&bytes(text(&case, "body")))
@@ -353,7 +363,7 @@ fn like_python() {
     std::fs::remove_file(&file).unwrap();
     println!(
         "{total} cases, {sent} sent to a provider, {} differ. Replies outside strict JSON: {} \
-         refused by both, {} only by us",
+         refused by both, {} only by us. Audio types that aren't one: {types}",
         wrong.len(),
         odd[1],
         odd[0]

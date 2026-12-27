@@ -27,6 +27,7 @@ Requests are always spliced: the model, `store` and the input items an SDK decor
 | A failure quotes at least 31 bytes of a payload in a field other than `message` | Hides only a complete payload, or text that is nothing but a piece of one | Hides the field |
 | A payload in `type`, `status` or `object` of a failure, or in another line of the event | Shown | Hidden |
 | The key beside a failed response in an event of another type | Shown | Hidden |
+| A key, private name or payload as a member name in a failure | Shown | Hidden. Names of the protocol stay, and hidden names are numbered if two would be equal |
 | An event with lone CR line ends that holds the key or a payload | Relayed unread | 502 |
 | A `data:` line of a rewritten event with spaces before it | Relayed next to the new one | Replaced |
 | Unknown lines of a rewritten event | Relayed | Dropped if the event had to be rebuilt |

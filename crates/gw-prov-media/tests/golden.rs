@@ -13,7 +13,7 @@ use gw_types::{
     ApiRequest, AuthStyle, Destination, Dialect, Family, GatewayError, JsonText, Operation,
     Registry, ReplyHead, Secret, State, Target, UnitKind, render,
 };
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 fn operation(name: &str) -> Operation {
@@ -26,11 +26,15 @@ fn operation(name: &str) -> Operation {
     }
 }
 
+/// The pipeline refuses fields that could change the route, before any translator.
+const ROUTING: &str = "Routing is configured by the gateway operator";
+
 #[derive(Default)]
 struct Counts {
     elsewhere: Vec<String>,
     refused_earlier: usize,
     no_reply: usize,
+    unscripted: usize,
 }
 
 fn failed(error: &GatewayError) -> Response {
@@ -93,6 +97,15 @@ fn units(kind: UnitKind) -> &'static str {
     }
 }
 
+/// The recorder had no reply for the call that Python made, so what it recorded after admission is
+/// the recorder's own failure. Only the admission says something. With an ordinary reply, Python
+/// sends each of these requests.
+fn unscripted(case: &Case) -> bool {
+    case.provider.is_empty()
+        && case.response.status == 500
+        && case.response.body == b"Internal Server Error"
+}
+
 fn run(case: &Case, replies: &[Reply], counts: &mut Counts) -> Result<Observed, String> {
     let op = operation(case.operation());
     let metered = case.accounting != gw_golden::case::Accounting::None;
@@ -101,6 +114,10 @@ fn run(case: &Case, replies: &[Reply], counts: &mut Counts) -> Result<Observed, 
         response: Some(failed(error)),
         attempts: Some(Vec::new()),
     };
+    if String::from_utf8_lossy(&case.response.body).contains(ROUTING) {
+        counts.elsewhere.push(case.id.clone());
+        return Ok(Observed::default());
+    }
     let (request, route) = match pipeline(case, op) {
         Ok(found) => found,
         Err(error) => return Ok(refused(&error)),
@@ -148,7 +165,7 @@ fn run(case: &Case, replies: &[Reply], counts: &mut Counts) -> Result<Observed, 
             return Ok(seen);
         }
     };
-    if case.provider.is_empty() {
+    if case.provider.is_empty() && !unscripted(case) {
         // A grant, a price or a budget refused it.
         counts.elsewhere.push(case.id.clone());
         return Ok(Observed::default());
@@ -165,12 +182,14 @@ fn run(case: &Case, replies: &[Reply], counts: &mut Counts) -> Result<Observed, 
         AuthStyle::XiApiKey => ("xi-api-key".into(), key.into()),
         other => return Err(format!("{other:?}")),
     });
-    let provider = Some(vec![gw_golden::Sent {
-        method: "POST".into(),
-        url: prepared.out.url.clone(),
-        headers,
-        body: prepared.out.body.to_bytes().to_vec(),
-    }]);
+    let provider = (!unscripted(case)).then(|| {
+        vec![gw_golden::Sent {
+            method: "POST".into(),
+            url: prepared.out.url.clone(),
+            headers,
+            body: prepared.out.body.to_bytes().to_vec(),
+        }]
+    });
     let mut call = call(&size.map_err(|e| e.to_string())?);
     // The translator's own size, except for the fraction that `Call` can't hold.
     let (kind, count) = prepared.call.units.ok_or("no size")?;
@@ -178,6 +197,17 @@ fn run(case: &Case, replies: &[Reply], counts: &mut Counts) -> Result<Observed, 
         call.units = Some((units(kind).to_owned(), count.to_string()));
     }
 
+    // The policy of the recorder: 7 for each character of speech.
+    let policy = case.accounting == gw_golden::case::Accounting::Policy;
+    let held = policy.then(|| u128::from(count) * 7);
+    if unscripted(case) {
+        counts.unscripted += 1;
+        let attempts = case.attempts.first().map(|seen| Attempt { call, held, ..seen.clone() });
+        return Ok(Observed {
+            attempts: Some(attempts.into_iter().collect()),
+            ..Observed::default()
+        });
+    }
     let (status, headers, chunks, end) = match &replies[0] {
         Reply::Answer { status, headers, chunks, end } => (*status, headers, chunks, *end),
         Reply::Fail(_) => {
@@ -212,9 +242,6 @@ fn run(case: &Case, replies: &[Reply], counts: &mut Counts) -> Result<Observed, 
         gw_types::Proof::Unknown => Proof::Unknown,
         other => return Err(format!("{other:?}")),
     };
-    // The policy of the recorder: 7 for each character of speech.
-    let policy = case.accounting == gw_golden::case::Accounting::Policy;
-    let held = policy.then(|| u128::from(count) * 7);
     let attempt = Attempt {
         call,
         held,
@@ -229,9 +256,15 @@ fn run(case: &Case, replies: &[Reply], counts: &mut Counts) -> Result<Observed, 
     Ok(Observed { provider, response: Some(shown), attempts })
 }
 
+/// The corpus. `GW_GOLDEN` can name another copy with the same layout.
+fn root() -> PathBuf {
+    std::env::var_os("GW_GOLDEN")
+        .map_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../gw-golden"), PathBuf::from)
+}
+
 #[test]
 fn golden() {
-    let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../gw-golden/corpus");
+    let corpus = root().join("corpus");
     let rulings = Rulings::load(&corpus.join("../rulings.toml")).unwrap();
     let mut failures = 0;
     for (family, op) in PAIRS {
@@ -243,15 +276,15 @@ fn golden() {
             _ => "transcriptions",
         };
         let cases = load_all(&corpus, &format!("{family}/{name}/*")).unwrap();
-        assert!(!cases.is_empty(), "{family}/{name}");
+        assert!(!cases.is_empty() || std::env::var_os("GW_GOLDEN").is_some());
         let mut counts = Counts::default();
         let mut subject = |case: &Case, replies: &[Reply]| run(case, replies, &mut counts);
         let report = replay(&cases, &mut subject, &rulings, &Options::default());
         println!("== {family}/{name}\n{}", report.text(4));
         println!(
-            "Refused before admission instead of after: {}. No reply to read: {}. Refused by \
-             another crate: {:?}\n",
-            counts.refused_earlier, counts.no_reply, counts.elsewhere
+            "Refused before admission instead of after: {}. No reply to read: {}. Recorded \
+             without a reply: {}. Refused by another crate: {:?}\n",
+            counts.refused_earlier, counts.no_reply, counts.unscripted, counts.elsewhere
         );
         failures += report.failed;
     }

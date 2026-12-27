@@ -8,6 +8,7 @@
 //! | [`observe`] | `_ObservedStream` and the buffered half of `execute` in `providers/execution.py` |
 //! | [`contract`] | `response_contract.py`, `gateway_core/contracts.py` in enforce mode |
 //! | [`views`] | sizing views of `harness_wire.py` |
+//! | [`text`] | nothing: string ends in JSON that was checked before |
 //! | [`multipart`] | `providers/uploads.py`, Starlette's parser |
 
 pub mod aws;
@@ -17,6 +18,7 @@ pub mod multipart;
 pub mod observe;
 mod scan;
 pub mod sse;
+pub mod text;
 pub mod usage;
 pub mod views;
 

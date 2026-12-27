@@ -12,12 +12,82 @@ pub(crate) fn mask(text: &str, secrets: &[Secret]) -> String {
     gw_types::mask(text, secrets.iter().map(Secret::expose))
 }
 
-/// Mask every string in a value. Keys stay.
+/// Member names that clients read in a failed reply. A short deployment or host name can be a
+/// part of one, so they stay.
+const PROTOCOL: [&str; 34] = [
+    "annotations",
+    "arguments",
+    "background",
+    "call_id",
+    "code",
+    "content",
+    "created_at",
+    "details",
+    "error",
+    "id",
+    "incomplete_details",
+    "input_tokens",
+    "input_tokens_details",
+    "instructions",
+    "item",
+    "max_output_tokens",
+    "message",
+    "metadata",
+    "model",
+    "name",
+    "object",
+    "output",
+    "output_tokens",
+    "param",
+    "reason",
+    "reasoning",
+    "response",
+    "role",
+    "sequence_number",
+    "status",
+    "text",
+    "total_tokens",
+    "type",
+    "usage",
+];
+
+/// Mask the member names of one object. No name appears twice afterwards.
+pub(crate) fn mask_names(members: &mut [(String, Value)], secrets: &[Secret]) {
+    hide_names(members, |name| Some(mask(name, secrets)).filter(|masked| masked != name));
+}
+
+/// Give names a new text where `hide` has one, with a number if another member has it already.
+fn hide_names(members: &mut [(String, Value)], hide: impl Fn(&str) -> Option<String>) {
+    let hidden = |(at, (name, _)): (usize, &(String, Value))| {
+        (!PROTOCOL.contains(&&**name)).then(|| hide(name)).flatten().map(|masked| (at, masked))
+    };
+    let hidden: Vec<(usize, String)> = members.iter().enumerate().filter_map(hidden).collect();
+    if hidden.is_empty() {
+        return;
+    }
+    let changed: HashSet<usize> = hidden.iter().map(|(at, _)| *at).collect();
+    let kept = members.iter().enumerate().filter(|(at, _)| !changed.contains(at));
+    let mut taken: HashSet<String> = kept.map(|(_, (name, _))| name.clone()).collect();
+    let mut count = 1;
+    for (at, masked) in hidden {
+        let mut name = masked.clone();
+        while !taken.insert(name.clone()) {
+            count += 1;
+            name = format!("{masked} {count}");
+        }
+        if let Some(member) = members.get_mut(at) {
+            member.0 = name;
+        }
+    }
+}
+
+/// Mask every string in a value, member names too.
 pub(crate) fn mask_value(value: &mut Value, secrets: &[Secret]) {
     match value {
         Value::String(text) => *text = mask(text, secrets),
         Value::Array(items) => items.iter_mut().for_each(|item| mask_value(item, secrets)),
         Value::Object(members) => {
+            mask_names(members, secrets);
             members.iter_mut().for_each(|(_, member)| mask_value(member, secrets));
         }
         _ => {}
@@ -98,6 +168,7 @@ impl Encrypted {
     fn clean(&self, value: &mut Value) {
         match value {
             Value::Object(members) => {
+                hide_names(members, |name| self.quotes(name).then(|| HIDDEN.to_owned()));
                 for (name, member) in members {
                     match (&**name, &mut *member) {
                         ("metadata", _) => *member = Value::Object(Vec::new()),
@@ -161,6 +232,9 @@ pub(crate) fn is_failure(kind: &str) -> bool {
 pub(crate) fn rewrite(response: &mut Value, alias: &str, secrets: &[Secret], failed_event: bool) {
     let mask_all = failed_event || failed(response);
     let Value::Object(members) = response else { return };
+    if mask_all {
+        mask_names(members, secrets);
+    }
     for (name, value) in members {
         let word = value.as_str().unwrap_or_default();
         match &**name {
@@ -191,6 +265,22 @@ mod tests {
         ] {
             assert_eq!(mask(text, &secrets), expected);
         }
+    }
+
+    #[test]
+    fn member_names_are_masked_and_stay_apart() {
+        let text = r#"{"code":1,"a key-1":2,"b key-1":3,"key-1":4,"***":5,"x":{"key-1":6}}"#;
+        let mut value = gw_types::JsonText::client(text.into()).unwrap().value();
+        // The last one is a deployment that is named like a member.
+        mask_value(&mut value, &[Secret::new("key-1"), Secret::new("code")]);
+        let shown = json::encode(&value).unwrap();
+        let want = r#"{"code":1,"a ***":2,"b ***":3,"*** 2":4,"***":5,"x":{"***":6}}"#;
+        assert_eq!(shown, want);
+        let payload = "0123456789abcdefghijklmnopqrstuvwxyz";
+        let mut encrypted = Encrypted::new(vec![payload.into()], "hidden").unwrap();
+        let mut value = Value::Object(vec![(format!("bad {payload}"), Value::Null)]);
+        encrypted.withhold(&mut value);
+        assert_eq!(json::encode(&value).unwrap(), r#"{"***":null}"#);
     }
 
     #[test]

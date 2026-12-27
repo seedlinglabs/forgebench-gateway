@@ -1,12 +1,12 @@
 //! ConverseStream messages to Chat events.
 
 use crate::bedrock::{finish_reason, identifier, usage};
-use crate::frames::{Frames, Header, Message};
 use crate::node::{Mode, Node, Text, parse, quote};
 use crate::reply::{UNPROVEN, completed, completion_id, now, push_joined};
 use crate::request::ok;
 use crate::text::hide;
 use gw_types::{Family, GatewayError, Outcome, Secret, StreamStage};
+use gw_wire::aws::{Header, Message, Messages};
 use std::collections::HashSet;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -16,7 +16,7 @@ enum Block {
 }
 
 pub(crate) struct Converse {
-    frames: Frames,
+    frames: Messages,
     inner: Translation,
 }
 
@@ -70,7 +70,7 @@ impl Converse {
             usage: None,
             ambiguous: false,
         };
-        Self { frames: Frames::default(), inner }
+        Self { frames: Messages::new(), inner }
     }
 }
 

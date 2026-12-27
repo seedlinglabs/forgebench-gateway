@@ -103,6 +103,12 @@ impl<'a> Node<'a> {
         self.int().and_then(|n| u128::try_from(n).ok())
     }
 
+    /// The digits of a [`count`](Self::count), however many.
+    pub(crate) fn digits(self) -> Option<&'a str> {
+        self.count()?;
+        self.number().map(|text| if text == "-0" { "0" } else { text })
+    }
+
     /// A number that fits a double. Huge integers don't, as in `math.isfinite`.
     pub(crate) fn is_finite(self) -> bool {
         let raw = self.raw();

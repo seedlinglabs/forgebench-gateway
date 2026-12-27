@@ -5,6 +5,7 @@
 //! else follows Python: member access, truth, equality and `json.dumps`.
 
 use gw_types::{MAX_JSON_DEPTH, Number, Value};
+use gw_wire::text::string_end;
 use memchr::{memchr, memchr2};
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -157,7 +158,9 @@ impl<'a> Str<'a> {
 
     /// Whether it holds an unpaired surrogate, which can't be sent as UTF-8.
     pub(crate) fn lone(&self) -> bool {
-        self.esc && self.raw.contains("\\u") && self.chars().any(|c| (0xd800..0xe000).contains(&c))
+        self.esc
+            && memchr::memmem::find(self.raw.as_bytes(), b"\\u").is_some()
+            && self.chars().any(|c| (0xd800..0xe000).contains(&c))
     }
 
     /// The same text with only the escapes `json.dumps` needs. Equal texts are then equal bytes.
@@ -789,11 +792,16 @@ impl<'a> Parser<'a> {
     fn string(&mut self) -> P<Str<'a>> {
         self.at += 1;
         let start = self.at;
+        if self.checked {
+            let end = string_end(self.b, start).ok_or(ParseError::Syntax)?;
+            self.at = end.quote + 1;
+            return Ok(Str { raw: Cow::Borrowed(&self.text[start..end.quote]), esc: end.escaped });
+        }
         let mut esc = false;
         loop {
             let rest = self.b.get(self.at..).unwrap_or_default();
             let n = memchr2(b'"', b'\\', rest).ok_or(ParseError::Syntax)?;
-            if !self.checked && rest[..n].iter().any(|&b| b < 0x20) {
+            if rest[..n].iter().any(|&b| b < 0x20) {
                 return Err(ParseError::Syntax);
             }
             self.at += n;

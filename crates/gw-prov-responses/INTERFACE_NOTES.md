@@ -7,6 +7,7 @@
 5. **A reply that can't be written as JSON** (an unpaired surrogate) is a 502 for the client, but Python settles it as complete. `GatewayError` has a `proof` and no `state`. Treat `ReplyRejected` with a final proof as `Complete`.
 6. **The cost header needs more than `BufferedReply` has:** whether the reply repeated a key, and whether cached and reasoning counters were consistent.
 7. **`full_input` is always set** for requests a pool may send, because `ApiRequest` can't say whether it is needed. It is `None` for reasoning, compacted windows and customer endpoints.
+8. **`gw_size::scan_request` has no Responses view.** It knows Chat and Messages, so this crate still decodes the body and calls `token_sizes`. An `Api::Responses` would need both views of `gw_wire::views`: `responses_view` leaves out assistant turns, and `responses_slots` counts everything.
 
 ## Left to the pipeline
 

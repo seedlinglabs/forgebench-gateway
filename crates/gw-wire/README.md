@@ -5,7 +5,8 @@ Reads what clients and providers send. It has no I/O and no credentials.
 | Module | Use it to |
 | --- | --- |
 | `sse` | Split an event stream, cut anywhere, into complete events. `TailBudget` limits how much of a rejected stream is still read |
-| `aws` | Decode AWS binary event streams. Both checksums are verified |
+| `aws` | Decode AWS binary event streams. Both checksums are verified. `EventStreamDecoder` gives events and turns exceptions into errors. `Messages` gives whole messages with their headers, as Converse needs |
+| `text` | Find the end of a string in JSON that was checked before |
 | `observe` | Learn how a reply ended and whether its usage may be charged. `UsageObserver` for streams, `buffered` for complete replies |
 | `usage` | Normalise Messages, Responses and Gemini counters |
 | `contract` | Hold a Chat stream until its first meaningful delta, and reject tool calls nobody asked for |
@@ -17,7 +18,7 @@ Reads what clients and providers send. It has no I/O and no credentials.
 - `Observed::proof()` is the only thing settlement needs. It is `Unknown` unless every rule of the format was kept.
 - Call `UsageObserver::end` once, with how the stream ended. `Ending::Broken` is for connection and idle failures, `Ending::Failed` for a stage that refused the stream. They can settle differently. Pass a translator's `Evidence` only after a clean end.
 - `UsageObserver::feed` and `observe` must see every event, including those hidden from the client later.
-- `AwsError::detail` holds provider text. Mask it before it reaches an error or a log.
+- `EventStreamDecoder::new` takes the secrets of the call, and `AwsError::detail` never shows them. `Messages` knows no secrets: only what looks like a key is hidden there.
 - `ReplyContract` judges a whole chunk before any of it is sent. The verdict can therefore depend on how the stream was cut, exactly as in Python. Feed it one event at a time to make it independent of that.
 
 ## Differences from Python

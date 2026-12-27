@@ -4,7 +4,7 @@
 mod common;
 
 use common::{End, run};
-use gw_golden::case::{self, Accounting};
+use gw_golden::case::{self, Accounting, Sensitive};
 use gw_golden::{Attempt, Case, Observed, Options, Reply, Rulings, load_all, replay};
 use gw_prov_responses::{PAIRS, Responses};
 use gw_types::{
@@ -12,7 +12,7 @@ use gw_types::{
     render,
 };
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 fn setting<'a>(case: &'a Case, name: &str) -> &'a str {
@@ -80,9 +80,13 @@ fn elsewhere(case: &Case) -> bool {
         && (body.contains("\"detail\":") || admission.iter().any(|text| body.contains(text)))
 }
 
-/// The recorder had no reply for this request, so its provider failed with an exception.
-fn was_not_answered(case: &Case) -> bool {
-    case.provider.is_empty() && case.response.status == 500 && !case.attempts.is_empty()
+/// The recorder had no reply for the call that Python made, so what it recorded after admission is
+/// the recorder's own failure. Only the admission says something. With an ordinary reply, Python
+/// sends each of these requests.
+fn unscripted(case: &Case) -> bool {
+    case.provider.is_empty()
+        && case.response.status == 500
+        && case.response.body == b"Internal Server Error"
 }
 
 fn price(prompt: u64, completion: u64) -> Option<u128> {
@@ -151,8 +155,8 @@ fn subject(case: &Case, replies: &[Reply]) -> Result<Observed, String> {
         headers: seen.headers,
         body: seen.body.to_vec(),
     }]);
-    if was_not_answered(case) {
-        let recorded = case.attempts.first().ok_or("no attempt")?;
+    if unscripted(case) {
+        let Some(recorded) = case.attempts.first() else { return Ok(Observed::default()) };
         let call = admitted(case, &seen.call);
         let held = price(seen.call.prompt_tokens, seen.call.completion_tokens);
         let attempt = Attempt { call, held, ..recorded.clone() };
@@ -215,9 +219,15 @@ fn subject(case: &Case, replies: &[Reply]) -> Result<Observed, String> {
     })
 }
 
+/// The corpus. `GW_GOLDEN` can name another copy with the same layout.
+fn root() -> PathBuf {
+    std::env::var_os("GW_GOLDEN")
+        .map_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../gw-golden"), PathBuf::from)
+}
+
 #[test]
 fn recorded_cases() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../gw-golden");
+    let root = root();
     let filter = std::env::var("GOLDEN").unwrap_or_else(|_| "*".into());
     let mut cases = Vec::new();
     for (family, op) in PAIRS {
@@ -255,9 +265,11 @@ fn recorded_cases() {
         "openai_compatible_responses/responses/stream/bad-utf8",
         "openai_compatible_responses/responses/hosted/customer-responses-stream-rejects-ambiguous-or-non-text-events.11",
     ];
-    let dependent = cases.iter().filter(|case| cut.contains(&&*case.id)).count();
+    let dependent: Vec<&Case> = cases.iter().filter(|case| cut.contains(&&*case.id)).collect();
+    assert!(dependent.iter().all(|case| case.split_sensitive != Sensitive::No));
+    let dependent = dependent.len();
     cases.retain(|case| !cut.contains(&&*case.id));
-    let unscripted = cases.iter().filter(|case| was_not_answered(case)).count();
+    let unscripted = cases.iter().filter(|case| unscripted(case)).count();
     println!("{unscripted} recorded without a provider reply: only their call is compared");
     for case in &mut cases {
         // The pipeline makes this header from the settled amount.

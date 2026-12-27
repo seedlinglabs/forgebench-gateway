@@ -128,11 +128,26 @@ dependencies = [
  "bytes",
  "crc32fast",
  "gw-golden",
+ "gw-prov-gemini",
  "gw-size",
  "gw-types",
  "gw-wire",
  "rand",
  "serde_json",
+ "simdutf8",
+]
+
+[[package]]
+name = "gw-prov-gemini"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "bytes",
+ "gw-size",
+ "gw-types",
+ "gw-wire",
+ "memchr",
+ "rand",
  "simdutf8",
 ]
 

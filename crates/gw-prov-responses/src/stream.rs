@@ -4,7 +4,7 @@
 //! a failure change.
 
 use crate::json::{Members, encode, quoted, string, tree};
-use crate::mask::{Encrypted, failed, failed_event, is_failure, mask_value, rewrite};
+use crate::mask::{Encrypted, failed, failed_event, is_failure, mask_names, mask_value, rewrite};
 use crate::reply::{Kind, Reader};
 use gw_types::{Family, GatewayError, Operation, Outcome, Proof, Secret, StreamStage, Value};
 use gw_wire::observe::{Ending, Evidence, UsageObserver};
@@ -75,6 +75,9 @@ struct Rules {
     azure: bool,
     /// Azure: the last event came.
     terminal: bool,
+    /// The event has no blank line after it. Clients may show such a rest as text, so it is
+    /// written the way Python writes it.
+    tail: bool,
     alias: Arc<str>,
     secrets: Vec<Secret>,
     encrypted: Option<Encrypted>,
@@ -88,6 +91,7 @@ impl Stage {
             rules: Rules {
                 azure: reader.kind == Kind::Azure,
                 terminal: false,
+                tail: false,
                 alias: reader.alias,
                 secrets: reader.secrets,
                 encrypted: reader.encrypted,
@@ -164,7 +168,8 @@ impl Rules {
             && inner.raw(response, "error").is_none_or(|raw| raw == "null")
             && inner.raw(response, "status").and_then(string).as_deref() != Some("failed")
         {
-            let plain = !inner.flags.repeated
+            let plain = !self.tail
+                && !inner.flags.repeated
                 && !members.flags.repeated
                 && !text.contains(['\n', '\r'])
                 && !raw.is_empty();
@@ -242,6 +247,9 @@ impl Rules {
         let has_response = response(&event);
         let key = self.secrets.first().map_or("", Secret::expose);
         if let Value::Object(members) = &mut event {
+            if failed {
+                mask_names(members, &self.secrets);
+            }
             for (name, value) in members {
                 if name == "response" && has_response {
                     rewrite(value, &self.alias, &self.secrets, failure);
@@ -333,6 +341,7 @@ impl StreamStage for Stage {
             out.extend_from_slice(&tail.unwrap_or_default());
         } else if let Some(raw) = tail {
             let before = out.len();
+            self.rules.tail = true;
             self.rules
                 .frame(SseFrame { raw: &raw }, out)
                 .and_then(|()| self.watch.see(out.get(before..).unwrap_or_default()))

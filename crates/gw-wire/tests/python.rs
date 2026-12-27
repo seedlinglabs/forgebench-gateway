@@ -431,7 +431,7 @@ fn aws(case: &Case, report: &mut Report) {
     // Python drops the events before an error in the same chunk. Byte by byte it shows them all.
     let (_, python, _) = each_cut(&raw, case).nth(1).unwrap();
     for (chunks, _, how) in each_cut(&raw, case) {
-        let (mut decoder, mut events) = (EventStreamDecoder::new(), vec![]);
+        let (mut decoder, mut events) = (EventStreamDecoder::new(Vec::new()), vec![]);
         let mut result = Ok(());
         for chunk in chunks {
             result = decoder.feed(chunk, |e| events.push(json!([e.kind, unhex(e.payload)])));

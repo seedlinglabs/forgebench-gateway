@@ -80,6 +80,8 @@ fn errors(text: &str) -> Vec<String> {
             format!(r#"{{"type":"overloaded_error","code":429,"message":{text}}}"#),
             format!(r#"{{"code":{text},"type":{text},"message":[{text}]}}"#),
             format!(r#"{{"detail":{{"a":[{text}]}}}}"#),
+            format!(r#"{{"message":"bad","details":{{{text}:1}}}}"#),
+            format!(r#"{{{text}:{{{text}:[]}}}}"#),
             format!("[{text}]"),
             text,
         ]

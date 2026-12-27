@@ -3,7 +3,7 @@
 
 use gw_bridges::google::{Method, google_to_chat};
 use gw_bridges::{Client, messages_to_chat, require_preserved};
-use gw_types::{ApiRequest, Body, JsonText, Operation};
+use gw_types::{ApiRequest, Body, JsonText, Operation, Splice};
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
@@ -44,7 +44,11 @@ fn main() {
             headers: Vec::new(),
         };
         let chat = messages_to_chat(&request).unwrap();
-        let sent = Body::Owned(chat.text.bytes().clone());
+        let model = chat.text.member("model").unwrap();
+        let mut splice = Splice::new(chat.text.bytes().clone());
+        splice.replace(model, "\"b\"".into());
+        let sent = Body::Owned(splice.to_bytes());
+        let spliced = Body::Spliced(splice);
         let google = JsonText::client(google.into()).unwrap();
         println!("{} bytes", request.text.bytes().len());
         println!(
@@ -52,8 +56,13 @@ fn main() {
             best(|| drop(black_box(messages_to_chat(&request))))
         );
         println!(
-            "  require_preserved {:9.1} us",
+            "  require_preserved {:9.1} us, {:.1} us for a rebuilt body",
+            best(|| drop(black_box(require_preserved(&chat.text, &spliced)))),
             best(|| drop(black_box(require_preserved(&chat.text, &sent))))
+        );
+        println!(
+            "  strict parse      {:9.1} us, done by the server before",
+            best(|| drop(black_box(JsonText::client(request.text.bytes().clone()))))
         );
         println!(
             "  google_to_chat    {:9.1} us",

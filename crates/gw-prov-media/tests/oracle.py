@@ -361,7 +361,8 @@ def reply(op, family):
     wild = True
     status = 200 if chance(.95) else pick([201, 202, 206])
     if op == "speech":
-        mimes = ["audio/mpeg", "audio/wav; rate=1", "application/octet-stream", "Audio/PCM", "application/json", "text/html", "", "audio/", " audio/ogg ", "audio/x-new"]
+        mimes = ["audio/mpeg", "audio/wav; rate=1", "application/octet-stream", "Audio/PCM", "application/json", "text/html", "", "audio/", " audio/ogg ", "audio/x-new",
+                 "audio/x\"><script>", "audio/a b", "audio/mpeg, text/html", "audio/a/b", "audio/vnd.x+y"]
         headers = [["content-type", pick(mimes)] for _ in range(pick([1, 1, 1, 1, 1, 0, 2]))]
         return status, headers, pick([b"ID3 audio", b"\0", b"", b"{}"]) if chance(.3) else b"ID3 audio"
     body = {"deepgram": deepgram_reply}.get(family, images_reply if op.startswith("image") else transcript_reply)()

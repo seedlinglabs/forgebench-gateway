@@ -5,7 +5,7 @@
 //! resources are refused.
 
 use crate::messages::source;
-use crate::tree::{Mode, Node, Raw, Writer, dumps, escape, python_str};
+use crate::tree::{Node, Raw, Writer, dumps, escape, mode_of, python_str};
 use gw_types::{ApiRequest, GatewayError, HttpRequest, JsonText, Operation, PromptBound, Value};
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -329,7 +329,9 @@ struct Messages {
 impl Messages {
     fn start(&mut self, role: &str) {
         self.any |= role != "system";
-        self.out.push_str(if self.out.is_empty() { "{\"role\":\"" } else { ",{\"role\":\"" });
+        // Every message ends with a brace, so a bracket is the start of the list.
+        let first = self.out.ends_with('[');
+        self.out.push_str(if first { "{\"role\":\"" } else { ",{\"role\":\"" });
         self.out.push_str(role);
         self.out.push('"');
     }
@@ -741,7 +743,8 @@ fn either<'n, 'a>(body: &'n Node<'a>, camel: &str, snake: &str) -> Option<Option
     }
 }
 
-fn convert(body: &Node<'_>, method: Method, alias: &str) -> Option<String> {
+/// `size` is the length of the request, a good guess for the result.
+fn convert(body: &Node<'_>, method: Method, alias: &str, size: usize) -> Option<String> {
     let mut body = body;
     let inner;
     if method == Method::Count
@@ -771,6 +774,10 @@ fn convert(body: &Node<'_>, method: Method, alias: &str) -> Option<String> {
     let instruction = either(body, "systemInstruction", "system_instruction")?;
 
     let mut messages = Messages::default();
+    messages.out.reserve(size + size / 16 + 256);
+    messages.out.push_str("{\"model\":\"");
+    escape(alias, false, &mut messages.out);
+    messages.out.push_str("\",\"messages\":[");
     if let Some(instruction) = instruction {
         messages.system(instruction)?;
     }
@@ -779,11 +786,7 @@ fn convert(body: &Node<'_>, method: Method, alias: &str) -> Option<String> {
     }
     check(messages.any)?;
 
-    let mut out = String::with_capacity(messages.out.len() + 256);
-    out.push_str("{\"model\":\"");
-    escape(alias, false, &mut out);
-    out.push_str("\",\"messages\":[");
-    out.push_str(&messages.out);
+    let mut out = messages.out;
     let stream = method == Method::Stream;
     out.push_str(if stream { "],\"stream\":true" } else { "],\"stream\":false" });
     let top_k = config.map_or(Some(None), |config| generation(config, &mut out))?;
@@ -813,8 +816,8 @@ pub fn google_to_chat(
     }
     let refused = || GatewayError::request("Invalid or unsupported Gemini request");
     let text = std::str::from_utf8(body.bytes()).map_err(|_| refused())?;
-    let node = Node::parse(text, Mode::Strict).map_err(|_| refused())?;
-    let chat = convert(&node, method, alias).ok_or_else(refused)?;
+    let node = Node::parse(text, mode_of(body)).map_err(|_| refused())?;
+    let chat = convert(&node, method, alias, text.len()).ok_or_else(refused)?;
     Ok(ApiRequest {
         op: Operation::Chat,
         alias: alias.into(),
@@ -828,6 +831,10 @@ pub fn google_to_chat(
 /// The estimate behind `countTokens`: tokens and the ceiling for the call that charges the
 /// minute limit. `chat` is a converted request.
 pub fn count_tokens(chat: &ApiRequest) -> Result<(u64, PromptBound), GatewayError> {
+    // One pass over the text. Attachments and other rare shapes need the values.
+    if let Ok(scanned) = gw_size::scan_request(chat.text.bytes(), gw_size::Api::Chat) {
+        return Ok((scanned.sizes.prompt, PromptBound::from(&scanned.sizes.bound)));
+    }
     let body = chat.text.value();
     let messages = body.get("messages").and_then(Value::as_array).unwrap_or_default();
     let sizes = gw_size::token_sizes(messages, &gw_size::Extra::from_body(&body), &[], false)

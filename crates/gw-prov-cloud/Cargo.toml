@@ -9,7 +9,6 @@ publish = false
 
 [dependencies]
 bytes = "1"
-crc32fast = "1"
 gw-size = { path = "../gw-size" }
 gw-types = { path = "../gw-types" }
 gw-wire = { path = "../gw-wire" }
@@ -17,7 +16,9 @@ rand = "0.9"
 simdutf8 = "0.1"
 
 [dev-dependencies]
+crc32fast = "1"
 gw-golden = { path = "../gw-golden" }
+gw-prov-gemini = { path = "../gw-prov-gemini" }
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 
 [profile.release]

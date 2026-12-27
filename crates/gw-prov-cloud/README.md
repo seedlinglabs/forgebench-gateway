@@ -1,6 +1,6 @@
 # gw-prov-cloud
 
-Chat translators for AWS Bedrock Converse, Azure OpenAI, Azure AI Foundry and Cohere v2, buffered and streaming. No I/O. [INTERFACE_NOTES.md](INTERFACE_NOTES.md) says what callers must know. **Foundry can't authenticate until note 1 is resolved.**
+Chat translators for AWS Bedrock Converse, Azure OpenAI, Azure AI Foundry and Cohere v2, buffered and streaming. No I/O. [INTERFACE_NOTES.md](INTERFACE_NOTES.md) says what callers must know.
 
 ```rust
 let mut table = Registry::new();
@@ -12,7 +12,7 @@ assert!(gw_prov_cloud::register(&mut table));
 - `request.rs` drops unset options, cleans messages that came from an SDK, and sizes the request.
 - `node.rs` is a JSON tree of source slices. Whatever nobody changed is copied, not rebuilt. Plain Azure and Foundry requests are the client's own bytes with one or two edits.
 - `bedrock.rs`, `azure.rs`, `foundry.rs` and `cohere.rs` check and translate requests and buffered replies. Every refusal happens before anything is sent.
-- `bedrock_stream.rs` reads AWS event messages, framed by `frames.rs`. Both checksums are verified before a message is used.
+- `bedrock_stream.rs` reads AWS event messages, framed by `gw_wire::aws::Messages`. Both checksums are verified before a message is used.
 - `tools.rs` and `pattern.rs` remove schema patterns that Python's `re` can't compile, as LiteLLM does.
 
 ## Differences from Python
@@ -35,7 +35,6 @@ assert!(gw_prov_cloud::register(&mut table));
 | --- | --- |
 | `gw-types`, `gw-wire`, `gw-size` | Interfaces, SSE framing and usage proof, sizes |
 | `bytes` | The interface's buffer type |
-| `crc32fast` | AWS checksums with hardware instructions |
 | `simdutf8` | Fast UTF-8 check of whole bodies |
 | `rand` | Completion IDs |
 

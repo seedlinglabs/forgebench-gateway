@@ -18,7 +18,6 @@ mod bedrock;
 mod bedrock_stream;
 mod cohere;
 mod foundry;
-mod frames;
 mod node;
 mod pattern;
 mod reply;

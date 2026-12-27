@@ -52,7 +52,11 @@ fn main() {
             let req = request(&raw);
             let parse = timed(|| drop(black_box(JsonText::client(raw.clone()))));
             let prepare = timed(|| drop(black_box(translator.prepare(&req, &target).unwrap())));
-            println!("{family} {size}: parse {parse:.1} us, prepare {prepare:.1} us");
+            let scan = timed(|| drop(black_box(gw_size::scan_request(&raw, gw_size::Api::Chat))));
+            println!(
+                "{family} {size}: parse {parse:.1} us, scan_request {scan:.1} us, \
+                 prepare {prepare:.1} us"
+            );
         }
         let prepared = translator.prepare(&request(&read(format!("{family}-1k.json"))), &target);
         let head = ReplyHead { status: 200, headers: Vec::new() };

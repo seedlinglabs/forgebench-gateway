@@ -613,8 +613,10 @@ def unique_streams(root):
         op = "aws" if "amazon" in kind else op if op in FAMILIES else "chat"
         _, outcomes = found.setdefault((op, family, raw, end), (name, []))
         # A second send belongs to another attempt than the outcome at the top.
-        # Without a 200 an earlier stage refused the stream, and the observer never ran.
-        if (outcome := case.get("outcome")) and outcome["status"] == 200 and len(case["provider"]) == 1 and case["request"]["path"] in PATHS[op if op in PATHS else "chat"]:
+        # Without a 200 an earlier stage refused the stream, and the observer never ran. If only the
+        # gateway's side was cut, a stage refused an event, and the observer never saw the rest.
+        refused = end == "clean" and case["response"].get("end") == "cut"
+        if not refused and (outcome := case.get("outcome")) and outcome["status"] == 200 and len(case["provider"]) == 1 and case["request"]["path"] in PATHS[op if op in PATHS else "chat"]:
             short = {"state": outcome["state"], "proof": outcome["proof"]}
             if short not in outcomes:
                 outcomes.append(short)

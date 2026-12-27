@@ -2,7 +2,7 @@
 //!
 //! Everything that Chat can't express is refused. Nothing is dropped silently.
 
-use crate::tree::{Mode, Node, Raw, Writer, escape, is_int, number};
+use crate::tree::{Mode, Node, Raw, Writer, escape, is_int, mode_of, number};
 use gw_types::{ApiRequest, Body, GatewayError, JsonText, Operation};
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -294,7 +294,9 @@ struct History<'a> {
 
 impl<'a> History<'a> {
     fn open(&mut self, role: &str) {
-        self.out.push_str(if self.out.is_empty() { "{\"role\":\"" } else { ",{\"role\":\"" });
+        // Every message ends with a brace, so a bracket is the start of the list.
+        let first = self.out.ends_with('[');
+        self.out.push_str(if first { "{\"role\":\"" } else { ",{\"role\":\"" });
         self.out.push_str(role);
         self.out.push('"');
     }
@@ -391,12 +393,13 @@ impl<'a> History<'a> {
         Ok(())
     }
 
-    fn read(messages: &Node<'a>) -> Res<String> {
+    /// Append the messages to `out`, which ends with the bracket or the system message.
+    fn read(messages: &Node<'a>, out: String) -> Res<String> {
         let root = &At::Name("messages");
         let Some(messages) = messages.items().filter(|items| !items.is_empty()) else {
             return root.refuse("expected a nonempty list");
         };
-        let mut history = Self::default();
+        let mut history = Self { out, ..Self::default() };
         let mut user_last = false;
         for (i, message) in messages.iter().enumerate() {
             let at = &At::Item(root, i);
@@ -574,7 +577,8 @@ fn blank(text: &str) -> bool {
     text.chars().all(|c| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c))
 }
 
-fn convert(body: &Node<'_>) -> Res<(String, bool)> {
+/// `size` is the length of the request, a good guess for the result.
+fn convert(body: &Node<'_>, size: usize) -> Res<(String, bool)> {
     let sampling = ["temperature", "top_p"];
     fields(
         body,
@@ -589,22 +593,24 @@ fn convert(body: &Node<'_>) -> Res<(String, bool)> {
     let Some(limit) = body.at("max_tokens").int().filter(|n| !n.starts_with(['-', '0'])) else {
         return At::Name("max_tokens").refuse("expected a positive integer");
     };
-    let history = History::read(body.at("messages"))?;
 
-    let mut out = String::with_capacity(history.len() + 256);
+    let mut out = String::with_capacity(size + size / 16 + 256);
     out.push_str("{\"model\":");
     quoted(model, &mut out);
     out.push_str(",\"messages\":[");
-    match body.get("system") {
-        None => {}
-        Some(Node::Arr(items, _)) if items.is_empty() => {}
-        Some(system) => {
-            out.push_str(r#"{"role":"system","content":"#);
-            chat_content(&texts(system, &At::Name("system"))?, &mut out);
-            out.push_str("},");
-        }
+    let system = match body.get("system") {
+        None => None,
+        Some(Node::Arr(items, _)) if items.is_empty() => None,
+        Some(system) => Some(texts(system, &At::Name("system"))),
+    };
+    if let Some(Ok(texts)) = &system {
+        out.push_str(r#"{"role":"system","content":"#);
+        chat_content(texts, &mut out);
+        out.push('}');
     }
-    out.push_str(&history);
+    // Python looks at the messages first, so their errors come before the system text's.
+    let mut out = History::read(body.at("messages"), out)?;
+    system.transpose()?;
     out.push_str("],\"max_completion_tokens\":");
     out.push_str(limit);
     let stream = flag(body.get("stream"), &At::Name("stream"))?;
@@ -632,9 +638,9 @@ fn convert(body: &Node<'_>) -> Res<(String, bool)> {
 pub fn messages_to_chat(request: &ApiRequest) -> Result<ApiRequest, GatewayError> {
     let text = std::str::from_utf8(request.text.bytes()).unwrap_or_default();
     // It passed the same rules before. A failure here would be a bug, not bad input.
-    let body = Node::parse(text, Mode::Strict)
+    let body = Node::parse(text, mode_of(&request.text))
         .map_err(|_| GatewayError::request("Expected unambiguous Messages JSON"))?;
-    let (chat, stream) = convert(&body)?;
+    let (chat, stream) = convert(&body, text.len())?;
     let text = JsonText::client(chat.into())
         .map_err(|_| GatewayError::request("Messages request could not be converted"))?;
     Ok(ApiRequest {
@@ -647,34 +653,114 @@ pub fn messages_to_chat(request: &ApiRequest) -> Result<ApiRequest, GatewayError
     })
 }
 
+/// Members that may differ: the model's name, and options that a gateway adds to streams.
+fn may_differ(key: &str) -> bool {
+    key == "model" || key == "stream_options"
+}
+
+/// Whether both have the same members with the same text. That is common, and cheap to see.
+fn same_bytes(chat: &JsonText, sent: &JsonText) -> bool {
+    let within = |a: &JsonText, b: &JsonText| {
+        a.members().filter(|(key, _)| !may_differ(key)).all(|(key, span)| {
+            b.member(key).is_some_and(|other| a.bytes().get(span) == b.bytes().get(other))
+        })
+    };
+    !sent.ambiguous() && within(chat, sent) && within(sent, chat)
+}
+
+/// The body that goes out, without the large values of `chat` that are in it untouched.
+///
+/// A translator that splices sends slices of the text it was given. A value inside such a slice
+/// is the value the client asked for, and nobody has to read it to know that.
+struct Outline {
+    text: String,
+    /// Where a value was left out, and the place of its member in `chat`.
+    kept: Vec<(usize, usize)>,
+}
+
+impl Outline {
+    /// `None` if a part isn't UTF-8.
+    fn new(chat: &JsonText, parts: &[&[u8]]) -> Option<Self> {
+        /// Shorter values are read again.
+        const LARGE: usize = 256;
+        let source = chat.bytes();
+        let start = source.as_ptr().addr();
+        let mut spans: Vec<_> = chat.members().map(|(_, span)| span).enumerate().collect();
+        spans.retain(|(_, span)| span.len() >= LARGE);
+        let mut out = Self { text: String::new(), kept: Vec::new() };
+        for part in parts {
+            // Where the part lies in the client's text, if it does.
+            let from = part.as_ptr().addr().checked_sub(start);
+            let from = from
+                .filter(|from| from.checked_add(part.len()).is_some_and(|end| end <= source.len()));
+            let mut done = 0;
+            for (member, span) in &spans {
+                let inside = from.and_then(|from| {
+                    Some(span.start.checked_sub(from)?..span.end.checked_sub(from)?)
+                });
+                let Some(inside) = inside.filter(|i| i.start >= done && i.end <= part.len()) else {
+                    continue;
+                };
+                out.text.push_str(std::str::from_utf8(part.get(done..inside.start)?).ok()?);
+                out.kept.push((out.text.len(), *member));
+                out.text.push_str("\"\"");
+                done = inside.end;
+            }
+            out.text.push_str(std::str::from_utf8(part.get(done..)?).ok()?);
+        }
+        Some(out)
+    }
+
+    /// The member of `chat` that `value`, a part of this text, stands for.
+    fn member(&self, value: &Node<'_>) -> Option<usize> {
+        let inside = value.raw()?.inner.as_ptr().addr();
+        let at = inside.checked_sub(self.text.as_ptr().addr())?.checked_sub(1)?;
+        self.kept.iter().find(|(place, _)| *place == at).map(|(_, member)| *member)
+    }
+}
+
 /// Refuse if a Chat translator changed the converted request for its model.
 ///
 /// Translators follow the reference client, which quietly drops options, moves system text into a
 /// user turn and edits some tool schemas. Call this before anything is held.
+///
+/// `chat` must be the text the translator got, not a copy. For a spliced body the check is then
+/// almost free.
 pub fn require_preserved(chat: &JsonText, upstream: &Body) -> Result<(), GatewayError> {
-    let parts = upstream.parts();
-    let sent = match *parts {
-        [only] => Cow::Borrowed(only),
-        _ => Cow::Owned(parts.concat()),
-    };
-    let parse = |text| Node::parse(std::str::from_utf8(text).ok()?, Mode::Python).ok();
-    let Some(sent) = parse(&*sent) else {
+    if let Body::Owned(sent) = upstream
+        && let Ok(sent) = JsonText::provider(sent.clone())
+        && same_bytes(chat, &sent)
+    {
+        return Ok(());
+    }
+    let outline = Outline::new(chat, &upstream.parts());
+    let parse = |text| Node::parse(text, Mode::Python).ok();
+    let Some((outline, sent)) = outline.as_ref().and_then(|o| Some((o, parse(&o.text)?))) else {
         return At::Name("request").refuse("the selected model needs a request that isn't JSON");
     };
-    let mut keys: Vec<Cow<'_, str>> = chat.members().map(|(key, _)| key.into()).collect();
+    let members: Vec<_> = chat.members().collect();
+    let mut keys: Vec<Cow<'_, str>> = members.iter().map(|(key, _)| (*key).into()).collect();
     keys.extend(sent.members().unwrap_or_default().iter().filter_map(|(key, _)| key.text()));
     keys.sort_unstable();
     keys.dedup();
     for key in keys {
-        if key == "model" || key == "stream_options" {
+        if may_differ(&key) {
             continue;
         }
-        let asked = chat.member(&key).and_then(|span| chat.bytes().get(span)).unwrap_or(b"null");
+        let place = members.iter().position(|(name, _)| *name == key);
+        let asked = place.and_then(|i| chat.bytes().get(members.get(i)?.1.clone()));
+        let asked = asked.unwrap_or(b"null");
         let sent = sent.at(&key);
-        // Most translators pass a value on as it was. Then there is nothing to parse.
-        let same =
-            matches!(sent, Node::Arr(_, text) | Node::Obj(_, text) if text.as_bytes() == asked);
-        if !same && !parse(asked).is_some_and(|asked| asked.equals(sent)) {
+        let same = match outline.member(sent) {
+            // The same bytes, under the same name or another.
+            Some(member) => Some(member) == place,
+            // Most translators pass a value on as it was. Then there is nothing to parse.
+            None => {
+                matches!(sent, Node::Arr(_, text) | Node::Obj(_, text) if text.as_bytes() == asked)
+            }
+        };
+        let equal = || parse(std::str::from_utf8(asked).ok()?).map(|asked| asked.equals(sent));
+        if !same && (outline.member(sent).is_some() || equal() != Some(true)) {
             let safe = |c: u8| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b'-');
             let known = (1..=64).contains(&key.len()) && key.bytes().all(safe);
             return At::Name(if known { &key } else { "unrecognized" })
@@ -768,6 +854,44 @@ mod tests {
         {
             let error = require_preserved(&chat, &sent(body)).unwrap_err();
             assert!(error.message.starts_with(&format!("Messages to Chat: {name}: ")));
+        }
+    }
+
+    /// Every way a spliced body can differ, with a value that is large enough to be left out.
+    #[test]
+    fn a_spliced_body_is_judged_like_a_copy_of_it() {
+        let long = r#"a \"b\" "#.repeat(60);
+        let text = format!(
+            r#"{{"model":"a","messages":[{{"role":"user","content":"{long}"}}],"user":"{long}","x":""}}"#
+        );
+        let chat = JsonText::client(text.clone().into()).unwrap();
+        let at = |part: &str| text.find(part).unwrap();
+        let end = text.len() - 1;
+        let key =
+            |name: &str| at(&format!("\"{name}\":"))..at(&format!("\"{name}\":")) + name.len() + 2;
+        let content = at("\"content\"") + 12;
+        type Edit<'a> = (std::ops::Range<usize>, &'a str);
+        let cases: [(&[Edit<'_>], bool); 9] = [
+            (&[(chat.member("model").unwrap(), "\"b\"")], true),
+            (&[(end..end, ",\"stream_options\":{\"include_usage\":true}")], true),
+            (&[(end..end, ",\"y\":1")], false),
+            (&[(end..end, ",\"messages\":[]")], false),
+            (&[(content..content + 1, "")], false),
+            (&[(chat.member("user").unwrap(), "\"\"")], false),
+            // The values stay, but their names are exchanged.
+            (&[(key("messages"), "\"user\""), (key("user"), "\"messages\"")], false),
+            (&[(key("user"), "\"x\""), (key("x"), "\"user\"")], false),
+            (&[(content..content + 1, "a"), (content + 9..content + 9, " ")], false),
+        ];
+        for (edits, fine) in cases {
+            let mut splice = gw_types::Splice::new(chat.bytes().clone());
+            for (span, with) in edits {
+                splice.replace(span.clone(), bytes::Bytes::from(with.to_string()));
+            }
+            let copy = Body::Owned(splice.to_bytes());
+            let spliced = require_preserved(&chat, &Body::Spliced(splice)).map_err(|e| e.message);
+            assert_eq!(spliced.is_ok(), fine, "{edits:?}");
+            assert_eq!(spliced, require_preserved(&chat, &copy).map_err(|e| e.message));
         }
     }
 }

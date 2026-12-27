@@ -218,8 +218,10 @@ impl Run<'_> {
     }
 
     fn buffered(&self, prepared: Prepared, head: &ReplyHead, body: Vec<u8>) -> (Response, Outcome) {
+        // A reply that breaks the contract is paid too, but it failed.
+        let broken = |e: &GatewayError| e.code.as_deref() == Some("upstream_contract_violation");
         let outcome = |error: &GatewayError| match error.proof {
-            Proof::Final(_) => {
+            Proof::Final(_) if !broken(error) => {
                 Outcome { state: State::Complete, status: Some(200), proof: error.proof }
             }
             proof => Outcome { state: State::Failed, status: error.status, proof },
@@ -294,15 +296,6 @@ fn named_ids(case: &Case, body: &[u8]) -> Vec<u8> {
     }
     body.into_bytes()
 }
-
-/// Differences of the OpenAI translator, reported in INTERFACE_NOTES.md. The test fails once
-/// one of them is gone.
-const OPENAI_TRANSLATOR: [&str; 4] = [
-    "openai/google_generate_content/field/signed-text",
-    "openai/google_stream_generate_content/field/signed-text",
-    "openai/messages_via_chat/reply/tool-bad-arguments-body",
-    "openai/messages_via_chat/reply/tool-body",
-];
 
 /// The Chat request, or the finished answer.
 fn convert(run: &Run<'_>, target: &Target) -> Result<ApiRequest, Observed> {
@@ -434,7 +427,7 @@ fn every_recorded_case() {
     let root = std::env::var_os("GW_GOLDEN")
         .map_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../gw-golden"), PathBuf::from);
     let rulings = Rulings::load(&root.join("rulings.toml")).unwrap();
-    let mut failed = std::collections::BTreeSet::new();
+    let mut failed = 0;
     for operation in [
         "messages_via_chat",
         "google_generate_content",
@@ -450,7 +443,7 @@ fn every_recorded_case() {
         let report = replay(&cases, &mut run, &rulings, &Options::default());
         println!("{operation}: {recorded} recorded, {} replayed", cases.len());
         println!("{}", report.text(3));
-        failed.extend(report.findings.into_iter().map(|finding| finding.case));
+        failed += report.failed;
     }
-    assert_eq!(failed.iter().map(|id| &**id).collect::<Vec<_>>(), OPENAI_TRANSLATOR);
+    assert_eq!(failed, 0);
 }

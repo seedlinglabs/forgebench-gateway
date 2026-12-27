@@ -647,6 +647,13 @@ impl<'a> Parser<'a> {
             return Err(Fault::Syntax);
         }
         let from = self.at;
+        if self.mode == Mode::Trusted {
+            let end = gw_wire::text::string_end(self.b, from).ok_or(Fault::Syntax)?;
+            self.at = end.quote + 1;
+            let raw = self.text.get(from..end.quote).ok_or(Fault::Syntax)?;
+            // The strict parser refused unpaired surrogates.
+            return Ok(Text { raw, escaped: end.escaped, lone: false });
+        }
         let (mut escaped, mut lone) = (false, false);
         // The high surrogate that ended right here, if any.
         let mut high = None;

@@ -11,7 +11,7 @@ use gw_golden::case::{Accounting, End, header};
 use gw_golden::{Attempt, Case, Observed, Options, Reply, Rulings, Sent, load_all, replay};
 use gw_types::{Dialect, JsonText, Proof, ReplyHead, State, Translator, UnitKind, Value, render};
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// `EMBEDDINGS_INPUT_PER_TOKEN` of every recorded policy.
 const PRICE: u128 = 2;
@@ -33,6 +33,15 @@ fn response(case: &Case, status: u16, body: Vec<u8>, retry: bool) -> gw_golden::
         headers.push(("x-should-retry".into(), "false".into()));
     }
     gw_golden::Response { status, headers, body, clean: true }
+}
+
+/// The recorder had no reply for the call that Python made, so what it recorded after admission is
+/// the recorder's own failure. Only the admission says something. With an ordinary reply, Python
+/// sends each of these requests.
+fn unscripted(case: &Case) -> bool {
+    case.provider.is_empty()
+        && case.response.status == 500
+        && case.response.body == b"Internal Server Error"
 }
 
 fn run(case: &Case, replies: &[Reply], seen: &mut &'static str) -> Result<Observed, String> {
@@ -105,20 +114,6 @@ fn run(case: &Case, replies: &[Reply], seen: &mut &'static str) -> Result<Observ
         headers: sent_headers,
         body: prepared.out.body.to_bytes().to_vec(),
     };
-    let provider = Some(vec![sent]);
-    let (status, reply_headers, chunks) = match replies.first() {
-        Some(Reply::Answer { status, headers, chunks, end: End::Clean })
-            if (200..300).contains(status) =>
-        {
-            (*status, headers.clone(), chunks.concat())
-        }
-        _ => {
-            *seen = "client";
-            return Ok(Observed { provider, ..nothing });
-        }
-    };
-    *seen = "answered";
-
     let call = &prepared.call;
     let (kind, quantity) = call.units.ok_or("no units")?;
     let unit = if kind == UnitKind::Pages { "pages" } else { "tokens" };
@@ -137,6 +132,26 @@ fn run(case: &Case, replies: &[Reply], seen: &mut &'static str) -> Result<Observ
         outcome: None,
         charged: None,
     };
+    if unscripted(case) {
+        *seen = "admission only";
+        let recorded = case.attempts.first().ok_or("no attempt")?;
+        let attempt = Attempt { outcome: recorded.outcome.clone(), ..attempt };
+        return Ok(Observed { attempts: Some(vec![attempt]), ..nothing });
+    }
+    let provider = Some(vec![sent]);
+    let (status, reply_headers, chunks) = match replies.first() {
+        Some(Reply::Answer { status, headers, chunks, end: End::Clean })
+            if (200..300).contains(status) =>
+        {
+            (*status, headers.clone(), chunks.concat())
+        }
+        _ => {
+            *seen = "client";
+            return Ok(Observed { provider, ..nothing });
+        }
+    };
+    *seen = "answered";
+
     let mut outcome = |state: State, status, proof| {
         attempt.outcome = Some(gw_golden::Outcome {
             state: format!("{state:?}").to_lowercase(),
@@ -167,9 +182,15 @@ fn run(case: &Case, replies: &[Reply], seen: &mut &'static str) -> Result<Observ
     Ok(Observed { provider, response: Some(response), attempts })
 }
 
+/// The corpus. `GW_GOLDEN` can name another copy with the same layout.
+fn root() -> PathBuf {
+    std::env::var_os("GW_GOLDEN")
+        .map_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../gw-golden"), PathBuf::from)
+}
+
 #[test]
 fn recorded_cases() {
-    let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../gw-golden/corpus");
+    let corpus = root().join("corpus");
     let rulings = Rulings::load(&corpus.with_file_name("rulings.toml")).unwrap();
     let mut counts = BTreeMap::<String, BTreeMap<&str, usize>>::new();
     let mut cases = Vec::new();
@@ -189,7 +210,7 @@ fn recorded_cases() {
         println!("{pair:46} {row:?}");
     }
     println!("{}", report.text(4));
-    assert_eq!(counts.len(), 20);
+    assert!(counts.len() == 20 || std::env::var_os("GW_GOLDEN").is_some());
     assert!(report.passed());
 }
 

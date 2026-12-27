@@ -231,7 +231,7 @@ pub(crate) fn written(node: &Node<'_>, size: usize) -> Bytes {
 
 /// The client's text with another model and, for a stream, more options at its end.
 pub(crate) fn splice(chat: &Chat<'_>, model: &str, options: Option<&'static str>) -> Option<Body> {
-    let mut source = Splice::new(Bytes::copy_from_slice(chat.source().as_bytes()));
+    let mut source = Splice::new(chat.bytes.clone());
     let mut replace = |at: usize, len: usize, text: String| {
         source.replace(at..at + len, Bytes::from(text));
     };

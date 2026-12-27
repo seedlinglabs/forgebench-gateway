@@ -1,6 +1,8 @@
 //! A borrowed JSON tree. Strings and numbers stay slices of the input, so untouched content
 //! is copied once, from the client's text to the provider's.
 
+use gw_types::JsonText;
+use gw_wire::text::string_end;
 use memchr::memchr2;
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -8,11 +10,20 @@ use std::collections::HashMap;
 /// Which texts are accepted.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mode {
+    /// Text that [`JsonText::client`](gw_types::JsonText::client) accepted. The rules of
+    /// `Strict` hold already and are not checked again.
+    Checked,
     /// Python's `strict_json`: no repeated key, no lone surrogate, no number beyond a double.
     Strict,
     /// Python's `json.loads`: the last repeated key wins, and `NaN` and lone surrogates pass.
     /// Whoever writes such a value has to refuse it.
     Python,
+}
+
+/// How to read a client's text again.
+pub fn mode_of(text: &JsonText) -> Mode {
+    // `JsonText::provider` lets repeated keys pass, and then has this mark.
+    if text.ambiguous() { Mode::Strict } else { Mode::Checked }
 }
 
 /// Why a text has no tree.
@@ -332,6 +343,13 @@ impl<'a> Parser<'a> {
     fn string(&mut self) -> Result<Raw<'a>, Bad> {
         self.at += 1;
         let start = self.at;
+        if self.mode == Mode::Checked {
+            let end = string_end(self.b, start).ok_or(Bad::Syntax)?;
+            self.at = end.quote;
+            let inner = self.slice(start)?;
+            self.at += 1;
+            return Ok(Raw { inner, escaped: end.escaped });
+        }
         let mut escaped = false;
         loop {
             let rest = self.b.get(self.at..).ok_or(Bad::Syntax)?;
@@ -409,10 +427,13 @@ impl<'a> Parser<'a> {
                 }
                 self.space();
                 let value = self.value(depth + 1)?;
-                if members.len() == 16 {
+                let check = self.mode != Mode::Checked;
+                if check && members.len() == 16 {
                     index = members.iter().enumerate().map(|(i, (k, _))| (name(*k), i)).collect();
                 }
-                let old = if members.len() < 16 {
+                let old = if !check {
+                    None
+                } else if members.len() < 16 {
                     members.iter().position(|(k, _)| k.same(key))
                 } else {
                     index.insert(name(key), members.len())

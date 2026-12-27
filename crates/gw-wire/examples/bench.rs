@@ -123,7 +123,7 @@ fn main() {
         aws(b"{\"contentBlockIndex\":0,\"delta\":{\"text\":\" there\"},\"p\":\"abcdefghijkl\"}");
     println!("aws: {} bytes per event", message.len());
     time("aws decoding with both checksums", EVENTS, || {
-        let mut decoder = EventStreamDecoder::new();
+        let mut decoder = EventStreamDecoder::new(Vec::new());
         for _ in 0..EVENTS {
             decoder.feed(&message, |event| _ = black_box(event)).unwrap();
         }

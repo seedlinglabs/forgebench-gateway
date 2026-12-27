@@ -1,8 +1,8 @@
 # Notes on the shared interfaces
 
-## Blocking
+## Resolved
 
-1. **`AuthStyle` has no `api-key: KEY`.** Azure AI Foundry needs it. `foundry.rs` returns `Bearer` for now, in the constant `AUTH`, and **every Foundry call would be refused with 401**. Needed: `AuthStyle::ApiKey` in `gw-types` and one line in `gw-http-client`. Then change `AUTH`, and drop the exception in `tests/common/mod.rs`.
+1. `AuthStyle::ApiKey` exists, and Foundry uses it. `gw_wire::aws::Messages` hands out whole messages, so the second AWS decoder of this crate is gone.
 
 ## For the owner of attempts (P13)
 
@@ -18,8 +18,8 @@
 
 ## Would remove duplicates
 
-8. **`gw_wire::aws`** hides `:content-type`, and maps exceptions to its own statuses and texts. Converse needs the headers. `frames.rs` here is a second decoder until `EventStreamDecoder` can hand out whole messages (headers and payload).
+8. (Resolved, see 1.)
 9. **`mask`** now comes from `gw-types`. A shared home is still missing for the `isprintable` table (`gw-policy-rules`) and Python's pattern check, which P15 needs too.
 10. **`gw_types::JsonText`** shows spans at the top level only, and `provider` refuses replies with unpaired surrogates or NaN that Python accepts and bills. `node.rs` parses again to keep spans at every level.
-11. **`gw-golden`**: `bedrock/chat/stream/bad-checksum` has all events in one chunk, so Python drops the good ones. It needs a ruling or a new recording with one event for each chunk.
+11. **`gw-golden`**: `bedrock/chat/stream/bad-checksum` is marked `split_sensitive`. All its events are in one chunk, so Python drops the good ones, and here they are delivered at every cut. `tests/golden.rs` accepts that only while the mark is there.
 12. `crc32fast` and `simdutf8` should join the list of allowed dependencies.

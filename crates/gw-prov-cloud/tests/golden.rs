@@ -3,27 +3,27 @@
 
 mod common;
 
-use common::{elsewhere, run};
-use gw_golden::case::End;
-use gw_golden::{Options, Rulings};
+use common::{elsewhere, run, unscripted};
+use gw_golden::case::{End, Sensitive};
+use gw_golden::{Case, Options, Rulings};
 use gw_types::{Destination, Family, Secret, Target};
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// Cases that differ, and why that is not the translator's doing.
-const KNOWN: [(&str, &str); 3] = [
-    (
-        "bedrock/chat/stream/bad-checksum",
-        "Python drops the events before the damage if they came in the same read",
-    ),
-    ("azure/chat/history/specific-fields", "signed Gemini history is converted by the pipeline"),
-    ("azure/chat/checked-stream/two-choices", "the check for tool allowlists comes first"),
-];
+/// Marked `split_sensitive` in the corpus: Python drops the events before the damage because they
+/// came in the same read. Here they are delivered at every cut.
+const DEPENDS_ON_THE_CUT: [&str; 1] = ["bedrock/chat/stream/bad-checksum"];
+
+/// The corpus. `GW_GOLDEN` can name another copy with the same layout.
+fn root() -> PathBuf {
+    std::env::var_os("GW_GOLDEN")
+        .map_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../gw-golden"), PathBuf::from)
+}
 
 #[test]
 fn golden_corpus() {
-    let root = Path::new("../gw-golden");
+    let root = root();
     let rulings = Rulings::load(&root.join("rulings.toml")).unwrap();
     let now = i64::try_from(
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs(),
@@ -33,15 +33,21 @@ fn golden_corpus() {
     let mut failed = false;
     for family in ["bedrock", "azure", "azureai", "cohere"] {
         let cases = gw_golden::load_all(&root.join("corpus"), &format!("{family}/chat/*")).unwrap();
-        assert!(cases.len() > 300, "{family}: {} cases", cases.len());
+        let full = std::env::var_os("GW_GOLDEN").is_none();
+        assert!(!full || cases.len() > 300, "{family}: {} cases", cases.len());
+        let bare = cases.iter().filter(|case| unscripted(case)).count();
         let mut others = BTreeMap::<&str, usize>::new();
         for message in cases.iter().filter_map(elsewhere) {
             *others.entry(message).or_default() += 1;
         }
         let report = gw_golden::replay(&cases, &mut run, &rulings, &options);
-        println!("== {family}\n{}Decided elsewhere: {others:?}\n", report.text(4));
-        let known = |id: &str| KNOWN.iter().any(|(pattern, _)| gw_golden::glob(pattern, id));
-        failed |= report.findings.iter().any(|finding| !known(&finding.case));
+        println!("== {family}\n{}Decided elsewhere: {others:?}", report.text(4));
+        println!("Recorded without a reply, only the admission is compared: {bare}\n");
+        let depends = |id: &str| {
+            let marked = |case: &&Case| case.id == id && case.split_sensitive != Sensitive::No;
+            DEPENDS_ON_THE_CUT.contains(&id) && cases.iter().any(|case| marked(&case))
+        };
+        failed |= report.findings.iter().any(|finding| !depends(&finding.case));
     }
     assert!(!failed);
 }

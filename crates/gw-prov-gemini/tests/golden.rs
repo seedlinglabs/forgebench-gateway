@@ -18,7 +18,7 @@ use gw_types::{
     ReplyHead, State, Value, py_dumps, render,
 };
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 type Table = BTreeMap<(String, &'static str), Vec<String>>;
 
@@ -219,7 +219,8 @@ fn run(case: &Case, replies: &[Reply], table: &mut Table) -> Observed {
             };
         }
     };
-    let provider = Some(vec![sent(&prepared, target.key.expose())]);
+    let unscripted = unscripted(case);
+    let provider = (!unscripted).then(|| vec![sent(&prepared, target.key.expose())]);
     let mut attempt = Attempt {
         call: call(&prepared.call),
         // Money is computed by the price rules, not here.
@@ -241,7 +242,11 @@ fn run(case: &Case, replies: &[Reply], table: &mut Table) -> Observed {
             }
         }
         _ => {
-            count("request only: the client, tool rules or cost header made the reply");
+            count(if unscripted {
+                "admission only: recorded without a reply"
+            } else {
+                "request only: the client, tool rules or cost header made the reply"
+            });
             attempt.outcome = case.attempts.first().and_then(|a| a.outcome.clone());
             // The client proves that nothing was sent. The call is compared by hand here.
             let refused =
@@ -258,9 +263,24 @@ fn run(case: &Case, replies: &[Reply], table: &mut Table) -> Observed {
     }
 }
 
+/// The recorder had no reply for the call that Python made, so what it recorded after admission is
+/// the recorder's own failure. Only the admission says something. With an ordinary reply, Python
+/// sends each of these requests.
+fn unscripted(case: &Case) -> bool {
+    case.provider.is_empty()
+        && case.response.status == 500
+        && case.response.body == b"Internal Server Error"
+}
+
+/// The corpus. `GW_GOLDEN` can name another copy with the same layout.
+fn root() -> PathBuf {
+    std::env::var_os("GW_GOLDEN")
+        .map_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../gw-golden"), PathBuf::from)
+}
+
 #[test]
 fn corpus() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../gw-golden");
+    let root = root();
     let rulings = Rulings::load(&root.join("rulings.toml")).unwrap();
     let mut table = Table::new();
     let now = 0..=i64::MAX;

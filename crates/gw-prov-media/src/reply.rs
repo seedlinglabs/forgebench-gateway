@@ -91,7 +91,18 @@ fn speech_type(head: &ReplyHead) -> Option<&'static str> {
         .collect();
     let joined = values.join(", ");
     let mime = crate::text::strip(joined.split(';').next().unwrap_or_default()).to_lowercase();
-    (mime == OCTETS || mime.starts_with("audio/")).then(|| known(&mime))
+    if mime == OCTETS {
+        return Some(OCTETS);
+    }
+    // Only a well-formed name reaches the client. The audio is paid, so it goes out either way.
+    let subtype = mime.strip_prefix("audio/")?;
+    Some(if is_token(subtype) { known(&mime) } else { OCTETS })
+}
+
+/// A name by RFC 9110, which can't end a header or hold a list, a quote or markup.
+fn is_token(name: &str) -> bool {
+    let symbol = |c: u8| b"!#$%&'*+-.^_`|~".contains(&c);
+    !name.is_empty() && name.bytes().all(|c| c.is_ascii_alphanumeric() || symbol(c))
 }
 
 const OCTETS: &str = "application/octet-stream";
