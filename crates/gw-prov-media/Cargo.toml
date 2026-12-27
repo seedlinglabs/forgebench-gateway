@@ -1,0 +1,36 @@
+[package]
+name = "gw-prov-media"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.93"
+description = "Images, speech, transcription and audio translation for the native ForgeBench gateway"
+license = "LicenseRef-Proprietary"
+publish = false
+
+[dependencies]
+bytes = "1"
+gw-json = { path = "../gw-json" }
+gw-size = { path = "../gw-size" }
+gw-types = { path = "../gw-types" }
+gw-wire = { path = "../gw-wire" }
+memchr = "2"
+
+[dev-dependencies]
+base64 = "0.22"
+gw-golden = { path = "../gw-golden" }
+gw-http-client = { path = "../gw-http-client" }
+
+[lints.rust]
+missing_docs = "warn"
+unsafe_code = "forbid"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+
+# The tests feed tens of thousands of inputs. Overflow checks stay on.
+[profile.test]
+opt-level = 2
+overflow-checks = true
+
+[workspace]
