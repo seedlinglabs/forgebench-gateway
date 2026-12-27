@@ -10,3 +10,4 @@
 - Report under 300 words: what is done against the acceptance row, tests and counts, public API changes, gaps, risks.
 - JSON types: gw-json will own them and gw-types will re-export them, so import them as `gw_types::...`. Crates that return `GatewayError` copy gw-types' `clippy.toml`.
 - Several agents share one scratch folder: use file names that start with your package ID.
+- Never edit your crate's src to test a deliberate bug: other agents build against it at the same moment. Run mutation tests on a private copy outside native/crates.
