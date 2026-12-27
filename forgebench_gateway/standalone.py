@@ -16,7 +16,6 @@ from pathlib import Path
 from time import time
 
 from fastapi import FastAPI, HTTPException, Request
-from starlette.routing import Match, Route as StarletteRoute
 from fastapi.responses import JSONResponse, Response
 
 from .gateway_core import chat_cache as chat_reuse
@@ -75,7 +74,7 @@ from .standalone_config import (
 from .standalone_deployments import DeploymentGroups
 from .standalone_dispatch import ProviderDispatch
 from .standalone_estimates import LocalEstimates
-from .standalone_http import StandaloneApp, UnversionedRoutes as _UnversionedRoutes, record_granted_alias
+from .standalone_http import RawRoute, StandaloneApp, UnversionedRoutes as _UnversionedRoutes, record_granted_alias
 from .standalone_minute_limits import MinuteLimitExceeded as _MinuteLimitExceeded, MinuteRoute
 from .standalone_minute_limits import (  # noqa: F401
     actual_tokens as _actual_tokens, keep_estimate, shared_reserve as _shared_reserve,
@@ -147,16 +146,6 @@ async def _lifespan(app: FastAPI):
     finally:
         if started:
             probe_status.pop(loop)
-
-
-class _RawRoute(StarletteRoute):
-    """Record the matched route in the scope, as FastAPI does. Handlers read its path."""
-
-    def matches(self, scope):
-        match, child_scope = super().matches(scope)
-        if match is not Match.NONE:
-            child_scope["route"] = self
-        return match, child_scope
 
 
 class _ProviderScope:
@@ -792,7 +781,7 @@ def create_app(
     else:
         # The handler reads the request itself and always returns a response, so
         # FastAPI's parameter solving and serialization would do nothing here.
-        app.router.routes[:0] = [_RawRoute(path, invoke, methods=["POST"]) for path in sorted(native.PATHS)]
+        app.router.routes[:0] = [RawRoute(path, invoke) for path in sorted(native.PATHS)]
 
     discovery.install_details(app, authenticate, routes, policy, chat_params, estimates.advertised_rates)
 

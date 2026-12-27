@@ -5,13 +5,16 @@ from __future__ import annotations
 import os
 import re
 from binascii import hexlify
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Callable
+from itertools import takewhile
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exception_handlers import http_exception_handler
 from fastapi.responses import JSONResponse, Response
 from starlette._utils import get_route_path
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.middleware import Middleware
+from starlette.routing import Match, Route as StarletteRoute, Router
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from . import standalone_discovery as discovery
@@ -155,6 +158,64 @@ async def _refusal(request: Request, exc: StarletteHTTPException) -> Response:
     return JSONResponse(body | {"detail": exc.detail}, status_code=status, headers=exc.headers)
 
 
+_OUTCOME = "forgebench.gateway.outcome"
+
+
+class RawRoute(StarletteRoute):
+    """A POST operation whose handler reads the request itself and always returns a response."""
+
+    def __init__(self, path: str, handler: Callable[[Request], Awaitable[Response]]) -> None:
+        self.handler = handler
+
+        async def endpoint(request: Request) -> Response:
+            # DirectRoutes may already have run the handler.
+            outcome = request.scope.pop(_OUTCOME, None)
+            if outcome is None:
+                return await handler(request)
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+
+        super().__init__(path, endpoint, methods=["POST"])
+
+    def matches(self, scope: Scope) -> tuple[Match, Scope]:
+        # Record the matched route in the scope, as FastAPI does. Handlers read its path.
+        match, child_scope = super().matches(scope)
+        if match is not Match.NONE:
+            child_scope["route"] = self
+        return match, child_scope
+
+
+class DirectRoutes:
+    """Run raw handlers inside the application's middleware but ahead of general routing.
+
+    Only a complete buffered response is sent from here. Exceptions and streams
+    continue to the route, so exception handlers apply to them as usual.
+    """
+
+    def __init__(self, app: ASGIApp, router: Router) -> None:
+        self.app = app
+        self.router = router
+        # Routes match in order. Stop at the first that could take precedence.
+        self.routes = {route.path: route for route in takewhile(lambda r: type(r) is RawRoute, router.routes)}
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and scope["method"] == "POST" and not scope.get("root_path"):
+            route = self.routes.get(scope["path"])
+            if route is not None:
+                scope.update(router=self.router, route=route, endpoint=route.endpoint, path_params={})
+                try:
+                    outcome = await route.handler(Request(scope, receive, send))
+                except Exception as exc:  # noqa: BLE001 - The route raises it again.
+                    outcome = exc
+                if type(outcome) in (JSONResponse, Response):
+                    await outcome(scope, receive, send)
+                    return
+                scope[_OUTCOME] = outcome
+                del outcome  # An exception's traceback refers to this frame.
+        await self.app(scope, receive, send)
+
+
 class StandaloneApp(FastAPI):
     def __init__(self, *, litellm_correlation: bool = False, **options) -> None:
         super().__init__(**options)
@@ -164,6 +225,10 @@ class StandaloneApp(FastAPI):
     def build_middleware_stack(self) -> ASGIApp:
         # Wrap the server error middleware too, so framework-generated 500s
         # get the same headers as normal responses.
-        return _with_request_ids(
-            super().build_middleware_stack(), litellm_correlation=self._litellm_correlation,
-        )
+        configured = self.user_middleware
+        self.user_middleware = [*configured, Middleware(DirectRoutes, router=self.router)]
+        try:
+            stack = super().build_middleware_stack()
+        finally:
+            self.user_middleware = configured
+        return _with_request_ids(stack, litellm_correlation=self._litellm_correlation)

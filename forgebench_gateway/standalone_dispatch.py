@@ -13,7 +13,7 @@ from functools import partial
 
 from fastapi import HTTPException, Request
 from fastapi.responses import Response
-from starlette.datastructures import Headers
+from starlette.datastructures import Headers, MutableHeaders
 
 from .gateway_core import chat_cache as chat_reuse
 from .gateway_core.client_keys import ClientAccess
@@ -81,9 +81,9 @@ class ProviderDispatch:
                 # Refuse here, before minute admission spends the client's quota.
                 raise GatewayError(503, "Text pricing unavailable")
             release_slot = await self.acquire_slots(access)
-            headers = request.headers.mutablecopy()
-            del headers["authorization"]
-            del headers["x-api-key"]
+            headers = MutableHeaders(
+                raw=[item for item in request.scope["headers"] if item[0] not in (b"authorization", b"x-api-key")]
+            )
             token_hook, unit_hook = self.admission_hooks(access)
             operation = execution.CHAT if via_chat or path in gemini.POST else path
             options = {"chat_execute": _translated_chat} if via_chat else {}
