@@ -36,6 +36,18 @@ def _supplied_credential(request: Request) -> str:
     return request.headers.get("x-api-key", "")
 
 
+def _only_credential(request: Request) -> str:
+    """Return the credential if exactly one header carries one. ASGI header names are lowercase."""
+    found = [item for item in request.scope["headers"] if item[0] in (b"authorization", b"x-api-key")]
+    if len(found) != 1:
+        return ""
+    name, raw = found[0]
+    value = raw.decode("latin-1")
+    if name == b"x-api-key":
+        return value
+    return value[7:] if value[:7].lower() == "bearer " else ""
+
+
 @dataclass(frozen=True, slots=True, repr=False)
 class ClientKeyAuth:
     """Authenticate each request against the live client key registry."""
@@ -49,11 +61,9 @@ class ClientKeyAuth:
     digest_paths: Set[str]
 
     async def authenticate(self, request: Request) -> ClientAccess:
-        supplied = _supplied_credential(request)
-        credentials = request.headers.getlist("authorization") + request.headers.getlist("x-api-key")
+        supplied = _only_credential(request)
         if (
-            len(credentials) != 1
-            or not supplied
+            not supplied
             or not supplied.isascii()
             or not supplied.isprintable()
             or " " in supplied

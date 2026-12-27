@@ -153,7 +153,7 @@ class SQLiteClientKeys:
 
     def _identity(self) -> tuple[int, ...]:
         try:
-            info = self._path.lstat()
+            info = os.lstat(self._path)
         except OSError as exc:
             raise sqlite3.OperationalError("Client key registry unavailable") from exc
         if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
@@ -199,8 +199,11 @@ class SQLiteClientKeys:
                 if watcher is not None:
                     watcher.close()
                 watcher = self._readers.watcher = _Reader(self._uri, identity, timeout=0)
-            with closing(watcher.db.execute("PRAGMA data_version")) as cursor:
+            cursor = watcher.db.execute("PRAGMA data_version")
+            try:
                 return watcher, cursor.fetchone()[0]
+            finally:
+                cursor.close()
         except (sqlite3.Error, OSError):
             if watcher is not None:
                 watcher.close()
