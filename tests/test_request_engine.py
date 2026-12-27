@@ -17,6 +17,7 @@ from unittest.mock import patch
 
 import httpx
 
+from forgebench_gateway.gateway_core.chat_cache import ChatCache
 from forgebench_gateway.gateway_core.client_keys import ClientAccess, LeasedClientKeys
 from forgebench_gateway.gateway_core.errors import LimitExceeded
 from forgebench_gateway.gateway_core.idempotency import LocalIdempotencyStore
@@ -333,12 +334,15 @@ class RequestEngineTest(unittest.IsolatedAsyncioTestCase):
         # Nothing on this path needed the parsed body.
         self.assertFalse(any(request.parsed for request in self.accepted))
 
-    async def test_unmetered_requests(self):
-        apps = await self.apps(client_admit=None)
-        bodies = Bodies(2)
-        for _ in range(100):
-            await self.compare(apps, *bodies.request())
-        self.assertTrue(self.accepted)
+    async def test_other_admission_settings(self):
+        for options in ({"client_admit": None}, {"client_concurrency": {"team": 1}}, {"client_concurrency": {}}):
+            with self.subTest(options=options):
+                self.accepted.clear()
+                apps = await self.apps(**options)
+                bodies = Bodies(2)
+                for _ in range(100):
+                    await self.compare(apps, *bodies.request())
+                self.assertTrue(self.accepted)
 
     async def test_large_requests(self):
         apps = await self.apps()
@@ -378,6 +382,8 @@ class RequestEngineTest(unittest.IsolatedAsyncioTestCase):
         body = json.dumps({"model": "chat", "messages": [{"role": "user", "content": "a"}]}).encode()
         for options in (
             {"tool_allowlists": {"chat": []}},
+            {"messages_via_chat": ["chat"]},
+            {"chat_cache": ChatCache(ttl_seconds=9)},
             {"idempotency_store": LocalIdempotencyStore()},
             {"client_admit": None, "client_limits": {"team": MinuteLimiter(rpm=9)}},
         ):
