@@ -337,4 +337,4 @@ Send traffic back to Python and stop native with `SIGTERM`. No data migration is
 
 A provider that reports an absurd token count, by fault or on purpose, is charged at face value in Python and in the prototypes, so one bad reply can use up a client's budget. Proposal: when reported usage is more than a configurable multiple of the request's own bounds (input above one token per body byte, or output above the requested limit), keep the hold and log it instead of settling. This changes Python's behaviour, so it needs the owner's approval. Until then P13 and P12 keep Python's rule and leave one place where the check can be added.
 
-Dependencies accepted by the coordinator on 28 December: `rustix` (file owner checks without unsafe code), `getrandom` (OS randomness), `loom` (tests only).
+Dependencies accepted by the coordinator on 28 December: `tokio-rustls` and `socket2` (TLS over tokio, socket options), `rustix` (file owner checks without unsafe code), `getrandom` (OS randomness), `loom` (tests only).

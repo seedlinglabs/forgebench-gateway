@@ -1,0 +1,493 @@
+//! One send: connect, write once, read the head, and turn everything but a 2xx into an error.
+
+use crate::body::{Body, Conn, Framed};
+use crate::dial::{self, Io};
+use crate::errors::{Fail, Kind, MAX_ERROR_BODY, OMITTED, all_secrets, provider_error};
+use crate::evidence::request_id;
+use crate::inflate::{Inflater, decode_all};
+use crate::pool::{Key, Lease, Pool};
+use crate::proxy::{Proxies, Proxy};
+use crate::tls::Trust;
+use crate::url::Url;
+use crate::wire::{Framing, Head, MAX_HEAD, invalid, is_header_value, is_token};
+use bytes::{Bytes, BytesMut};
+use gw_types::{
+    AttemptCx, AuthStyle, BoxFuture, ConfigError, GatewayError, Outbound, ProviderClient,
+    ProviderReply, Secret, Target,
+};
+use rustls::ClientConfig;
+use std::fmt;
+use std::future::poll_fn;
+use std::io::IoSlice;
+use std::net::IpAddr;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::task::Poll;
+use std::time::Duration;
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::time::{Instant, sleep, timeout_at};
+
+/// Sizes and times of the pools. The defaults are Python's.
+#[derive(Clone, Debug)]
+pub struct Limits {
+    /// Connections per origin, idle ones included.
+    pub connections: usize,
+    /// Idle connections per origin.
+    pub idle: usize,
+    /// How long an idle connection is kept.
+    pub keep_alive: Duration,
+    /// Longest wait for a place in the pool, and again for name lookup, TCP, proxy and TLS
+    /// together.
+    pub connect: Duration,
+    /// Origins with a pinned address.
+    pub pinned_origins: usize,
+    /// Idle connections per pinned origin.
+    pub pinned_idle: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            connections: 500,
+            idle: 200,
+            keep_alive: Duration::from_secs(120),
+            connect: Duration::from_secs(5),
+            pinned_origins: 64,
+            pinned_idle: 8,
+        }
+    }
+}
+
+/// Everything a [`Client`] needs.
+#[derive(Debug)]
+pub struct Options {
+    /// Certificate authorities.
+    pub trust: Trust,
+    /// Forward proxies.
+    pub proxies: Proxies,
+    /// Pool sizes and times.
+    pub limits: Limits,
+    /// Sent unless the translator sets its own. `None` sends no such header.
+    pub user_agent: Option<String>,
+    /// Ask for gzip and deflate. Compressed replies are decoded either way.
+    pub accept_compressed: bool,
+}
+
+impl Options {
+    /// No proxies and the default limits.
+    pub fn new(trust: Trust) -> Self {
+        Self {
+            trust,
+            proxies: Proxies::default(),
+            limits: Limits::default(),
+            user_agent: Some("forgebench-gateway".into()),
+            accept_compressed: true,
+        }
+    }
+
+    /// Read the proxy variables, `SSL_CERT_FILE` and `SSL_CERT_DIR`.
+    pub fn from_env(vars: impl IntoIterator<Item = (String, String)>) -> Result<Self, ConfigError> {
+        let vars: Vec<_> = vars.into_iter().collect();
+        let get = |name: &str| vars.iter().find(|(k, _)| k == name).map(|(_, v)| &**v);
+        let trust = Trust::from_settings(get("SSL_CERT_FILE"), get("SSL_CERT_DIR"))?;
+        Ok(Self { proxies: Proxies::from_env(vars)?, ..Self::new(trust) })
+    }
+}
+
+/// The provider client. Share one per process.
+pub struct Client {
+    pool: Arc<Pool>,
+    tls: Arc<ClientConfig>,
+    proxies: Proxies,
+    limits: Limits,
+    user_agent: Option<String>,
+    accept_compressed: bool,
+}
+
+impl fmt::Debug for Client {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Client").field("limits", &self.limits).finish_non_exhaustive()
+    }
+}
+
+/// How the upload ended.
+enum Upload {
+    Whole,
+    /// The provider refused before it had read everything.
+    Refused,
+    Broken(Fail),
+}
+
+impl Client {
+    /// Check the options. This opens no connection.
+    pub fn new(options: Options) -> Result<Self, ConfigError> {
+        let Options { trust, proxies, limits, user_agent, accept_compressed } = options;
+        if limits.connections == 0 || limits.pinned_origins == 0 {
+            return Err(ConfigError("Provider pools need at least one connection".into()));
+        }
+        if user_agent.as_deref().is_some_and(|v| v.is_empty() || !is_header_value(v)) {
+            return Err(ConfigError("Invalid user agent".into()));
+        }
+        let tls = trust.config()?;
+        Ok(Self {
+            pool: Pool::new(limits.clone()),
+            tls,
+            proxies,
+            limits,
+            user_agent,
+            accept_compressed,
+        })
+    }
+
+    /// Like [`ProviderClient::send`], but connect to exactly this address: no name lookup and
+    /// no proxy. The caller has checked the address. The URL's name still decides the Host
+    /// header and the certificate check. Only `https` is allowed.
+    pub async fn send_pinned(
+        &self,
+        out: &Outbound,
+        target: &Target,
+        cx: &AttemptCx,
+        pin: IpAddr,
+    ) -> Result<ProviderReply, GatewayError> {
+        self.run(out, target, cx, Some(pin)).await
+    }
+
+    /// Refuse new requests and close idle connections. Replies in progress may finish.
+    pub fn close(&self) {
+        self.pool.close();
+    }
+
+    /// (busy, idle) connections now.
+    pub fn connections(&self) -> (usize, usize) {
+        self.pool.counts()
+    }
+
+    async fn run(
+        &self,
+        out: &Outbound,
+        target: &Target,
+        cx: &AttemptCx,
+        pin: Option<IpAddr>,
+    ) -> Result<ProviderReply, GatewayError> {
+        let secrets = all_secrets(&target.key, &cx.secrets);
+        let shown = || secrets.iter().map(Secret::expose);
+        // Reads the flag after the failure, so it covers this send and any before it.
+        let unanswered = |fail: Fail| fail.unanswered(cx.sent(), shown());
+
+        let url =
+            Url::parse(&out.url).map_err(|e| unanswered(Fail::new(Kind::LocalProtocolError, e)))?;
+        if pin.is_some() && !url.https {
+            let why = "Pinned requests require https";
+            return Err(unanswered(Fail::new(Kind::LocalProtocolError, why)));
+        }
+        let proxy = if pin.is_some() { None } else { self.proxies.for_url(&url) };
+        let head =
+            self.request_head(out, &url, proxy.map(|p| &**p), &target.key).map_err(unanswered)?;
+        let (lease, io) = self
+            .connect(&url, pin, proxy.map(|p| &**p), &target.key, cx)
+            .await
+            .map_err(unanswered)?;
+        if Instant::now() >= cx.deadline {
+            return Err(unanswered(Fail::deadline())); // Without starting to write.
+        }
+
+        let conn = Conn { io, lease, buf: BytesMut::new() };
+        let (head, mut framed) = match timeout_at(cx.deadline, exchange(conn, &head, out, cx)).await
+        {
+            Ok(result) => result.map_err(unanswered)?,
+            Err(_) => return Err(unanswered(Fail::deadline())),
+        };
+        let exposed: Vec<&str> = shown().collect();
+        if let Some((provider, id)) =
+            request_id(target.family, &out.url, &head.reply.headers, &exposed)
+        {
+            cx.evidence.observe(provider, id);
+        }
+        let status = head.reply.status;
+        if !(200..300).contains(&status) {
+            let body = match timeout_at(cx.deadline, error_body(&mut framed, &head)).await {
+                Ok(Ok(body)) => body,
+                // For a stream the status alone is worth more than its missing explanation.
+                Ok(Err(_)) if cx.stream_idle.is_some() => Vec::new(),
+                Ok(Err(fail)) => return Err(unanswered(fail)),
+                Err(_) => return Err(unanswered(Fail::deadline())),
+            };
+            return Err(provider_error(status, &head.reply.headers, &body, shown()));
+        }
+        let inflater = Inflater::for_encoding(&head.joined("content-encoding"))
+            .map_err(|why| Fail::new(Kind::DecodingError, why).accepted(shown()))?;
+        if let (Some(_), Some(conn)) = (cx.stream_idle, &framed.conn) {
+            conn.io.quick_ack();
+        }
+        let body = Body {
+            framed,
+            inflater,
+            packed: Bytes::new(),
+            deadline: cx.deadline,
+            idle: cx.stream_idle,
+            started: false,
+            failed: None,
+            secrets,
+        };
+        Ok(ProviderReply { head: head.reply, body: Box::new(body) })
+    }
+
+    /// A connection that is ready to write to. Tries again only here, where nothing was sent.
+    async fn connect(
+        &self,
+        url: &Url,
+        pin: Option<IpAddr>,
+        proxy: Option<&Proxy>,
+        secret: &Secret,
+        cx: &AttemptCx,
+    ) -> Result<(Lease, Io), Fail> {
+        let key = Key { https: url.https, host: url.host.clone(), port: url.port, pin };
+        let limited =
+            |fail: Fail| if Instant::now() >= cx.deadline { Fail::deadline() } else { fail };
+        let limit = || cx.deadline.min(Instant::now() + self.limits.connect);
+        let mut attempt = 1;
+        loop {
+            if Instant::now() >= cx.deadline {
+                return Err(Fail::deadline());
+            }
+            let fail = match timeout_at(limit(), self.pool.acquire(&key, secret)).await {
+                Ok(Ok((lease, Some(io)))) => return Ok((lease, io)),
+                Ok(Ok((lease, None))) => {
+                    match timeout_at(limit(), dial::connect(url, pin, proxy, &self.tls)).await {
+                        Ok(Ok(io)) => return Ok((lease, io)),
+                        Ok(Err(fail)) => fail,
+                        Err(_) => limited(Fail::new(
+                            Kind::ConnectTimeout,
+                            "Provider connection timed out",
+                        )),
+                    }
+                }
+                Ok(Err(fail)) => fail,
+                Err(_) => limited(Fail::new(Kind::PoolTimeout, "Provider pool timed out")),
+            };
+            let again =
+                matches!(fail.kind, Kind::PoolTimeout | Kind::ConnectTimeout | Kind::ConnectError);
+            if !again || attempt >= cx.max_connects.min(3) {
+                return Err(fail);
+            }
+            let pause = Duration::from_millis(50) * u32::from(attempt);
+            if timeout_at(cx.deadline, sleep(pause)).await.is_err() {
+                return Err(Fail::deadline());
+            }
+            attempt += 1;
+        }
+    }
+
+    fn request_head(
+        &self,
+        out: &Outbound,
+        url: &Url,
+        proxy: Option<&Proxy>,
+        key: &Secret,
+    ) -> Result<Vec<u8>, Fail> {
+        let bad = |why| Fail::new(Kind::LocalProtocolError, why);
+        let mut head = Vec::with_capacity(512);
+        let mut add =
+            |parts: &[&str]| parts.iter().for_each(|p| head.extend_from_slice(p.as_bytes()));
+        let authority = url.authority();
+        // A proxy that forwards plain HTTP needs the whole URL. A tunnel looks like no proxy.
+        match proxy.filter(|_| !url.https) {
+            None => add(&["POST ", &url.path, " HTTP/1.1\r\nhost: ", &authority, "\r\n"]),
+            Some(proxy) => {
+                add(&[
+                    "POST http://",
+                    &authority,
+                    &url.path,
+                    " HTTP/1.1\r\nhost: ",
+                    &authority,
+                    "\r\n",
+                ]);
+                if let Some(value) = &proxy.authorization {
+                    add(&["proxy-authorization: ", value.expose(), "\r\n"]);
+                }
+            }
+        }
+        let given = |name: &str| out.headers.iter().any(|(n, _)| n.eq_ignore_ascii_case(name));
+        for (name, value) in [
+            ("accept", Some("*/*")),
+            ("accept-encoding", self.accept_compressed.then_some("gzip, deflate")),
+            ("user-agent", self.user_agent.as_deref()),
+        ] {
+            if let Some(value) = value.filter(|_| !given(name)) {
+                add(&[name, ": ", value, "\r\n"]);
+            }
+        }
+        for (i, (name, value)) in out.headers.iter().enumerate() {
+            const OURS: [&str; 13] = [
+                "host",
+                "content-length",
+                "transfer-encoding",
+                "connection",
+                "upgrade",
+                "te",
+                "expect",
+                "cookie",
+                "authorization",
+                "proxy-authorization",
+                "x-api-key",
+                "x-goog-api-key",
+                "xi-api-key",
+            ];
+            if OURS.iter().any(|n| n.eq_ignore_ascii_case(name)) {
+                return Err(bad("A translator set a header that belongs to the client"));
+            }
+            if out.headers[..i].iter().any(|(n, _)| n.eq_ignore_ascii_case(name)) {
+                return Err(bad("Repeated header"));
+            }
+            if !is_token(name) || !is_header_value(value) {
+                return Err(bad("Illegal header"));
+            }
+            add(&[name, ": ", value, "\r\n"]);
+        }
+        let secret = key.expose();
+        if secret.is_empty() || !is_header_value(secret) {
+            return Err(bad("The provider credential can't be sent in a header"));
+        }
+        let name = match out.auth {
+            AuthStyle::Bearer => "authorization: Bearer ",
+            AuthStyle::DeepgramToken => "authorization: Token ",
+            AuthStyle::XApiKey => "x-api-key: ",
+            AuthStyle::GoogApiKey => "x-goog-api-key: ",
+            AuthStyle::XiApiKey => "xi-api-key: ",
+        };
+        add(&[name, secret, "\r\ncontent-length: ", &out.body.len().to_string(), "\r\n\r\n"]);
+        Ok(head)
+    }
+}
+
+impl ProviderClient for Client {
+    fn send<'a>(
+        &'a self,
+        out: Outbound,
+        target: &'a Target,
+        cx: &'a AttemptCx,
+    ) -> BoxFuture<'a, Result<ProviderReply, GatewayError>> {
+        Box::pin(async move { self.run(&out, target, cx, None).await })
+    }
+}
+
+/// Write the request and read the reply's head. From the first line on, a byte may be out.
+async fn exchange(
+    mut conn: Conn,
+    head: &[u8],
+    out: &Outbound,
+    cx: &AttemptCx,
+) -> Result<(Head, Framed), Fail> {
+    let mut slices = vec![IoSlice::new(head)];
+    let parts = out.body.parts();
+    slices.extend(parts.iter().map(|p| IoSlice::new(p)));
+    cx.mark_sent();
+    let upload = upload(&mut conn, &mut slices).await;
+    let read = read_head(&mut conn);
+    let mut head = match upload {
+        Upload::Whole | Upload::Refused => read.await?,
+        // The provider can have refused the request before it stopped reading.
+        Upload::Broken(ref fail) => {
+            match tokio::time::timeout(Duration::from_secs(1), read).await {
+                Ok(Ok(head)) if head.reply.status >= 300 => head,
+                _ => return Err(fail.clone()),
+            }
+        }
+    };
+    let reusable = head.keep && matches!(upload, Upload::Whole);
+    let framing = std::mem::replace(&mut head.framing, Framing::Done);
+    Ok((head, Framed { conn: Some(conn), framing, reusable }))
+}
+
+/// Write everything, and notice a refusal while the provider isn't reading.
+async fn upload(conn: &mut Conn, mut slices: &mut [IoSlice<'_>]) -> Upload {
+    let broken =
+        |e: std::io::Error| Upload::Broken(Fail::new(Kind::WriteError, e.kind().to_string()));
+    poll_fn(|cx| {
+        loop {
+            let io = Pin::new(&mut conn.io);
+            if slices.is_empty() {
+                match io.poll_flush(cx) {
+                    Poll::Ready(Ok(())) => return Poll::Ready(Upload::Whole),
+                    Poll::Ready(Err(e)) => return Poll::Ready(broken(e)),
+                    Poll::Pending => break,
+                }
+            }
+            match io.poll_write_vectored(cx, slices) {
+                Poll::Ready(Ok(0)) => {
+                    return Poll::Ready(broken(std::io::ErrorKind::WriteZero.into()));
+                }
+                Poll::Ready(Ok(n)) => IoSlice::advance_slices(&mut slices, n),
+                Poll::Ready(Err(e)) => return Poll::Ready(broken(e)),
+                Poll::Pending => break,
+            }
+        }
+        while conn.buf.len() < MAX_HEAD {
+            let mut space = [0; 4096];
+            let mut read = ReadBuf::new(&mut space);
+            match Pin::new(&mut conn.io).poll_read(cx, &mut read) {
+                Poll::Pending => break,
+                Poll::Ready(Err(e)) => return Poll::Ready(broken(e)),
+                Poll::Ready(Ok(())) if read.filled().is_empty() => {
+                    return Poll::Ready(Upload::Broken(invalid(
+                        "Provider closed the connection during the upload",
+                    )));
+                }
+                Poll::Ready(Ok(())) => conn.buf.extend_from_slice(read.filled()),
+            }
+            if refused(&conn.buf) {
+                return Poll::Ready(Upload::Refused);
+            }
+        }
+        Poll::Pending
+    })
+    .await
+}
+
+/// A final status from 300 on. A 2xx before the end of the upload changes nothing: the
+/// provider may still want the rest.
+fn refused(buf: &[u8]) -> bool {
+    let (mut copy, mut seen) = (BytesMut::from(buf), 0);
+    loop {
+        match Head::take(&mut copy, &mut seen) {
+            Ok(Some(head)) if head.reply.status < 200 => {}
+            Ok(Some(head)) => return head.reply.status >= 300,
+            Ok(None) => return false,
+            Err(_) => return true, // Not HTTP. Reading the head will say so.
+        }
+    }
+}
+
+async fn read_head(conn: &mut Conn) -> Result<Head, Fail> {
+    let (mut seen, mut interim) = (0, 0);
+    loop {
+        match Head::take(&mut conn.buf, &mut seen)? {
+            Some(head) if head.reply.status >= 200 => return Ok(head),
+            Some(_) if interim == 16 => return Err(invalid("Too many interim responses")),
+            Some(_) => {
+                interim += 1;
+                continue;
+            }
+            None => {}
+        }
+        if !conn.fill().await? {
+            return Err(invalid("Server disconnected without sending a response."));
+        }
+    }
+}
+
+/// The complete explanation of an error, or a fixed text if it is too long or damaged.
+async fn error_body(framed: &mut Framed, head: &Head) -> Result<Vec<u8>, Fail> {
+    if matches!(framed.framing, Framing::Length(n) if n > MAX_ERROR_BODY as u64) {
+        return Ok(OMITTED.to_vec());
+    }
+    let mut raw = Vec::new();
+    while let Some(chunk) = framed.next().await? {
+        if raw.len() + chunk.len() > MAX_ERROR_BODY {
+            return Ok(OMITTED.to_vec());
+        }
+        raw.extend_from_slice(&chunk);
+    }
+    let encoding = head.joined("content-encoding");
+    Ok(decode_all(raw, &encoding, MAX_ERROR_BODY).unwrap_or_else(|| OMITTED.to_vec()))
+}
