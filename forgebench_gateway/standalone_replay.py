@@ -17,7 +17,7 @@ from .gateway_core.idempotency import Claim, Conflict, LocalIdempotencyStore, Re
 from .gateway_core.sqlite_idempotency import SQLiteClaim, SQLiteIdempotencyStore, StorageError
 from .gateway_core.tool_permissions import check_response_tools
 from .gateway_core.valkey_idempotency import ValkeyClaim, ValkeyIdempotencyStore
-from .providers import checked_messages, transport
+from .providers import checked_chat_stream, checked_messages, transport
 from .providers.request_json import strict_json
 from .standalone_response import CompletedRefusal, ProviderStreamResponse, ToolRefusal, settle
 
@@ -26,10 +26,12 @@ async def replay_or_send(
     store: LocalIdempotencyStore | SQLiteIdempotencyStore | ValkeyIdempotencyStore,
     access: ClientAccess | None, keys: list[str], fingerprint: list,
     send: Callable[[], Awaitable[Response]], *, recheck_tools: frozenset[str] | None, messages: bool = False,
+    family: str | None = None,
 ) -> Response:
     """Pass recheck_tools if a stored reply may predate the current tool policy.
 
     Set messages if the stored reply is a native Messages one instead of Chat.
+    Pass the family of the alias's target, which decides how a Chat reply is checked.
     """
     try:
         canonical = json.dumps(fingerprint, allow_nan=False, sort_keys=True, separators=(",", ":"))
@@ -56,7 +58,7 @@ async def replay_or_send(
             headers={"Retry-After": "1", "x-should-retry": "true"} if retry else {"x-should-retry": "false"},
         )
     if isinstance(claim, Replay):
-        return _replay(claim, recheck_tools, messages=messages)
+        return _replay(claim, recheck_tools, messages=messages, family=family)
     with transport.track_dispatch() as tracker:
         response = None
         try:
@@ -67,17 +69,26 @@ async def replay_or_send(
             await _settle_claim(claim, response, dispatched=tracker.started)
 
 
-def _replay(stored: Replay, recheck_tools: frozenset[str] | None, *, messages: bool) -> Response:
+def _replay(
+    stored: Replay, recheck_tools: frozenset[str] | None, *, messages: bool, family: str | None,
+) -> Response:
+    headers = {"Idempotent-Replayed": "true"}
     if recheck_tools is not None:
-        check = checked_messages.check_reply if messages else check_response_tools
         try:
-            check(strict_json(stored.body), recheck_tools)
+            reply = strict_json(stored.body)
+            if messages:
+                checked = checked_messages.check_reply(reply, recheck_tools)
+            elif family in checked_chat_stream.DIRECT_FAMILIES:
+                checked = checked_chat_stream.check_direct_reply(reply, recheck_tools)
+            else:
+                check_response_tools(reply, recheck_tools)
+                checked = reply
+            if checked is not reply:
+                # Saved before unknown members were left out.
+                return JSONResponse(checked, stored.status, headers, stored.media_type)
         except (ValueError, RecursionError):
             return ToolRefusal(messages=messages)
-    return Response(
-        stored.body, status_code=stored.status, media_type=stored.media_type,
-        headers={"Idempotent-Replayed": "true"},
-    )
+    return Response(stored.body, status_code=stored.status, media_type=stored.media_type, headers=headers)
 
 
 async def _settle_claim(
