@@ -2,4 +2,4 @@
 # pool "COMMANDS": pool.py runs in a container of its own, whose loopback has a real MTU and delay.
 here=$(cd "$(dirname "$0")" && pwd); src=${SRC:-$here/../..}
 exec docker --context "${DOCKER_LAB:-colima-fb-pyfloor}" run --rm --network none --cap-add NET_ADMIN --sysctl net.ipv4.tcp_slow_start_after_idle=${SSAI:-1} --add-host provider.test:127.0.0.1 \
-  --ulimit nofile=65535:65535 -v "$src/forgebench_gateway:/app/forgebench_gateway:ro" -v "$here:/bench:ro" tlsbench-h2 bash -c "cd /bench; $1"
+  --ulimit nofile=65535:65535 -v "$src/forgebench_gateway:/app/forgebench_gateway:ro" -v "$here:/bench:ro" tlsbench bash -c "cd /bench; $1"
