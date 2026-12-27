@@ -6,6 +6,9 @@ import importlib.util
 import logging
 import unittest
 from contextlib import contextmanager
+from unittest.mock import patch
+
+import httpx
 
 from forgebench_gateway.gateway_core import budget_evidence
 from forgebench_gateway.gateway_core.errors import GatewayError
@@ -163,6 +166,21 @@ class BufferedTransportTest(unittest.IsolatedAsyncioTestCase):
                     OK, url="http://127.0.0.1:1/v1/chat", limit=limit,
                 )
                 self.assertIsNone(results[0][1])
+                self.assertFalse(started)
+
+    async def test_slow_connection_can_be_retried(self):
+        import aiohttp
+
+        async def stall(*_):
+            await asyncio.sleep(30)
+
+        with (
+            patch.object(aiohttp.TCPConnector, "_create_connection", stall),
+            patch.object(transport, "CONNECT_TIMEOUT_S", 0.05),
+        ):
+            for limit in (1, 2):
+                results, started, *_ = await self.assert_same(OK, limit=limit)
+                self.assertIs(results[0][-1], httpx.ConnectTimeout)
                 self.assertFalse(started)
 
     async def test_cancellation_frees_the_connection(self):
