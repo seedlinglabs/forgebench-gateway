@@ -1,0 +1,20 @@
+# Workspace root. join.sh copies it beside crates/.
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+# Profiles count only in the workspace root, so join.sh removes them from the crates.
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+debug = "line-tables-only"
+# A panic must stop one request, not the process.
+panic = "unwind"
+
+[profile.dev]
+debug = "line-tables-only"
+
+# Overflow checks and assertions as in tests, at a speed that differential tests can bear.
+[profile.dev.package."*"]
+opt-level = 2
