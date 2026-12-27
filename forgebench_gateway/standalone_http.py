@@ -29,6 +29,8 @@ _COMPACT_PATHS = frozenset((PATH_RESPONSES_COMPACT, PATH_RESPONSES_COMPACT.remov
 _REQUEST_ID_HEADERS = frozenset((b"x-request-id", b"request-id"))
 _CORRELATION_HEADERS = _REQUEST_ID_HEADERS | {b"x-litellm-call-id", b"x-litellm-model-group"}
 _GRANTED_ALIAS = "forgebench.gateway.granted_alias"
+# Scope key for the send this app received, or None if an inner wrapper may need every message.
+DIRECT_SEND = "forgebench_gateway.direct_send"
 # LiteLLM maps any body naming invalid_request_error to a 400 before it reads the
 # status, so other refusals need their own type. The Anthropic SDK uses these names too.
 _ERROR_TYPES = {
@@ -39,6 +41,8 @@ _ERROR_TYPES = {
 
 class UnversionedRoutes:
     """Accept selected LiteLLM SDK base paths without duplicating any route handlers."""
+
+    passes_send_through = True
 
     # Keep this list explicit. In particular, new management endpoints must
     # never become reachable outside an operator's /v1 ingress rules by default.
@@ -93,8 +97,12 @@ async def require_unambiguous(request: Request, body: dict, name: str) -> None:
         raise HTTPException(400, f"Expected unambiguous {name} JSON") from exc
 
 
-def _with_request_ids(app: ASGIApp, *, litellm_correlation: bool) -> ASGIApp:
-    """Give every HTTP response a fresh ID in place of any the app or provider set."""
+def _with_request_ids(app: ASGIApp, *, litellm_correlation: bool, direct: bool = False) -> ASGIApp:
+    """Give every HTTP response a fresh ID in place of any the app or provider set.
+
+    With ``direct``, offer the server's own send for stream bodies. Every wrapper
+    inside this one then only looks at the start of a response.
+    """
     replaced = _CORRELATION_HEADERS if litellm_correlation else _REQUEST_ID_HEADERS
 
     async def with_request_id(scope: Scope, receive: Receive, send: Send) -> None:
@@ -103,6 +111,7 @@ def _with_request_ids(app: ASGIApp, *, litellm_correlation: bool) -> ASGIApp:
             return
         if litellm_correlation:
             scope[_GRANTED_ALIAS] = _GrantedAlias()
+        scope[DIRECT_SEND] = send if direct else None
 
         def send_with_request_id(message: Message) -> Awaitable[None]:
             if message["type"] == "http.response.start":
@@ -231,4 +240,8 @@ class StandaloneApp(FastAPI):
             stack = super().build_middleware_stack()
         finally:
             self.user_middleware = configured
-        return _with_request_ids(stack, litellm_correlation=self._litellm_correlation)
+        return _with_request_ids(
+            stack, litellm_correlation=self._litellm_correlation,
+            # An added middleware may need to see or change every body message.
+            direct=all(getattr(m.cls, "passes_send_through", False) for m in configured),
+        )

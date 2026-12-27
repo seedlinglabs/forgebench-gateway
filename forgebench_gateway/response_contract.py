@@ -92,6 +92,11 @@ class StreamPeek:
         self.usage: Optional[dict[str, Any]] = None
 
     def feed(self, chunk: bytes) -> Optional[Violation]:
+        if (
+            self.released and not self._buf and chunk.endswith(b"\n")
+            and chunk.find(b"tool_calls") < 0 and chunk.find(b"function_call") < 0 and chunk.find(b'"usage"') < 0
+        ):
+            return None  # Whole lines of plain content. The event count only matters before release.
         self._bytes += len(chunk)
         lines = split_lines(self._buf, chunk)
         if len(self._buf) > MAX_PENDING_BYTES:

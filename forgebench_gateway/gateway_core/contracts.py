@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections import deque
+from collections.abc import AsyncIterator, Callable, Iterable, Mapping
 from typing import Any
 
 from .. import response_contract
@@ -72,44 +73,57 @@ def enforce_contract(
         raise UpstreamContractViolation(v, headers=headers)
 
 
-async def _replay(
-    held: list[bytes], rest: AsyncIterator[bytes]
-) -> AsyncIterator[bytes]:
-    try:
-        for chunk in held:
-            yield chunk
-        async for chunk in rest:
-            yield chunk
-    finally:
-        await rest.aclose()
-
-
-async def _watch(
-    chunks: AsyncIterator[bytes],
-    peek: response_contract.StreamPeek,
-    model: object,
-    outcome: str,
-    record: Record,
-) -> AsyncIterator[bytes]:
+class _Watch:
     """Relay ``chunks`` untouched while the parser keeps reading them, and count a contract
     violation the first time one appears. ``outcome`` is what that count is called: ``observed``
     in observe mode, ``mid_stream`` after enforce released the stream (the reply had already
-    started, so nothing can be unsent)."""
-    try:
-        async for chunk in chunks:
-            v = peek.feed(chunk)
+    started, so nothing can be unsent). ``held`` chunks go first."""
+
+    def __init__(
+        self,
+        chunks: AsyncIterator[bytes],
+        peek: response_contract.StreamPeek,
+        model: object,
+        outcome: str,
+        record: Record,
+        held: Iterable[bytes] = (),
+    ) -> None:
+        self._chunks = chunks
+        self._peek = peek
+        self._model = model
+        self._outcome = outcome
+        self._record = record
+        self._held = deque(held)
+        self._closed = False
+
+    def __aiter__(self) -> "_Watch":
+        return self
+
+    async def __anext__(self) -> bytes:
+        if self._closed:
+            raise StopAsyncIteration
+        try:
+            chunk = self._held.popleft() if self._held else await self._chunks.__anext__()
+            v = self._peek.feed(chunk)
             if v is not None:
-                record(v.code, model, outcome)
+                self._record(v.code, self._model, self._outcome)
                 logger.warning(
                     "upstream stream broke the request contract model=%s code=%s outcome=%s: %s",
-                    model,
+                    self._model,
                     v.code,
-                    outcome,
+                    self._outcome,
                     v.detail,
                 )
-            yield chunk
-    finally:
-        await chunks.aclose()
+            return chunk
+        except BaseException:
+            await self.aclose()
+            raise
+
+    async def aclose(self) -> None:
+        if not self._closed:
+            self._closed = True
+            self._held.clear()
+            await self._chunks.aclose()
 
 
 async def _drain_usage(
@@ -146,7 +160,7 @@ async def contract_stream(
     model = payload.get("model")
     peek = response_contract.StreamPeek(payload)
     if mode == "observe":
-        return _watch(chunks, peek, model, "observed", record)
+        return _Watch(chunks, peek, model, "observed", record)
     held: list[bytes] = []
     violation = None
     try:
@@ -174,4 +188,4 @@ async def contract_stream(
             violation.detail,
         )
         raise UpstreamContractViolation(violation)
-    return _watch(_replay(held, chunks), peek, model, "mid_stream", record)
+    return _Watch(chunks, peek, model, "mid_stream", record, held)

@@ -278,6 +278,7 @@ class _ObservedStream:
         self.chunks = chunks
         self.call = call
         self.finish = finish
+        self.visible: Callable[[bytes], bytes] | None = None  # Applied after settlement has seen the chunk.
         self.events = SseEvents()
         self.usage = None
         self.usage_final = False
@@ -294,6 +295,17 @@ class _ObservedStream:
 
     def __aiter__(self):
         return self
+
+    def _plain(self, chunk):
+        # Small whole events that _observe would skip, checked before splitting them into frames.
+        if chunk.find(b'"usage"') >= 0 or chunk.find(b'"error"') >= 0 or chunk.find(b"\\u") >= 0:
+            return False
+        if self.call.path == CHAT:
+            if self.usage_final or chunk.find(b"[DONE]") >= 0:
+                return False
+        elif self.call.path != PATH_MESSAGES or chunk.find(b'"message_') >= 0:
+            return False
+        return self.events.small(chunk, 512)
 
     def _observe(self, frame):
         # Look for settlement fields in the assembled frame, never in a
@@ -408,35 +420,39 @@ class _ObservedStream:
         if self.closed:
             raise StopAsyncIteration
         try:
-            chunk = await anext(self.chunks, None)
-            if chunk is None:
-                tail = self.events.finish()
-                if (
-                    self.call.path == CHAT
-                    and self.call.provider in ("gemini", "vertex", "vertex_express", "anthropic", "bedrock")
-                    and self.terminal and tail is None
-                ):
-                    # Vertex also serves partner adapters. A synthetic DONE and
-                    # plausible counters alone cannot certify a native report.
-                    self.usage_final = getattr(self.chunks, "usage_final", False) is True
-                    if self.usage_final and self.usage is None:
-                        self.usage = getattr(self.chunks, "private_usage", None)
-                if self.call.path == PATH_RESPONSES and self.call.provider == customer_gateway.RESPONSES:
-                    # The customer translator checks the raw counters and output limit.
-                    # Only natural exhaustion after delivery certifies its terminal.
-                    self.usage_final = (
-                        self.terminal and tail is None and not self.responses_usage_seen
-                        and getattr(self.chunks, "usage_final", False) is True
-                    )
-                if tail is not None:
-                    self._observe(tail)
-                    # Preserve legacy tail parsing without trusting an unframed snapshot.
-                    if tail.event:
-                        self.usage_final = False
-            else:
-                for frame in self.events.feed(chunk):
-                    self._observe(frame)
-                return chunk
+            while True:
+                try:
+                    chunk = await self.chunks.__anext__()
+                except StopAsyncIteration:
+                    break
+                if not self._plain(chunk):
+                    for frame in self.events.feed(chunk):
+                        self._observe(frame)
+                if self.visible is None or (chunk := self.visible(chunk)):
+                    return chunk
+            tail = self.events.finish()
+            if (
+                self.call.path == CHAT
+                and self.call.provider in ("gemini", "vertex", "vertex_express", "anthropic", "bedrock")
+                and self.terminal and tail is None
+            ):
+                # Vertex also serves partner adapters. A synthetic DONE and
+                # plausible counters alone cannot certify a native report.
+                self.usage_final = getattr(self.chunks, "usage_final", False) is True
+                if self.usage_final and self.usage is None:
+                    self.usage = getattr(self.chunks, "private_usage", None)
+            if self.call.path == PATH_RESPONSES and self.call.provider == customer_gateway.RESPONSES:
+                # The customer translator checks the raw counters and output limit.
+                # Only natural exhaustion after delivery certifies its terminal.
+                self.usage_final = (
+                    self.terminal and tail is None and not self.responses_usage_seen
+                    and getattr(self.chunks, "usage_final", False) is True
+                )
+            if tail is not None:
+                self._observe(tail)
+                # Preserve legacy tail parsing without trusting an unframed snapshot.
+                if tail.event:
+                    self.usage_final = False
         except BaseException as exc:
             if isinstance(exc, Exception) and (
                 self.call.path == PATH_RESPONSES and self.call.provider == "azure"

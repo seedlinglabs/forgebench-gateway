@@ -35,7 +35,7 @@ from .providers.checked_chat_stream import CHAT_ENVELOPE
 from .providers.streams import SseEvents
 from .sse_frame import SseFrame
 from .standalone_attempt import ProviderAttempt
-from .standalone_http import refusal_body
+from .standalone_http import DIRECT_SEND, refusal_body
 from .standalone_minute_limits import MinuteLimitExceeded
 
 logger = logging.getLogger(f"{__package__}.standalone")
@@ -69,7 +69,18 @@ class ProviderStreamResponse(StreamingResponse):
     claim: Claim | SQLiteClaim | ValkeyClaim | None = None
     checkpoint: Callable[[], Awaitable[None]] | None = None
 
+    _direct_send = None
+
+    async def stream_response(self, send):
+        await send({"type": "http.response.start", "status": self.status_code, "headers": self.raw_headers})
+        # The wrappers around send have now recorded the start. Bodies can skip them.
+        send = self._direct_send or send
+        async for chunk in self.body_iterator:
+            await send({"type": "http.response.body", "body": chunk, "more_body": True})
+        await send({"type": "http.response.body", "body": b"", "more_body": False})
+
     async def __call__(self, scope, receive, send):
+        self._direct_send = scope.get(DIRECT_SEND)
         try:
             if self.checkpoint is not None:
                 await self.checkpoint()
@@ -100,18 +111,26 @@ def _usage_only(frame: SseFrame) -> bool:
     )
 
 
-def hide_chat_usage(chunks: AsyncIterator[bytes]) -> OwnedStream:
+def _without_usage(chunk: bytes) -> bytes:
+    # Chat adapters emit whole events, sometimes sharing a chunk with [DONE].
+    if chunk.find(b'"usage"') < 0 and chunk.find(b"\\u") < 0:
+        return chunk
+    events = SseEvents()
+    frames = events.feed(chunk)
+    if (tail := events.finish()) is not None:
+        frames.append(tail)
+    return b"".join(frame.raw for frame in frames if not _usage_only(frame))
+
+
+def hide_chat_usage(chunks: AsyncIterator[bytes]) -> AsyncIterator[bytes]:
     """Filter after billing and tool checks have seen the complete Chat reply."""
+    if type(chunks) is execution._ObservedStream and chunks.visible is None:
+        chunks.visible = _without_usage
+        return chunks
+
     async def visible() -> AsyncIterator[bytes]:
         async for chunk in chunks:
-            # Chat adapters emit whole events, sometimes sharing a chunk with [DONE].
-            if b'"usage"' in chunk or b"\\u" in chunk:
-                events = SseEvents()
-                frames = events.feed(chunk)
-                if (tail := events.finish()) is not None:
-                    frames.append(tail)
-                chunk = b"".join(frame.raw for frame in frames if not _usage_only(frame))
-            if chunk:
+            if chunk := _without_usage(chunk):
                 yield chunk
 
     return OwnedStream(visible(), chunks)
