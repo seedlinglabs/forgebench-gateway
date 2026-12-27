@@ -1,4 +1,4 @@
-"""Experimental: admit buffered requests from a short-lived shared reservation.
+"""Admit buffered requests from a short-lived shared reservation.
 
 A worker reserves an *allowance* in the shared ledger with the unchanged budget
 script, as an ordinary hold with its own dated attempt ID. While it is open,
@@ -8,12 +8,17 @@ always already held in Valkey, under every applicable limit.
 
 - Requests never wait for an allowance. Without a suitable one they use the
   exact per-request reservation, including after any refusal or lost reply.
-- A request with unknown usage, or one that outlives its allowance by _GRACE
-  seconds, first gets its own hold. Only then does the allowance let go of it.
-  Both are held for a moment. If the second does not fit, the allowance stays.
-- No allowance is used in the last _MARGIN seconds of a UTC day, which leaves
-  time to give late requests their own hold on the right day. The primary only
+- _SPLIT ends an allowance early. One atomic step settles its known spend and
+  gives every unresolved request an ordinary hold of its own. No limit can
+  refuse it: those estimates never exceed the allowance, which is already held.
+- An allowance splits as soon as its known spend and unresolved estimates exceed
+  it, so an overrun reaches the ledger as fast as an exact settlement would. It
+  also splits for unknown usage, at shutdown, and _GRACE seconds after closing.
+- A split only writes records that the budget script also writes. Workers
+  without this module can share the ledger and settle those holds.
+- No allowance is used in the last _MARGIN seconds of a UTC day. The primary only
   accepts reservations on the current day. Keep worker clocks within that margin.
+  A split moves money that is already held, so it also works after midnight.
 - After a crash the allowance stays pending. Its opaque ID starts with TAG.
 
 Requests settled from an allowance leave no attempt record of their own, so
@@ -29,7 +34,7 @@ from uuid import uuid4
 
 from .budget import BudgetConflict, BudgetExceeded, Hold
 from .errors import GatewayError
-from .valkey_budget import _MAX, ValkeyCalendarBudget
+from .valkey_budget import _MAX, ValkeyCalendarBudget, _execute, _money
 
 logger = logging.getLogger(__name__)
 
@@ -42,11 +47,105 @@ _SHARE = 100  # Take at most 1/_SHARE of the smallest remaining limit.
 _BUSY = 4  # Fewer requests per _LIFE would cost more round trips than they save.
 _PAUSE = 1.0
 _RETRY = 0.05, 5.0
-_PATIENCE = 4.0  # A caller waits this long for its own hold. The move goes on without it.
+_PATIENCE = 4.0  # A caller waits this long for its own hold. The split goes on without it.
+_OPEN = 1000  # Unresolved requests per allowance. Bounds the split script and its Lua stack.
+
+# ARGV: allowance field, estimate, known spend, canonical scope set, scope count,
+# then (scope field, limit) pairs and (request field, estimate) pairs.
+# Uses the calendar format of valkey_budget._SCRIPT, and like it prepares all
+# mutations before one HSET. An identical replay changes nothing.
+_SPLIT = """
+local key, marker = KEYS[1], 'budget:month:v1'
+local max = 9007199254740991
+local function amount(s)
+    if not s or #s > 16 or not string.match(s, '^%d+$') then return nil end
+    if #s > 1 and string.sub(s, 1, 1) == '0' then return nil end
+    local n = tonumber(s)
+    if n <= max then return n end
+end
+
+if redis.call('PTTL', key) ~= -1 then return 'unavailable' end
+local size = redis.call('HLEN', key)
+local terms, last = ARGV[4], 2 + tonumber(ARGV[5])
+local fields, values = {marker, ARGV[1]}, {}
+for i = 6, #ARGV, 2 do
+    fields[#fields+1] = ARGV[i]
+    values[#fields] = ARGV[i+1]
+end
+local data = redis.call('HMGET', key, unpack(fields))
+local state, identity = string.match(data[1] or '', '^([^:]+):(.*)$')
+if identity ~= string.format('%.0f:', size) .. key then return 'unavailable' end
+
+local entry = data[2]
+if not entry then return 'missing' end
+local prior, original = string.match(entry, '^([^:]*):(.*)$')
+if original ~= ARGV[2] .. ':' .. terms then return 'conflict' end
+if prior ~= '' then
+    -- Requests may have settled since. Their original terms prove this split.
+    if prior ~= ARGV[3] then return 'conflict' end
+    for i = last + 1, #fields do
+        if not data[i] or string.match(data[i], '^[^:]*:(.*)$') ~= values[i] .. ':' .. terms then
+            return 'conflict'
+        end
+    end
+    return 'settled'
+end
+
+local outstanding = amount(state)
+if not outstanding or outstanding == 0 or outstanding >= size then return 'unavailable' end
+local estimate, spent, open = tonumber(ARGV[2]), tonumber(ARGV[3]), 0
+local write = {fields[2], ARGV[3] .. ':' .. original}
+for i = last + 1, #fields do
+    if data[i] then return 'conflict' end
+    open = open + tonumber(values[i])
+    write[#write+1] = fields[i]
+    write[#write+1] = ':' .. values[i] .. ':' .. terms
+end
+-- Never hold more than before. That is why no limit needs checking here.
+if open > estimate then return 'conflict' end
+for i = 3, last do
+    local cap, used, reserved = string.match(data[i] or '', '^(%d+):(%d+):(%d+)$')
+    local committed, held = amount(used), amount(reserved)
+    if cap ~= values[i] or not committed or not held or held > tonumber(cap) or held < estimate then
+        return 'unavailable'
+    end
+    if spent > max - committed then return 'overflow' end
+    write[#write+1] = fields[i]
+    write[#write+1] = cap .. string.format(':%.0f:%.0f', committed + spent, held - estimate + open)
+end
+local added = #fields - last
+write[#write+1] = marker
+write[#write+1] = string.format('%.0f:%.0f:', outstanding - 1 + added, size + added) .. key
+redis.call('HSET', key, unpack(write))
+return 'settled'
+"""
+
+
+async def split(exact: ValkeyCalendarBudget, hold: Hold, spent: int, requests: list[Hold]) -> None:
+    """Settle hold with its known spend and hold each request's own estimate instead, atomically.
+
+    Repeat an ambiguous call with identical arguments. Requests need distinct, unused attempt IDs.
+    """
+    group = exact._original(hold)
+    if any(request.attempt[:11] != hold.attempt[:11] for request in requests):
+        raise BudgetConflict
+    pairs = (arg for r in requests for arg in (b"a:" + r.attempt.encode(), _money(r.estimate)))
+    reply = await _execute(
+        exact._client.register_script(_SPLIT), group._key, b"a:" + hold.attempt.encode(), _money(hold.estimate),
+        _money(spent), group._terms, str(len(group._limits)), *group._scopes, *pairs,
+    )
+    if reply == "missing":
+        raise KeyError(hold.attempt)
+    if reply == "conflict":
+        raise BudgetConflict
+    if reply == "overflow":
+        raise ValueError("Valkey budget committed spend exceeds exact integer range")
+    if reply != "settled":
+        raise GatewayError(503, "Gateway budget unavailable")
 
 
 class _Allowance:
-    __slots__ = "hold", "label", "until", "free", "low", "spent", "count", "closed", "timer"
+    __slots__ = "hold", "label", "until", "free", "low", "spent", "count", "closed", "timer", "split"
 
     def __init__(self, hold: Hold, until: float):
         self.hold = hold
@@ -58,23 +157,7 @@ class _Allowance:
         self.count = 0
         self.closed = False
         self.timer = None
-
-
-class _Move:
-    """One request on its way from an allowance to a hold of its own."""
-
-    __slots__ = "actual", "allowance", "error", "evidence", "hold", "task", "tried", "unsure", "wake"
-
-    def __init__(self, allowance: _Allowance, hold: Hold):
-        self.allowance = allowance
-        self.hold = hold
-        self.actual = None
-        self.evidence = None
-        self.unsure = False  # A reservation may have committed without a reply.
-        self.error = False
-        self.tried = asyncio.Event()
-        self.wake = asyncio.Event()
-        self.task = None
+        self.split = None  # Once this task exists, spent and the unresolved requests are fixed.
 
 
 async def _sleep(event: asyncio.Event, delay: float) -> None:
@@ -97,12 +180,11 @@ class AllowanceBudget:
     def _reset(self) -> None:
         self._current: _Allowance | None = None
         self._local: dict[str, tuple[_Allowance, Hold]] = {}
-        self._moves: dict[str, _Move] = {}
         self._tasks: set[asyncio.Task] = set()
-        self._gate = asyncio.Semaphore(16)
         self._nudge = asyncio.Event()
         self._closing = False
         self._filling = False
+        self._failing = False
         self._paused = 0.0
         self._asked = self._calls = 0
         self._rate = self._call_rate = 0
@@ -112,7 +194,7 @@ class AllowanceBudget:
         allowance = self._current
         attempt = hold.attempt
         if (
-            allowance is not None and hold.estimate <= allowance.free
+            allowance is not None and hold.estimate <= allowance.free and allowance.count < _OPEN
             and asyncio.get_running_loop() is self._loop and self._loop.time() < allowance.until
             and attempt.startswith(allowance.label) and attempt not in self._local
         ):
@@ -165,16 +247,12 @@ class AllowanceBudget:
         if type(actual) is not int or actual < 0:
             raise ValueError("Expected a nonnegative integer amount")
         if allowance.spent + actual > _MAX:
-            self._start(allowance, original)
-            raise ValueError("Valkey budget amount exceeds exact integer range")
-        if (move := self._moves.get(hold.attempt)) is not None:
-            # Its own hold may exist already. The task finds out and settles once.
-            if move.actual is not None and move.actual != actual:
-                raise BudgetConflict
-            move.actual = actual
-            self._start(allowance, original)
-            return
-        self._settle_local(allowance, original, actual)
+            self._split(allowance)
+        if allowance.split is None:
+            self._settle_local(allowance, original, actual)
+        else:
+            _money(actual)
+            self._spawn(self._settle_split(allowance, original, actual))
 
     async def record_request(self, hold: Hold, provider: str, request_id: str) -> None:
         entry = self._local.get(hold.attempt)
@@ -191,10 +269,8 @@ class AllowanceBudget:
         if self._current is not None:
             self._close(self._current)
         for allowance in {id(a): a for a, _ in self._local.values()}.values():
-            self._eject(allowance)
+            self._split(allowance)
         self._nudge.set()
-        for move in self._moves.values():
-            move.wake.set()
         deadline = loop.time() + timeout
         while self._tasks and (left := deadline - loop.time()) > 0:
             await asyncio.wait(set(self._tasks), timeout=left, return_when=asyncio.FIRST_COMPLETED)
@@ -204,8 +280,9 @@ class AllowanceBudget:
         await asyncio.gather(*tasks, return_exceptions=True)
         for allowance, hold in self._local.values():
             logger.error(
-                "Budget allowance %s left pending at shutdown for request %s, estimate %d. Known spend: %d",
-                allowance.hold.attempt, hold.attempt, hold.estimate, allowance.spent,
+                "Budget allowance %s left pending at shutdown. Its known spend %d does not include "
+                "request %s, estimate %d",
+                allowance.hold.attempt, allowance.spent, hold.attempt, hold.estimate,
             )
         if tasks or self._local:
             logger.warning("Budget allowances left pending at shutdown. Reconcile the ledger.")
@@ -256,9 +333,13 @@ class AllowanceBudget:
                 await self._exact.reserve(hold)
             except BudgetExceeded:
                 return
-            except Exception:  # noqa: BLE001 - It may have committed. Never use it, only release it.
+            except Exception as error:  # noqa: BLE001 - It may have committed. Never use it, only release it.
+                self._failed(error, hold)
                 self._spawn(self._settle(hold, 0))
                 return
+            if self._failing:
+                self._failing = False
+                logger.info("Budget allowances work again")
             allowance = _Allowance(hold, until)
             previous, self._current = self._current, allowance
             if previous is not None:
@@ -269,159 +350,144 @@ class AllowanceBudget:
                 return
             allowance.timer = self._loop.call_later(left * _RENEW, self._renew, allowance, context=Context())
             opened = True
-        except Exception:  # noqa: BLE001 - Requests keep using exact reservations.
-            return
+        except Exception as error:  # noqa: BLE001 - Requests keep using exact reservations.
+            self._failed(error)
         finally:
             self._filling = False
             if not opened:
                 self._paused = max(self._paused, self._loop.time() + _PAUSE)
 
+    def _failed(self, error: Exception, hold: Hold | None = None) -> None:
+        if hold is not None:
+            logger.warning(
+                "Budget allowance %s for %d has no confirmed reservation (%s). Releasing it if it exists",
+                hold.attempt, hold.estimate, type(error).__name__,
+            )
+        elif not self._failing:
+            # Once per outage and client, not once per attempt.
+            logger.warning(
+                "Cannot read balances for a budget allowance (%s). Calls reserve individually until this recovers",
+                type(error).__name__,
+            )
+        self._failing = True
+
     def _renew(self, allowance: _Allowance) -> None:
         allowance.timer = self._loop.call_at(allowance.until, self._close, allowance, context=Context())
         self._refill()
 
-    def _close(self, allowance: _Allowance, grace: float = _GRACE) -> None:
+    def _close(self, allowance: _Allowance) -> None:
+        """Stop admitting. Settle now, or once the last request finishes or _GRACE runs out."""
         if allowance.closed:
-            if not grace:
-                self._eject(allowance)
             return
+        self._retire(allowance)
+        if allowance.count:
+            allowance.timer = self._loop.call_later(_GRACE, self._split, allowance, context=Context())
+        else:
+            self._spawn(self._settle(allowance.hold, allowance.spent))
+
+    def _retire(self, allowance: _Allowance) -> None:
         allowance.closed = True
         if self._current is allowance:
             self._current = None
         if allowance.timer is not None:
             allowance.timer.cancel()
             allowance.timer = None
-        if not allowance.count:
-            self._spawn(self._settle(allowance.hold, allowance.spent))
-        elif grace:
-            allowance.timer = self._loop.call_later(grace, self._eject, allowance, context=Context())
-        else:
-            self._eject(allowance)
-
-    def _eject(self, allowance: _Allowance) -> None:
-        for owner, hold in list(self._local.values()):
-            if owner is allowance:
-                self._start(allowance, hold)
 
     def _settle_local(self, allowance: _Allowance, hold: Hold, actual: int) -> None:
-        allowance.spent += actual
-        self._release(allowance, hold, actual)
-        if allowance.free < 0:
-            # Other workers cannot see this overage until the allowance settles.
-            self._close(allowance, 0)
-
-    def _release(self, allowance: _Allowance, hold: Hold, actual: int) -> None:
         del self._local[hold.attempt]
-        self._moves.pop(hold.attempt, None)
+        allowance.spent += actual
         allowance.free += hold.estimate - actual
         allowance.count -= 1
-        if allowance.closed and not allowance.count:
-            if allowance.timer is not None:
-                allowance.timer.cancel()
+        if not allowance.count and (allowance.closed or allowance.free < 0):
+            self._retire(allowance)
             self._spawn(self._settle(allowance.hold, allowance.spent))
+        elif allowance.free < 0:
+            # The ledger holds less than this allowance owes. Show it before admitting anything else.
+            self._split(allowance)
 
-    async def _settle(self, hold: Hold, actual: int) -> None:
-        """Repeat one exact settlement until it is certain. The script ignores replays."""
-        delay, longest = _RETRY
-        while True:
-            try:
-                return await self._exact.settle(hold, actual)
-            except GatewayError:
-                pass
-            except asyncio.CancelledError:
-                logger.error("Budget hold %s may still be pending. Known spend: %d", hold.attempt, actual)
-                raise
-            except KeyError:
-                if actual:
-                    logger.error("Budget hold %s is missing from the ledger. Known spend: %d", hold.attempt, actual)
-                return
-            except (BudgetConflict, ValueError):
-                logger.error("Budget hold %s needs reconciliation. Known spend: %d", hold.attempt, actual)
-                return
-            # Shutdown sets the nudge for good, so keep a floor between attempts.
-            await asyncio.sleep(_RETRY[0])
-            await _sleep(self._nudge, delay)
-            delay = min(2 * delay, longest)
+    def _split(self, allowance: _Allowance) -> None:
+        """Hand every unresolved request its own hold. From here on they settle individually."""
+        if allowance.split is None:
+            requests = [hold for owner, hold in self._local.values() if owner is allowance]
+            self._retire(allowance)
+            allowance.split = self._spawn(self._hand_over(allowance, requests))
 
-    def _start(self, allowance: _Allowance, hold: Hold) -> _Move:
-        move = self._moves.get(hold.attempt)
-        if move is None:
-            move = self._moves[hold.attempt] = _Move(allowance, hold)
-        move.wake.set()
-        if move.task is None or move.task.done():
-            move.task = self._spawn(self._move(move))
-        return move
-
-    async def _separate(self, allowance: _Allowance, hold: Hold, evidence=None) -> None:
-        move = self._start(allowance, hold)
-        if evidence is not None:
-            move.evidence = evidence
-        move.tried.clear()
-        await _sleep(move.tried, _PATIENCE)  # Many moves may be queued during an outage.
-        if move.error or not move.tried.is_set():
-            raise GatewayError(503, "Gateway budget unavailable")
-
-    async def _held(self, hold: Hold) -> bool:
-        try:
-            await self._exact.inspect(hold)
-        except KeyError:
+    async def _hand_over(self, allowance: _Allowance, requests: list[Hold]) -> bool:
+        if not await self._settle(allowance.hold, allowance.spent, requests):
             return False
+        for hold in requests:
+            del self._local[hold.attempt]
         return True
 
-    async def _move(self, move: _Move) -> None:
-        """Give a request its own hold, or settle it exactly once if its usage arrives first."""
-        hold, allowance = move.hold, move.allowance
+    async def _settle(self, hold: Hold, actual: int, requests: list[Hold] | None = None) -> bool:
+        """Repeat one settlement or split until it is certain. The scripts ignore replays."""
         delay, longest = _RETRY
+        slow = False
         try:
             while True:
-                move.wake.clear()
-                held = False
                 try:
-                    async with self._gate:
-                        if move.actual is None:
-                            move.unsure = True
-                            # A replay means an earlier attempt committed. The ID is ours alone.
-                            await self._exact.reserve(hold)
-                            held = True
-                        elif move.unsure:
-                            held = await self._held(hold)
-                    move.unsure = move.error = False
-                except BudgetExceeded:
-                    # Certain. The allowance still holds this money.
-                    move.unsure = move.error = False
-                except Exception:  # noqa: BLE001
-                    move.error = True
-                if held:
-                    self._release(allowance, hold, 0)
-                    if move.evidence is not None and move.actual is None:
-                        try:
-                            await self._exact.record_request(hold, *move.evidence)
-                        except Exception:  # noqa: BLE001 - The hold itself is safe.
-                            move.error = True
-                    if move.actual is not None:
-                        await self._settle(hold, move.actual)
-                    return
-                if move.actual is not None and not move.unsure:
-                    self._settle_local(allowance, hold, move.actual)
-                    return
-                move.tried.set()
-                if move.error and move.actual is None and self._over(hold):
-                    # The primary no longer accepts this day. Keep the whole allowance. Do not attach
-                    # this request's ID to it, which would offer one charge as evidence for them all.
-                    logger.error(
-                        "Budget allowance %s stays pending for request %s (%s), estimate %d. Known spend: %d",
-                        allowance.hold.attempt, hold.attempt, ":".join(move.evidence or ("no provider ID",)),
-                        hold.estimate, allowance.spent,
-                    )
-                    return
-                await _sleep(move.wake, delay)
+                    if requests:
+                        await split(self._exact, hold, actual, requests)
+                    else:
+                        await self._exact.settle(hold, actual)
+                    return True
+                except GatewayError:
+                    if delay == longest and not slow:
+                        slow = True
+                        logger.warning(
+                            "Budget hold %s is still waiting to settle. Known spend: %d", hold.attempt, actual,
+                        )
+                # Shutdown sets the nudge for good, so keep a floor between attempts.
+                await asyncio.sleep(_RETRY[0])
+                await _sleep(self._nudge, delay)
                 delay = min(2 * delay, longest)
-        finally:
-            move.tried.set()
+        except asyncio.CancelledError:
+            logger.error("Budget hold %s may still be pending. Known spend: %d", hold.attempt, actual)
+            raise
+        except KeyError:
+            if actual or requests:
+                logger.error("Budget hold %s is missing from the ledger. Known spend: %d", hold.attempt, actual)
+        except (BudgetConflict, ValueError):
+            logger.error("Budget hold %s needs reconciliation. Known spend: %d", hold.attempt, actual)
+        return False
 
-    def _over(self, hold: Hold) -> bool:
-        today = datetime.fromtimestamp(self._clock(), timezone.utc).date()
-        return not hold.attempt.startswith(self._exact.attempt_id("x", day=today)[:11])
+    async def _has_split(self, allowance: _Allowance) -> bool:
+        # Cancelling one request must not cancel the split for the others.
+        await asyncio.wait({allowance.split})
+        return not allowance.split.cancelled() and allowance.split.result()
+
+    async def _settle_split(self, allowance: _Allowance, hold: Hold, actual: int) -> None:
+        try:
+            done = await self._has_split(allowance)
+        except asyncio.CancelledError:
+            done = False
+        if done:
+            await self._settle(hold, actual)
+        else:
+            self._local.pop(hold.attempt, None)
+            logger.error(
+                "Request %s was not settled. Budget allowance %s does not include its spend: %d",
+                hold.attempt, allowance.hold.attempt, actual,
+            )
+
+    async def _record_split(self, allowance: _Allowance, hold: Hold, evidence: tuple[str, str]) -> bool:
+        try:
+            if await self._has_split(allowance):
+                await self._exact.record_request(hold, *evidence)
+                return True
+        except (asyncio.CancelledError, Exception):  # noqa: BLE001 - The money stays held either way.
+            pass
+        logger.error("Request %s keeps its budget hold without its provider ID %s:%s", hold.attempt, *evidence)
+        return False
+
+    async def _separate(self, allowance: _Allowance, hold: Hold, evidence=None) -> None:
+        self._split(allowance)
+        work = allowance.split
+        if evidence is not None:
+            work = self._spawn(self._record_split(allowance, hold, evidence))
+        await asyncio.wait({work}, timeout=_PATIENCE)
+        if not work.done() or work.cancelled() or not work.result():
+            raise GatewayError(503, "Gateway budget unavailable")
 
 
 class OwnedClient:

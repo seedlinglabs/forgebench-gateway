@@ -142,6 +142,47 @@ class Ledger:
             table[field] = b"%d:%d:%d" % (limit, used, held)
         return "fresh" if op == "reserve" else "settled"
 
+    def split(self, keys, args):
+        """Follow _SPLIT, the allowance's own script."""
+        key = keys[0] if type(keys[0]) is bytes else keys[0].encode()
+        args = [a if type(a) is bytes else str(a).encode() for a in args]
+        allowance, estimate, spent, terms, count, *pairs = args
+        pairs = list(zip(pairs[::2], pairs[1::2], strict=True))
+        scopes, requests = pairs[:int(count)], pairs[int(count):]
+        table = self.data.get(key)
+        if table is None:
+            return b"unavailable"
+        size, marker = len(table), table.get(b"budget:month:v1", b"")
+        state, _, identity = marker.partition(b":")
+        if identity != b"%d:" % size + key:
+            return b"unavailable"
+        if (entry := table.get(allowance)) is None:
+            return b"missing"
+        prior, _, original = entry.partition(b":")
+        if original != estimate + b":" + terms:
+            return b"conflict"
+        if prior:
+            same = all(table.get(field, b"").partition(b":")[2] == cost + b":" + terms for field, cost in requests)
+            return b"settled" if prior == spent and same else b"conflict"
+        outstanding = amount(state)
+        if not outstanding or outstanding >= size:
+            return b"unavailable"
+        unresolved = sum(int(cost) for _, cost in requests)
+        if any(field in table for field, _ in requests) or unresolved > int(estimate):
+            return b"conflict"
+        write = {field: b":" + cost + b":" + terms for field, cost in requests}
+        for field, limit in scopes:
+            cap, used, held = table.get(field, b"::").split(b":")
+            if cap != limit or not int(estimate) <= int(held) <= int(limit):
+                return b"unavailable"
+            if int(used) + int(spent) > MAX:
+                return b"overflow"
+            write[field] = b"%b:%d:%d" % (cap, int(used) + int(spent), int(held) - int(estimate) + unresolved)
+        write[allowance] = spent + b":" + original
+        write[b"budget:month:v1"] = b"%d:%d:" % (outstanding - 1 + len(requests), size + len(requests)) + key
+        table.update(write)
+        return b"settled"
+
     def attempts(self):
         """Every attempt as {ID: (estimate, actual or None)}."""
         found = {}

@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 import math
 import os
 import random
@@ -24,9 +25,19 @@ from forgebench_gateway.gateway_core.budget import BudgetConflict, BudgetExceede
 from forgebench_gateway.gateway_core.errors import ConfigurationError, GatewayError
 from forgebench_gateway.gateway_core.policy import load_policy
 from forgebench_gateway.gateway_core.sqlite_client_keys import SQLiteClientKeys
-from forgebench_gateway.gateway_core.valkey_allowance import _MARGIN, TAG, AllowanceBudget, OwnedClient
+from forgebench_gateway.gateway_core.valkey_allowance import (
+    _MARGIN,
+    _OPEN,
+    _RETRY,
+    _SPLIT,
+    TAG,
+    AllowanceBudget,
+    OwnedClient,
+    split,
+)
 from forgebench_gateway.gateway_core.valkey_budget import ValkeyCalendarBudget, provision_month, seal_month
 
+ROUND_TRIPS = .02  # Ample for two of the model's round trips, about 1 ms each.
 NOON = datetime(2026, 5, 14, 12, tzinfo=timezone.utc).timestamp()
 SCOPES = {"client:a": 0, "client:b": 0, "team:t": 0}
 SEEDS = int(os.environ.get("ALLOWANCE_SEEDS", "6"))
@@ -44,23 +55,42 @@ class Client:
         self.world, self.rng = world, rng
         self.faults, self.late = faults, late
         self.dead = False
+        self.previous = False  # That version can hide an overrun, so only its own requests are exempt.
         self.block = None
         self.calls = []
         self.owned = set()
+        self.trouble = {}  # Attempt to the time by which a lost report was repeated.
 
-    def register_script(self, _script):
+    def register_script(self, script):
+        """The model needs no script text. Tell the two scripts apart by it."""
+        splits = script == _SPLIT
+
         async def call(*, keys, args):
+            if splits:
+                op, attempt = "split", args[0]
+            else:
+                op = args[3] if args[0] == "month" else args[0]
+                op = op.decode() if type(op) is bytes else op
+                attempt = args[4] if len(args) > 4 else b""
+            try:
+                return await send(op, attempt, keys, args)
+            except asyncio.CancelledError:
+                self.trouble.setdefault(attempt[2:].decode(), 0)
+                raise
+
+        async def send(op, attempt, keys, args):
             if self.dead:
                 await asyncio.Event().wait()
-            op = args[3] if args[0] == "month" else args[0]
-            op = op.decode() if type(op) is bytes else op
             self.calls.append(op)
             if self.block is not None:
-                await self.block(op, args[4] if len(args) > 4 else b"")
+                await self.block(op, attempt)
             roll = 1.0
             if self.rng is not None:
                 await asyncio.sleep(self.rng.expovariate(2000))
                 roll = self.rng.random()
+            if roll < self.faults and op in ("reserve", "settle", "split"):
+                late = asyncio.get_running_loop().time() + 2 + _RETRY[1] + _RETRY[0] + ROUND_TRIPS
+                self.trouble[attempt[2:].decode()] = late
             if roll < self.faults / 2:
                 await asyncio.sleep(2)
                 raise ConnectionError("Request lost")
@@ -86,44 +116,132 @@ class World:
         self.ledger = Ledger(self.now)
         self.limits = limits
         self.strict = strict
+        self.loop = loop
         self.spend = {}
         self.requests = {}
-        self.checks = 0
+        self.pools = {}  # Allowance to the requests it admitted.
+        self.overruns = {}
+        self.gaps = []  # Money that the ledger does not show. Raising here would only stop one task.
+        self.checks = self.covered = self.excused = 0
 
     def execute(self, client, op, keys, args):
-        reply = self.ledger.run(keys, args)
+        reply = (self.ledger.split if op == "split" else self.ledger.run)(keys, args)
         if op == "reserve" and reply == b"fresh":
             client.owned.add(args[4][2:].decode())
         self.check()
         return reply
 
     def check(self):
+        """At every step the ledger covers all known spend and every unresolved estimate.
+
+        The one exception is an overrun whose report is still on its way to the primary.
+        Today's path has the same gap: one round trip, or until a lost report is repeated.
+        """
         self.checks += 1
         balances = self.ledger.balances(self.spend)
+        now = self.loop.time()
+        gaps = {}
+        for attempt, report in list(self.overruns.items()):
+            if self._late(attempt, report, now):
+                for scope in self._scopes(report["name"], attempt):
+                    gaps[scope] = gaps.get(scope, 0) + report["extra"]
+            else:
+                del self.overruns[attempt]
         for scope, truth in self.spend.items():
             limit, committed, held = balances[scope]
             assert held <= limit, (scope, balances)
-            # Every outstanding estimate and known charge is covered in the ledger.
-            assert truth <= committed + held, (scope, truth, balances[scope])
+            if truth > committed + held + gaps.get(scope, 0):
+                self.gaps.append((truth - committed - held, scope, truth, balances[scope]))
+            self.excused += truth > committed + held
             assert not self.strict or committed + held <= limit, (scope, balances[scope])
 
-    def admitted(self, name, hold):
+    @staticmethod
+    def _late(attempt, report, now):
+        client, pool = report["client"], report["pool"]
+        if now < report["due"] or report["dying"] or client.previous:
+            return True
+        if pool is None and attempt in client.trouble:
+            return True  # Today's path reports a settlement once, even if that is lost or cancelled.
+        return now < max(client.trouble.get(attempt, 0), client.trouble.get(pool, 0))
+
+    def crashed(self, client):
+        """A report on its way when its worker crashed may never arrive."""
+        for attempt, report in self.overruns.items():
+            if report["client"] is client:
+                report["dying"] = self._late(attempt, report, self.loop.time())
+
+    def _covered(self, attempt, report):
+        """Idle money in another hold must not hide a gap, so check each allowance alone."""
+        now = self.loop.time()
+        if self._late(attempt, report, now):
+            if report["dying"] or report["pool"] is None or report["client"].previous:
+                return
+            later = max(report["client"].trouble.get(a, 0) for a in (attempt, report["pool"]))
+            self.loop.call_at(max(later, now + ROUND_TRIPS), self._covered, attempt, report)
+            return
+        entries = self.ledger.attempts()
+        owed = known = 0
+        for one in {attempt, *self.pools.get(report["pool"], ())}:
+            other = self.overruns.get(one)
+            if one != attempt and other and self._late(one, other, now):
+                continue
+            _, estimate, actual = self.requests[one]
+            owed += estimate if actual is None else actual
+            own = entries.get(one)
+            known += 0 if own is None else own[0] if own[1] is None else own[1]
+        if report["pool"] is not None:
+            estimate, actual = entries[report["pool"]]
+            known += estimate if actual is None else actual
+        if owed > known:
+            self.gaps.append((owed - known, attempt, owed, known))
+        self.covered += 1
+
+    def admitted(self, name, hold, pool=None):
         assert hold.attempt not in self.requests
         self.requests[hold.attempt] = [name, hold.estimate, None]
+        if pool is not None:
+            self.pools.setdefault(pool, []).append(hold.attempt)
         self._add(name, hold, hold.estimate)
         self.check()
 
-    def finished(self, name, hold, actual):
-        """Overages are only visible once settled, so count them up to the estimate."""
+    def finished(self, name, hold, actual, client, pool=None):
         self.requests[hold.attempt][2] = actual
-        if actual is not None and actual < hold.estimate:
-            self._add(name, hold, actual - hold.estimate)
+        if actual is None:
+            return
+        self._add(name, hold, actual - hold.estimate)
+        if actual > hold.estimate:
+            now = self.loop.time()
+            report = dict(name=name, extra=actual - hold.estimate, client=client, pool=pool,
+                          due=now + ROUND_TRIPS, dying=False)
+            self.overruns[hold.attempt] = report
+            self.loop.call_later(ROUND_TRIPS, self._covered, hold.attempt, report)
+
+    @staticmethod
+    def _scopes(name, attempt):
+        for period in (attempt[:7] + "-" + attempt[8:10], attempt[:7]):
+            for scope in ("client:" + name, "team:t"):
+                yield f"{period}:{scope}"
 
     def _add(self, name, hold, value):
-        for period in (hold.attempt[:7] + "-" + hold.attempt[8:10], hold.attempt[:7]):
-            for scope in ("client:" + name, "team:t"):
-                key = f"{period}:{scope}"
-                self.spend[key] = self.spend.get(key, 0) + value
+        for key in self._scopes(name, hold.attempt):
+            self.spend[key] = self.spend.get(key, 0) + value
+
+
+class Previous(AllowanceBudget):
+    """What a worker without _SPLIT does to the ledger: one new hold per request, then one settlement."""
+
+    async def _hand_over(self, allowance, requests):
+        for hold in requests:
+            while True:
+                try:
+                    await self._exact.reserve(hold)
+                    break
+                except (BudgetExceeded, GatewayError):
+                    await asyncio.sleep(.5)
+        await self._settle(allowance.hold, allowance.spent)
+        for hold in requests:
+            del self._local[hold.attempt]
+        return True
 
 
 def store(client, name, limits):
@@ -132,13 +250,14 @@ def store(client, name, limits):
 
 
 class Worker:
-    def __init__(self, world, client, limits, skew=0.0, exact=False):
+    def __init__(self, world, client, limits, skew=0.0, exact=False, index=0, kind=AllowanceBudget):
+        self.index = index  # Seeds repeat exactly without memory addresses in attempt IDs.
         self.world, self.client = world, client
         self.clock = lambda: world.now() + skew
         self.stores = {}
         for name in "ab":
             inner = store(client, name, limits)
-            self.stores[name] = inner if exact else AllowanceBudget(inner, clock=self.clock)
+            self.stores[name] = inner if exact else kind(inner, clock=self.clock)
         self.exact = exact
         self.tasks = set()
         self.count = 0
@@ -147,6 +266,8 @@ class Worker:
     def books(self):
         for budget in () if self.exact else self.stores.values():
             for allowance in {id(a): a for a, _ in budget._local.values()}.values():
+                if allowance.split is not None and allowance.split.done():
+                    continue  # Given up at shutdown. Its requests leave one by one, with a log line.
                 held = [h for a, h in budget._local.values() if a is allowance]
                 assert allowance.count == len(held)
                 assert allowance.free == (
@@ -156,15 +277,17 @@ class Worker:
 
     async def request(self, rng, name, estimate, seconds, actual, evidence):
         self.count += 1
-        hold = Hold(label(self.clock()) + f"{id(self) % 2**40:010x}{self.count:022x}", estimate)
+        hold = Hold(label(self.clock()) + f"{self.index:010x}{self.count:022x}", estimate)
         budget = self.stores[name]
         try:
             if not await budget.reserve(hold):
                 raise AssertionError("Unexpected replay")
         except (BudgetExceeded, GatewayError):
             return
-        self.world.admitted(name, hold)
-        if self.exact or hold.attempt not in budget._local:
+        pooled = not self.exact and hold.attempt in budget._local
+        pool = budget._local[hold.attempt][0].hold.attempt if pooled else None
+        self.world.admitted(name, hold, pool)
+        if not pooled:
             self.direct.add(hold.attempt)
         self.books()
         try:
@@ -173,9 +296,10 @@ class Worker:
             if self.client.dead:
                 raise
             actual = None
-        self.world.finished(name, hold, actual)
         if not self.exact and hold.attempt not in budget._local:
             self.direct.add(hold.attempt)  # It has its own hold by now, settled on today's path.
+            pool = None
+        self.world.finished(name, hold, actual, self.client, pool)
         try:
             if actual is None and evidence:
                 await budget.record_request(hold, "openai", evidence)
@@ -188,6 +312,7 @@ class Worker:
 
     def crash(self):
         self.client.dead = True
+        self.world.crashed(self.client)
         for budget in () if self.exact else self.stores.values():
             self.tasks |= budget._tasks
             for allowance in {id(a): a for a, _ in budget._local.values()}.values():
@@ -203,7 +328,7 @@ class Worker:
             await asyncio.gather(*(budget.aclose() for budget in self.stores.values()))
 
 
-async def simulate(seed, *, start=NOON, overage=False, late=False, tight=False):
+async def simulate(seed, *, start=NOON, overage=False, late=False, tight=False, exact=(3,), previous=None):
     rng = random.Random(seed)
     loop = asyncio.get_running_loop()
     size = rng.choice((30_000, 100_000)) if tight else 10**9
@@ -215,9 +340,12 @@ async def simulate(seed, *, start=NOON, overage=False, late=False, tight=False):
         await provision_month(setup, "test", month)
     faults = rng.choice((0, .01, .1))
     workers = [
-        Worker(world, Client(world, rng, faults, late), limits, skew=rng.uniform(-5, 5), exact=i == 3)
+        Worker(world, Client(world, rng, faults, late), limits, skew=rng.uniform(-5, 5), exact=i in exact, index=i,
+               kind=previous if previous and i % 2 else AllowanceBudget)
         for i in range(4)
     ]
+    for worker in workers[1::2] if previous else ():
+        worker.client.previous = True
     crashed = set()
 
     async def load(worker):
@@ -260,6 +388,7 @@ async def simulate(seed, *, start=NOON, overage=False, late=False, tight=False):
         if worker not in crashed:
             await worker.close()
     world.check()
+    assert not world.gaps, (len(world.gaps), max(world.gaps, key=lambda gap: gap[0]))
     return world, workers, crashed
 
 
@@ -270,7 +399,7 @@ def settled_once(test, world, workers, crashed):
     for worker in workers:
         if worker in crashed:
             continue
-        mine = {a: r for a, r in world.requests.items() if a[11:21] == f"{id(worker) % 2**40:010x}"}
+        mine = {a: r for a, r in world.requests.items() if a[11:21] == f"{worker.index:010x}"}
         pool = 0
         for attempt, (_, estimate, actual) in mine.items():
             if attempt not in entries:
@@ -313,19 +442,24 @@ class ScriptTest(unittest.TestCase):
             real.setdefault(args[0], {}).update(zip(args[1::2], args[2::2], strict=True))
 
         lua.globals()[b"redis"] = lua.table_from({b"call": call})
-        script = lua.execute(b"return function(KEYS, ARGV) " + valkey_budget._SCRIPT.encode() + b" end")
+        scripts = {
+            text: lua.execute(b"return function(KEYS, ARGV) " + text.encode() + b" end")
+            for text in (valkey_budget._SCRIPT, _SPLIT)
+        }
         replies = set()
 
         class Both:
-            def register_script(self, _script):
+            def register_script(self, text):
+                script, model = scripts[text], ledger.split if text == _SPLIT else ledger.run
+
                 async def run_both(*, keys, args):
                     args = [a if type(a) is bytes else a.encode() for a in args]
                     reply = script(lua.table(*keys), lua.table(*args))
                     if lua51.lua_type(reply) == "table":
                         reply = list(reply.values())
-                    assert ledger.run(keys, args) == reply, (args, reply)
+                    assert model(keys, args) == reply, (args, reply)
                     assert ledger.data == real
-                    replies.add(reply if type(reply) is bytes else b"totals")
+                    replies.add((b"split " if text == _SPLIT else b"") + (reply if type(reply) is bytes else b"totals"))
                     return reply
                 return run_both
 
@@ -335,7 +469,7 @@ class ScriptTest(unittest.TestCase):
             await provision_month(client, "test", "2026-05")
             limits = [{"client:a": 900, "team:t": 1500}, {"client:a": 4000, "team:t": 5000}]
             budget = store(client, "a", limits)
-            for _ in range(20_000):
+            for step in range(20_000):
                 now[0] += rng.expovariate(1 / 60)
                 day = datetime.fromtimestamp(now[0] - rng.choice((0, 0, 0, 86400)), timezone.utc)
                 hold = Hold(day.strftime("%Y-%m:%d:") + str(rng.randrange(60)), rng.choice((0, 9, 9, 9, 200)))
@@ -344,10 +478,14 @@ class ScriptTest(unittest.TestCase):
                     lambda: budget.inspect(hold), lambda: budget.inspect_request(hold),
                     lambda: budget.record_request(hold, "openai", f"req_{rng.randrange(90):032x}"),
                     lambda: budget.for_day(day.date()).snapshots(),
+                    lambda: split(budget, hold, rng.choice((0, 5, 5, 300, 2**53 - 1)), [
+                        Hold(hold.attempt + f"-{rng.choice((0, step))}-{i}", rng.choice((0, 3, 9)))
+                        for i in range(rng.choice((0, 1, 3)))
+                    ]),
                 ))
                 try:
                     await work()
-                except (GatewayError, BudgetExceeded, BudgetConflict, KeyError):
+                except (GatewayError, BudgetExceeded, BudgetConflict, KeyError, ValueError):
                     pass
             now[0] = NOON + 40 * 86400
             for attempt, (estimate, actual) in ledger.attempts().items():
@@ -361,11 +499,16 @@ class ScriptTest(unittest.TestCase):
         self.assertLessEqual({
             b"fresh", b"replay", b"settled", b"exceeded", b"conflict", b"missing", b"pending", b"unavailable",
             b"totals", b"created", b"sealed",
+            b"split settled", b"split conflict", b"split missing", b"split overflow",
         }, replies)
         self.assertTrue(any(r.startswith(b"hint:") for r in replies))
 
 
 class RandomTest(unittest.TestCase):
+    def setUp(self):
+        logging.disable(logging.CRITICAL)
+        self.addCleanup(logging.disable, logging.NOTSET)
+
     def test_random_schedules(self):
         """Estimates never exceed a limit, and each request settles exactly once."""
         pooled = checks = 0
@@ -384,6 +527,28 @@ class RandomTest(unittest.TestCase):
             with self.subTest(seed=seed):
                 settled_once(self, *run(simulate(seed, overage=True)))
                 run(simulate(seed, overage=True, tight=True))
+
+    def test_the_invariant_holds_for_the_exact_path(self):
+        """The control. It shows that the allowed exceptions are only gaps that exist without allowances."""
+        for seed in range(FIRST, FIRST + SEEDS // 2):
+            with self.subTest(seed=seed):
+                world, *_ = run(simulate(seed, overage=True, tight=True, exact=range(4)))
+                self.assertGreater(world.covered, 0)
+
+    def test_overages_with_everything_else(self):
+        """Overruns, crashes and lost replies, while two versions share the ledger near a limit, over a month's end."""
+        covered = 0
+        for seed in range(FIRST, FIRST + SEEDS // 2):
+            for previous in (None, Previous):
+                for late in (False, True):
+                    before = random.Random(seed).choice((3, 6, 33, 36))
+                    start = datetime(2026, 6, 1, tzinfo=timezone.utc).timestamp() - before
+                    with self.subTest(seed=seed, previous=previous, late=late):
+                        world, *_ = run(simulate(
+                            seed, start=start, overage=True, late=late, tight=seed % 2 == 0, previous=previous,
+                        ))
+                        covered += world.covered
+        self.assertGreater(covered, 100 * (SEEDS // 2))
 
     def test_commits_after_the_timeout(self):
         """These can strand extra money in a hold, but never free any."""
@@ -427,6 +592,7 @@ class DirectTest(unittest.TestCase):
                 client.calls.clear()
 
             await body(world, client, budget, hold, warm)
+            self.assertEqual(world.gaps, [])
         run(main())
 
     def test_busy_requests_need_no_round_trip(self):
@@ -462,7 +628,7 @@ class DirectTest(unittest.TestCase):
             await budget.reserve(lost)
             request = "req_" + "a" * 32
             await budget.record_request(lost, "openai", request)
-            self.assertEqual(client.calls, ["reserve", "correlate"])
+            self.assertEqual(client.calls, ["split", "correlate"])
             inner = budget._exact
             self.assertEqual(
                 await inner.inspect_request(lost), (None, {"provider": "openai", "provider_request_id": request}),
@@ -472,49 +638,119 @@ class DirectTest(unittest.TestCase):
             self.assertEqual(pending, {lost.attempt})
         self.scenario(body)
 
-    def test_a_refused_move_keeps_the_allowance(self):
+    def test_a_split_needs_no_room(self):
         async def body(world, client, budget, hold, warm):
             await warm()
             lost = hold()
             await budget.reserve(lost)
-            other = store(Client(world), "a", world.limits)
-            room = (await other.for_day(datetime.fromtimestamp(NOON, timezone.utc).date()).snapshots())[0].remaining
-            filler = hold(room)
-            await other.reserve(filler)
+            await self.fill(world, budget, hold)
             await budget.settle(lost, None)
-            self.assertNotIn(lost.attempt, world.ledger.attempts())
-            await asyncio.sleep(10)
-            self.assertIsNone(next(v for a, (_, v) in world.ledger.attempts().items() if TAG in a))
-            await other.settle(filler, 0)
-            await asyncio.sleep(10)
             entries = world.ledger.attempts()
             self.assertEqual(entries[lost.attempt], (10, None))
             self.assertIsNotNone(next(v for a, (_, v) in entries.items() if TAG in a))
         self.scenario(body)
 
-    def test_usage_arriving_during_an_ambiguous_move(self):
+    async def fill(self, world, budget, hold):
+        """Another worker takes all the money that is left."""
+        other = store(Client(world), "a", world.limits)
+        day = datetime.fromtimestamp(world.now(), timezone.utc).date()
+        await other.reserve(hold((await budget._exact.for_day(day).snapshots())[0].remaining))
+
+    def test_an_overrun_is_visible_when_no_money_is_left(self):
+        """The reviewer's case: one call overruns while another has unknown usage and no room for a hold."""
+        for unknown_first in (False, True):
+            async def body(world, client, budget, hold, warm):
+                await warm()
+                over, lost = hold(), hold()
+                await budget.reserve(over)
+                await budget.reserve(lost)
+                await self.fill(world, budget, hold)
+                steps = [(over, 500), (lost, None)]
+                for item, actual in reversed(steps) if unknown_first else steps:
+                    world.requests[item.attempt] = ["a", 10, actual]
+                    await budget.settle(item, actual)
+                await asyncio.sleep(ROUND_TRIPS)
+                entries = world.ledger.attempts()
+                self.assertEqual(entries[lost.attempt], (10, None))
+                filler = max(estimate for estimate, _ in entries.values())
+                day = datetime.fromtimestamp(NOON, timezone.utc).date()
+                left = (await budget._exact.for_day(day).snapshots())[0].remaining
+                self.assertEqual(left, 10**6 - filler - 40 - 500 - 10)
+                self.assertLess(left, 0)
+                with self.assertRaises(BudgetExceeded):
+                    await store(Client(world), "a", world.limits).reserve(hold(1))
+            with self.subTest(unknown_first=unknown_first):
+                self.scenario(body)
+
+    def test_an_overrun_by_the_last_request_of_a_closed_allowance(self):
+        async def body(world, client, budget, hold, warm):
+            await warm()
+            slow = hold()
+            await budget.reserve(slow)
+            await asyncio.sleep(2)
+            self.assertIsNone(budget._current)
+            await budget.settle(slow, 900)
+            await asyncio.sleep(.01)
+            self.assertIn(900, [v for a, (_, v) in world.ledger.attempts().items() if TAG in a])
+        self.scenario(body)
+
+    def test_a_slow_request_gets_its_own_hold(self):
+        async def body(world, client, budget, hold, warm):
+            await warm()
+            slow = [hold() for _ in range(5)]
+            for item in slow:
+                await budget.reserve(item)
+            await asyncio.sleep(10)
+            self.assertEqual(client.calls.count("split"), 1)
+            self.assertEqual({world.ledger.attempts()[item.attempt] for item in slow}, {(10, None)})
+            for item in slow:
+                await budget.settle(item, 3)
+            self.assertEqual(sum(v for _, v in world.ledger.attempts().values()), 55)
+        self.scenario(body)
+
+    def test_unresolved_requests_per_allowance_are_bounded(self):
+        async def body(world, client, budget, hold, warm):
+            await warm()
+            allowance = budget._current
+            items = [hold(0) for _ in range(_OPEN + 1)]
+            for item in items:
+                await budget.reserve(item)
+            self.assertEqual(allowance.count, _OPEN)
+            self.assertIn(items[-1].attempt, world.ledger.attempts())
+            await budget.settle(items[0], None)
+            self.assertTrue(all(world.ledger.attempts()[item.attempt] == (0, None) for item in items))
+        self.scenario(body)
+
+    def test_usage_arriving_during_an_ambiguous_split(self):
         for commits in (False, True):
             async def body(world, client, budget, hold, warm):
                 await warm()
-                slow = hold()
+                slow, lost = hold(), hold()
                 await budget.reserve(slow)
+                await budget.reserve(lost)
+                allowance = budget._current
+                sent = client.block = None
 
-                async def lose(op, attempt):
-                    if attempt == b"a:" + slow.attempt.encode():
-                        client.block = None
+                async def lose(op, _attempt):
+                    nonlocal sent
+                    if op == "split":
+                        client.block, sent = None, True
                         if commits:
-                            await budget._exact.reserve(slow)
+                            await split(budget._exact, allowance.hold, 0, [slow, lost])
                         raise ConnectionError
 
                 client.block = lose
-                while client.block is not None:
+                while sent is None:
                     self.assertLess(world.now(), NOON + 20)
                     await asyncio.sleep(.001)
                 await budget.settle(slow, 7)
+                await budget.settle(slow, 7)
                 await asyncio.sleep(10)
                 entries = world.ledger.attempts()
-                self.assertEqual(sum(v for _, v in entries.values()), 47)
-                self.assertEqual(entries.get(slow.attempt), (10, 7) if commits else None)
+                self.assertEqual(entries[slow.attempt], (10, 7))
+                self.assertEqual(entries[lost.attempt], (10, None))
+                self.assertEqual(entries[allowance.hold.attempt][1], 0)
+                self.assertEqual(budget._local, {})
             with self.subTest(commits=commits):
                 self.scenario(body)
 
@@ -577,7 +813,8 @@ class DirectTest(unittest.TestCase):
         midnight = math.ceil(NOON / 86400) * 86400
         self.scenario(body, start=midnight - _MARGIN - 10)
 
-    def test_outage_across_midnight_keeps_the_allowance(self):
+    def test_outage_across_midnight(self):
+        """A split is no new reservation, so the primary accepts it on the next day."""
         async def body(world, client, budget, hold, warm):
             await warm()
             lost, slow = hold(), hold()
@@ -588,24 +825,26 @@ class DirectTest(unittest.TestCase):
                 raise ConnectionError
 
             client.block = down
+            request = "req_" + "b" * 32
             with self.assertRaises(GatewayError):
-                await budget.record_request(lost, "openai", "req_" + "b" * 32)
+                await budget.record_request(lost, "openai", request)
             await asyncio.sleep(60)
+            await budget.settle(slow, 50)
             client.block = None
             await asyncio.sleep(20)
-            await budget.settle(slow, 5)
-            await asyncio.sleep(10)
             entries = world.ledger.attempts()
-            self.assertNotIn(lost.attempt, entries)
-            pending = [a for a, (_, v) in entries.items() if v is None]
-            self.assertEqual([TAG in a for a in pending], [True])
+            self.assertEqual({a for a, (_, v) in entries.items() if v is None}, {lost.attempt})
+            self.assertEqual(entries[slow.attempt], (10, 50))
+            self.assertEqual(
+                await budget._exact.inspect_request(lost), (None, {"provider": "openai", "provider_request_id": request}),
+            )
             await budget.aclose()
         midnight = math.ceil(NOON / 86400) * 86400
         with self.assertLogs("forgebench_gateway", "WARNING") as logs:
             self.scenario(body, start=midnight - _MARGIN - 10)
-        self.assertIn("Known spend", logs.output[0])
+        self.assertIn("still waiting to settle", logs.output[0])
 
-    def test_a_queue_of_moves_does_not_delay_replies(self):
+    def test_an_outage_does_not_delay_replies(self):
         async def body(world, client, budget, hold, warm):
             await warm()
             loop = asyncio.get_running_loop()
@@ -636,47 +875,52 @@ class DirectTest(unittest.TestCase):
             await budget.aclose()
         self.scenario(body, limit=10**8)
 
-    def test_shared_evidence_never_describes_a_whole_allowance(self):
-        async def body(world, client, budget, hold, warm):
-            await warm()
-            known, lost = hold(), hold()
-            await budget.reserve(known)
-            await budget.settle(known, 9)
-            await budget.reserve(lost)
-            allowance = budget._current.hold
-
-            async def down(op, _attempt):
-                if op == "reserve":
-                    raise ConnectionError
-
-            client.block = down
-            with self.assertRaises(GatewayError):
-                await budget.record_request(lost, "openai", "req_" + "b" * 32)
-            await asyncio.sleep(60)
-            self.assertEqual(await budget._exact.inspect_request(allowance), (None, {}))
-        midnight = math.ceil(NOON / 86400) * 86400
-        with self.assertLogs("forgebench_gateway", "ERROR") as logs:
-            self.scenario(body, start=midnight - _MARGIN - 10)
-        self.assertIn("(openai:req_" + "b" * 32 + ")", logs.output[0])
-        self.assertIn("Known spend: 9", logs.output[0])
-
     def test_shutdown_reports_what_it_could_not_settle(self):
         async def body(world, client, budget, hold, warm):
             await warm()
-            known, lost = hold(), hold()
-            await budget.reserve(known)
+            known, lost, late = hold(), hold(), hold()
+            for item in (known, lost, late):
+                await budget.reserve(item)
             await budget.settle(known, 9)
-            await budget.reserve(lost)
-            day = datetime.fromtimestamp(NOON, timezone.utc).date()
-            room = (await budget._exact.for_day(day).snapshots())[0].remaining
-            await budget._exact.reserve(hold(room))
-            await budget.settle(lost, None)
+
+            async def down(*_):
+                raise ConnectionError
+
+            client.block = down
+            with self.assertRaises(GatewayError):
+                await budget.record_request(lost, "openai", "req_" + "c" * 32)
+            await budget.settle(late, 8)
             await budget.aclose()
             self.assertIsNone(next(v for a, (_, v) in world.ledger.attempts().items() if TAG in a))
         with self.assertLogs("forgebench_gateway", "ERROR") as logs:
             self.scenario(body)
-        self.assertIn(TAG, logs.output[0])
-        self.assertIn("Known spend: 9", logs.output[0])
+        text = "\n".join(logs.output)
+        self.assertRegex(text, f"{TAG}[0-9a-f]+ may still be pending. Known spend: 9")
+        self.assertIn("does not include its spend: 8", text)
+        self.assertIn("openai:req_" + "c" * 32, text)
+
+    def test_refill_failures_are_logged_once_per_outage(self):
+        async def body(world, client, budget, hold, _warm):
+            async def down(op, _attempt):
+                if op == "snapshots":
+                    raise ConnectionError
+
+            async def busy(seconds):
+                end = world.now() + seconds
+                while world.now() < end:
+                    item = hold()
+                    await budget.reserve(item)
+                    await budget.settle(item, 1)
+                    await asyncio.sleep(.05)
+
+            client.block = down
+            await busy(10)
+            client.block = None
+            await busy(3)
+            self.assertIsNotNone(budget._current)
+        with self.assertLogs("forgebench_gateway", "INFO") as logs:
+            self.scenario(body)
+        self.assertEqual([line.split(":")[0] for line in logs.output], ["WARNING", "INFO"])
 
     def test_small_or_quiet_budgets_stay_exact(self):
         async def body(world, client, budget, hold, _warm):
