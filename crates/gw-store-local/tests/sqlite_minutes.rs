@@ -229,47 +229,36 @@ async fn both_languages_at_once_reach_the_cap_exactly() {
     }
 }
 
-/// Abandon calls at random moments. No hold may stay behind.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+/// A hold or commit whose caller left must leave no row: a hold has no deadline and would
+/// take a place for good.
+#[tokio::test]
 async fn abandoned_calls_leave_nothing() {
     let directory = Directory::new("abandon");
+    let gate = GateClock::new();
     let path = directory.file("minutes.db");
-    let clock = FakeClock::new();
-    let store = Arc::new(
-        SqliteMinutes::open(&path, &one_client(1_000_000, u64::MAX), clock, quiet()).unwrap(),
-    );
-    let kept = Arc::new(AtomicU64::new(0));
-    let mut tasks = Vec::new();
-    for task in 0..8 {
-        let (store, kept) = (store.clone(), kept.clone());
-        tasks.push(tokio::spawn(async move {
-            let mut random = Random(task);
-            for _ in 0..1_000 {
-                let limit = std::time::Duration::from_micros(random.below(600));
-                let held = tokio::time::timeout(limit, store.hold("c", "m", 1)).await;
-                let Ok(Ok(MinuteAnswer::Held { receipt: Some(receipt), .. })) = held else {
-                    continue;
-                };
-                let limit = std::time::Duration::from_micros(random.below(600));
-                if let Ok(done) = tokio::time::timeout(limit, store.commit(&receipt)).await {
-                    done.unwrap();
-                    kept.fetch_add(1, Ordering::SeqCst);
-                } else {
-                    // The caller still owns the hold if the commit never started.
-                    store.release(&receipt).await.unwrap();
-                }
+    let store = SqliteMinutes::open(&path, &one_client(1_000, 1_000), gate.clone(), quiet());
+    let store = store.unwrap();
+    let mut kept = 0;
+    for leave in [Leave::Queued, Leave::Working, Leave::Answered] {
+        for commit in [false, true] {
+            let blocker = store.charge("c", "m", 1);
+            if commit {
+                let held = store.hold("c", "m", 1).await;
+                let Ok(MinuteAnswer::Held { receipt: Some(receipt), .. }) = held else { panic!() };
+                abandon(&gate, leave, blocker, store.commit(&receipt));
+            } else {
+                abandon(&gate, leave, blocker, store.hold("c", "m", 1));
             }
-        }));
+            gate.open();
+            store.drain().await;
+            let Ok(MinuteAnswer::Held { windows, .. }) = store.charge("c", "m", 1).await else {
+                panic!()
+            };
+            // Only this test's own charges. The blocker is abandoned too, so it leaves nothing.
+            assert_eq!(windows[0].requests, kept, "{leave:?}, commit: {commit}");
+            kept += 1;
+        }
     }
-    for task in tasks {
-        task.await.unwrap();
-    }
-    store.drain().await;
-    let Ok(MinuteAnswer::Held { windows, .. }) = store.charge("c", "m", 1).await else { panic!() };
-    let kept = kept.load(Ordering::SeqCst);
-    println!("abandoned: {kept} of 8000 kept");
-    assert_eq!(windows[0].requests, kept);
-    assert!(kept > 100 && kept < 7_900);
 }
 
 #[tokio::test]

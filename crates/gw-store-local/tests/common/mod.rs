@@ -258,3 +258,103 @@ pub fn limits_json(limits: &gw_store_local::MinuteLimits, store: &str, path: Val
         "membership": limits.membership,
     })
 }
+
+/// Stops a store's worker inside its next transaction, where it reads the clock.
+pub struct GateClock {
+    state: Mutex<Gate>,
+    changed: std::sync::Condvar,
+}
+
+#[derive(PartialEq)]
+enum Gate {
+    Open,
+    Armed,
+    Stopped,
+}
+
+impl GateClock {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self { state: Mutex::new(Gate::Open), changed: std::sync::Condvar::new() })
+    }
+    /// The next reading waits for `open`.
+    pub fn arm(&self) {
+        *self.state.lock().unwrap() = Gate::Armed;
+    }
+    pub fn wait_until_stopped(&self) {
+        let state = self.state.lock().unwrap();
+        drop(self.changed.wait_while(state, |state| *state != Gate::Stopped).unwrap());
+    }
+    pub fn open(&self) {
+        *self.state.lock().unwrap() = Gate::Open;
+        self.changed.notify_all();
+    }
+}
+
+impl Clock for GateClock {
+    fn mono(&self) -> Duration {
+        Duration::ZERO
+    }
+    fn wall(&self) -> f64 {
+        let mut state = self.state.lock().unwrap();
+        if *state == Gate::Armed {
+            *state = Gate::Stopped;
+            self.changed.notify_all();
+        }
+        drop(self.changed.wait_while(state, |state| *state == Gate::Stopped).unwrap());
+        1_790_000_000.0
+    }
+}
+
+/// When a caller gives up on a call it has started.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Leave {
+    /// Before the worker took the job.
+    Queued,
+    /// While the worker is inside the transaction.
+    Working,
+    /// After the worker answered, before the caller looked.
+    Answered,
+}
+
+/// Start `call` and drop it at exactly that point. The worker is then still stopped, except
+/// after `Answered`, so a later call can be queued before `gate.open()`. `blocker` is any
+/// other call to the same store, and only `Queued` uses it.
+pub fn abandon<T, B>(
+    gate: &GateClock,
+    leave: Leave,
+    blocker: impl Future<Output = B>,
+    call: impl Future<Output = T>,
+) {
+    struct Woken(std::sync::mpsc::SyncSender<()>);
+    impl std::task::Wake for Woken {
+        fn wake(self: Arc<Self>) {
+            let _ = self.0.try_send(());
+        }
+    }
+    let (woken, wait) = std::sync::mpsc::sync_channel(1);
+    let waker = Arc::new(Woken(woken)).into();
+    let mut context = std::task::Context::from_waker(&waker);
+    let mut call = Box::pin(call);
+    gate.arm();
+    if leave == Leave::Queued {
+        // Alive until the worker has it, or the worker would skip it.
+        let mut blocker = Box::pin(blocker);
+        start(&mut blocker);
+        gate.wait_until_stopped();
+    }
+    assert!(call.as_mut().poll(&mut context).is_pending());
+    if leave != Leave::Queued {
+        gate.wait_until_stopped();
+    }
+    if leave == Leave::Answered {
+        gate.open();
+        wait.recv().unwrap();
+    }
+    drop(call);
+}
+
+/// Poll once, which queues the job.
+pub fn start<F: Future>(call: &mut std::pin::Pin<Box<F>>) {
+    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+    assert!(call.as_mut().poll(&mut context).is_pending());
+}

@@ -250,37 +250,32 @@ async fn each_key_is_won_once_across_languages() {
     assert_eq!(native + python, KEYS as u64);
 }
 
-/// A claim whose caller left must not block the key.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+/// A claim whose caller left must not block the key, and its late release must not free the
+/// key for a third call while the retry owns it: that would send, and bill, twice.
+#[tokio::test]
 async fn abandoned_claims_are_released() {
     let directory = Directory::new("replay-abandon");
-    let store = SqliteReplay::new(
-        &directory.file("replay.db"),
-        Default::default(),
-        FakeClock::new(),
-        quiet(),
-    )
-    .unwrap();
-    let mut random = Random(3);
-    let mut abandoned = 0;
-    for index in 0..2_000 {
-        let limit = std::time::Duration::from_micros(random.below(300));
-        let key = format!("key-{index}");
-        match tokio::time::timeout(limit, store.claim("single", &key, "f")).await {
-            Err(_) => abandoned += 1,
-            Ok(answer) => {
-                let Ok(ClaimAnswer::Claimed(claim)) = answer else { panic!("not free") };
-                store.end(claim, ClaimEnd::Release).await.unwrap();
-            }
+    let gate = GateClock::new();
+    let path = directory.file("replay.db");
+    let store = SqliteReplay::new(&path, Default::default(), gate.clone(), quiet()).unwrap();
+    for leave in [Leave::Queued, Leave::Working, Leave::Answered] {
+        let key = format!("{leave:?}");
+        let other = format!("{leave:?} other");
+        abandon(&gate, leave, store.claim("single", &other, "f"), store.claim("single", &key, "f"));
+        // The retry is in the queue before the worker can go on.
+        let mut retry = Box::pin(store.claim("single", &key, "f"));
+        if leave != Leave::Answered {
+            start(&mut retry);
         }
-        // The undo is ahead of this claim, or the abandoned claim never ran.
-        let again = store.claim("single", &key, "f").await;
-        let Ok(ClaimAnswer::Claimed(claim)) = again else { panic!("{again:?}") };
+        gate.open();
+        let retry = retry.await;
+        let Ok(ClaimAnswer::Claimed(claim)) = retry else { panic!("{leave:?}: {retry:?}") };
+        store.drain().await;
+        let third = store.claim("single", &key, "f").await;
+        let Ok(ClaimAnswer::Refused { code, .. }) = third else { panic!("{leave:?}: {third:?}") };
+        assert_eq!(code, "idempotency_key_in_flight", "{leave:?}");
         store.end(claim, ClaimEnd::Release).await.unwrap();
     }
-    store.drain().await;
-    println!("replay: {abandoned} of 2000 claims abandoned");
-    assert!(abandoned > 50 && abandoned < 2_000);
 }
 
 #[tokio::test]
