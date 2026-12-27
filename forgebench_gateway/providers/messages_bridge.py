@@ -53,6 +53,8 @@ def _label(value: Any) -> str:
 def _fields(value: Any, where: str, required: set[str], optional: Set[str] = frozenset()) -> dict:
     if not isinstance(value, dict):
         _refuse(where, "expected an object")
+    if value.keys() == required:
+        return value
     for key, item in value.items():
         if key in required or key in optional:
             continue

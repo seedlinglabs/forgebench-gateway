@@ -22,14 +22,26 @@ def _finite_number(token: str) -> float:
     return value
 
 
+def json_decoder(**options):
+    """json.loads for text with these options, without building a decoder per call."""
+    decode = json.JSONDecoder(**options).decode
+
+    def loads(text: str) -> Any:
+        # json.loads has its own error for a byte order mark.
+        return json.loads(text) if text.startswith("\ufeff") else decode(text)
+
+    return loads
+
+
+_loads = json_decoder(parse_float=_finite_number, parse_constant=_finite_number)
+_loads_unique = json_decoder(
+    object_pairs_hook=unique_members, parse_float=_finite_number, parse_constant=_finite_number,
+)
+
+
 def _client_json(raw: bytes, *, unique: bool = False) -> Any:
     # Reject numbers and strings we cannot forward before acquiring a budget hold.
-    value = json.loads(
-        raw.decode("utf-8"),
-        object_pairs_hook=unique_members if unique else None,
-        parse_float=_finite_number,
-        parse_constant=_finite_number,
-    )
+    value = (_loads_unique if unique else _loads)(raw.decode("utf-8"))
     # The stdlib accepts lone surrogate escapes. Check the decoded strings only
     # when one is possible, so ordinary prompts need no second serialization.
     if b"\\ud" in raw or b"\\uD" in raw:
