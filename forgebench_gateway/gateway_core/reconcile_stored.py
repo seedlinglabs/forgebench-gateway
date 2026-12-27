@@ -105,7 +105,7 @@ def _reconcile(action, data):
     with closing(sqlite3.connect(uri, uri=True)) as db, db:
         db.execute("PRAGMA trusted_schema = OFF")
         if applying:
-            db.execute("PRAGMA synchronous = FULL")
+            db.execute("PRAGMA synchronous = EXTRA")
         db.execute("BEGIN IMMEDIATE" if applying else "BEGIN")
         if _read_identity(path.with_name(path.name + ".ledger-id")) != ledger:
             raise BudgetConflict

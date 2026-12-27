@@ -9,6 +9,7 @@ from pathlib import Path
 from .client_keys import ClientAccess
 from .sqlite_budget import _check_ledger
 from .sqlite_client_keys import SQLiteClientKeys
+from .sqlite_writer import begin
 
 
 class Unavailable(Exception):
@@ -54,6 +55,7 @@ class EncryptedLedger:
     def __init__(self, path: Path, ledger_id: str, key: str):
         from cryptography.fernet import Fernet
 
+        self._path = path
         self._uri = path.as_uri() + "?mode=rw"
         self._ledger = ledger_id
         self._cipher = Fernet(key)
@@ -73,8 +75,7 @@ class EncryptedLedger:
     def _transaction(self, *, write=False, initialize=False):
         with closing(sqlite3.connect(self._uri, uri=True, timeout=2)) as db, db:
             db.execute("PRAGMA trusted_schema = OFF")
-            db.execute("PRAGMA synchronous = FULL")
-            db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+            begin(db, self._path, write=write)
             _check_ledger(db, self._ledger)
             if not initialize:
                 self._verify(db)
