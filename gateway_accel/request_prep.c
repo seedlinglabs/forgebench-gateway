@@ -361,7 +361,7 @@ static inline int named(const reader *r, const members *m, const char *name, siz
 #define IS(name) named(r, &m, name, sizeof(name) - 1)
 #define WORD(i, end, name) ((end) - (i) == sizeof(name) - 1 && !memcmp(r->d + (i), name, sizeof(name) - 1))
 
-static inline int is_digit(const reader *r, size_t i) { return i < r->n && r->d[i] - '0' <= 9u; }
+static inline int is_digit(const reader *r, size_t i) { return i < r->n && (unsigned)(r->d[i] - '0') <= 9; }
 
 /* RENDERED numbers must already have json.dumps's form. */
 static size_t number(reader *r, size_t i, int rendered)
