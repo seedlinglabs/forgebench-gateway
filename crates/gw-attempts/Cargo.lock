@@ -349,7 +349,6 @@ dependencies = [
  "gw-types",
  "gw-wire",
  "memchr",
- "simdutf8",
 ]
 
 [[package]]

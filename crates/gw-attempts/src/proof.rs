@@ -11,6 +11,9 @@ use gw_wire::observe::buffered;
 /// The code of [`gw_wire::contract::violation_error`].
 const CONTRACT: &str = "upstream_contract_violation";
 
+/// The message of every reader for a complete reply that no JSON text can hold, as in Python.
+const NOT_ENCODED: &str = "Upstream response could not be encoded as JSON";
+
 /// The outcome of a send that ended in `error` before the client was given anything.
 ///
 /// - Nothing was sent, and both the error and the client say so: [`Proof::Unsent`]. This is the
@@ -32,10 +35,12 @@ pub fn outcome_of_error(call: &Call, cx: &AttemptCx, error: &GatewayError) -> Ou
 }
 
 /// A complete reply that can't be shown, for example because no JSON text can hold it, was still
-/// a complete reply. Python records it as one and charges it.
+/// a complete reply. Python records it as one and charges it. Without proof only the record
+/// changes: [`Proof::Unknown`] keeps the hold in every state.
 pub(crate) fn complete_if_billed(outcome: Outcome, error: &GatewayError, status: u16) -> Outcome {
     let billed = matches!(outcome.proof, Proof::Final(_) | Proof::FinalUnits(_));
-    if !billed || error.code.as_deref() == Some(CONTRACT) {
+    let whole = billed || error.message == NOT_ENCODED;
+    if !whole || error.code.as_deref() == Some(CONTRACT) {
         return outcome;
     }
     Outcome { state: State::Complete, status: Some(status), ..outcome }

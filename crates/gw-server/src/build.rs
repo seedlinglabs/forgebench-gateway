@@ -154,7 +154,8 @@ pub fn build(config: Config, extras: Extras) -> Result<App, ConfigError> {
             .as_ref()
             .filter(|budget| budget.response_cost_header)
             .and_then(|budget| budget.units_per_usd),
-        max_reply: usize::MAX,
+        // One larger reply would take its size twice over in memory.
+        max_reply: 256 << 20,
         clock: clock.clone(),
         retry_delay: gw_http_client::retry_delay,
         log: log.clone(),

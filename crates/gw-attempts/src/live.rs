@@ -237,7 +237,8 @@ impl Live {
     }
 
     async fn release(&mut self) {
-        std::mem::take(&mut self.rest).release(Some(ClaimEnd::CompleteWithoutReply)).await;
+        let rest = std::mem::take(&mut self.rest);
+        rest.release(&self.core.tasks, Some(ClaimEnd::CompleteWithoutReply)).await;
     }
 
     async fn complete(mut self: Box<Self>, tail: &[u8], out: &mut dyn ResponseWriter) -> Pumped {
@@ -337,11 +338,12 @@ impl Drop for Live {
         if open.is_none() && rest.is_empty() {
             return;
         }
+        let tasks = self.core.tasks.clone();
         self.core.tasks.spawn(async move {
             if let Some(open) = open {
                 let _ = open.settle(Ending::Cancelled).await;
             }
-            rest.release(Some(ClaimEnd::CompleteWithoutReply)).await;
+            rest.release(&tasks, Some(ClaimEnd::CompleteWithoutReply)).await;
         });
     }
 }

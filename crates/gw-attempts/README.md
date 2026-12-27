@@ -39,7 +39,9 @@ The rule of Python's `gateway_core/settlement.py`, for every store, buffered and
 - The reply waits for its settlement for 2 seconds at most, or until the store says it is unavailable or busy.
 - Then a line names the attempt and its exact spend, the reply goes out without a cost header, and the settlement repeats until the store accepts it. The whole hold stays.
 - A store that contradicts the hold still fails the call: 503, or a cut stream.
-- A failed correction of a minute limit is only logged.
+- A failed correction of a minute limit is only logged. Money and minutes don't wait for each other.
+- Slow minutes, slots, claims and request ID notes hold the client for 2 seconds at most, then go on in the background. The worst case for a paid reply is 2 seconds for its settlement and 2 for the releases.
+- Nothing is sent once a shutdown has stopped waiting for providers.
 - `shutdown` gives late settlements `Attempts::DRAIN` (5 seconds). What is left is named with its spend.
 - Nothing is kept on disk. After a crash, settle by hand with the amount from the log.
 - Creating a stored response is the exception. It settles through `SqliteBudget::settle_operation`.
@@ -71,6 +73,8 @@ attempts.shutdown(grace, Attempts::DRAIN).await;         // then close the budge
 | `golden.rs` | 4,806 recorded cases with real translators. `known.txt` lists those that differ, with reasons |
 | `model.rs` | 200 clients, random calls, midnight and new year, store away for 1, 5 and 30 seconds. Python's `budget_model.py` replays every ledger command. `P13_SEEDS` sets the number of seeds |
 | `cancel.rs` | The answer is dropped at every poll. The client leaves and the gateway stops at every named point |
+| `unproven.rs` | 298 kinds of provider answers over TCP through the real client, into SQLite and Valkey, with the one ledger row each may leave. Fails for every rule that releases or charges too much |
+| `review.rs` | The second reader's findings: a hold before its minute is committed, slow side stores, sends after the stop |
 | `flow.rs` | Claims, caches, minutes, pools, headers, masking |
 
 ## Differences from Python

@@ -87,6 +87,11 @@ impl Tasks {
         receive.await.ok()
     }
 
+    /// The same, but wait no longer than `limit`. The work goes on after that.
+    pub async fn run_for(&self, limit: Duration, work: impl Future<Output = ()> + Send + 'static) {
+        let _ = tokio::time::timeout(limit, self.run(work)).await;
+    }
+
     /// The same as [`spawn`](Self::spawn), for a settlement that may outlive its request.
     pub fn spawn_settlement(&self, work: impl Future<Output = ()> + Send + 'static) {
         struct Settling(Tasks);
@@ -119,6 +124,11 @@ impl Tasks {
     /// Resolves once even settlements have to stop.
     pub async fn ended(&self) {
         self.reached(Stop::Now).await;
+    }
+
+    /// Whether waiting for providers has to stop.
+    pub fn stopping(&self) -> bool {
+        *self.0.stop.borrow() >= Stop::Soon
     }
 
     pub fn stop(&self) {

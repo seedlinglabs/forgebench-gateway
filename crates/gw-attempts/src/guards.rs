@@ -1,6 +1,7 @@
 //! The other things a request holds: its place at a replica, its slot and its idempotency claim.
 //! Each gives itself back if it is dropped.
 
+use crate::late::PATIENCE;
 use crate::tasks::{Log, Tasks};
 use gw_policy_rules::Lease;
 use gw_types::{AttemptCx, Claim, ClaimEnd, ReplayStore, Sent, SlotStore, SlotTicket};
@@ -127,14 +128,22 @@ impl Rest {
         self.lease.is_none() && self.slot.is_none() && self.claim.is_none()
     }
 
-    /// Replica, slot, claim.
-    pub async fn release(self, end: Option<ClaimEnd>) {
-        drop(self.lease);
-        if let Some(slot) = self.slot {
-            slot.release().await;
+    /// Replica, slot, claim. A slow store holds the client for a moment only, and a client that
+    /// leaves meanwhile changes nothing.
+    pub async fn release(self, tasks: &Tasks, end: Option<ClaimEnd>) {
+        let Self { lease, slot, claim } = self;
+        drop(lease);
+        if slot.is_none() && claim.is_none() {
+            return;
         }
-        if let Some(claim) = self.claim {
-            claim.end(end).await;
-        }
+        let work = async move {
+            if let Some(slot) = slot {
+                slot.release().await;
+            }
+            if let Some(claim) = claim {
+                claim.end(end).await;
+            }
+        };
+        tasks.run_for(PATIENCE, work).await;
     }
 }

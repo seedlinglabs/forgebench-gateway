@@ -246,16 +246,18 @@ impl Shared {
                 return (answer, Err(error));
             }
         };
+        let mut money = Reserved { shared: self.clone(), call: call.clone(), money };
         if let Some(receipt) = &receipt
             && minutes.commit(receipt).await.is_err()
         {
             // Nothing can have been sent, so the money goes back whatever happened to the
             // minute. The store drops a minute whose commit failed.
-            if let Some(money) = money {
+            if let Some(money) = money.money.take() {
                 let _ = money.settle(&self, &call, outcome_of_abandoned(None), None).await;
             }
             return (answer, Err(limit_unavailable()));
         }
+        let money = money.money.take();
         (answer, Ok(self.held(call, money, receipt)))
     }
 
@@ -286,7 +288,13 @@ impl Shared {
             _ => &budget.store,
         };
         let hold = Hold { attempt: store.new_attempt(), estimate, caps };
-        match store.reserve(&hold).await {
+        let answer = {
+            let mut unheard = Unheard(Some((&self.log, &hold)));
+            let answer = store.reserve(&hold).await;
+            unheard.0 = None;
+            answer
+        };
+        match answer {
             Ok(true) => Ok(Some(Money { store: store.clone(), hold })),
             Ok(false) | Err(StoreError::Conflict) => Err(GatewayError::local(
                 ErrorKind::Unsupported,
@@ -298,14 +306,43 @@ impl Shared {
             }
             // The hold may exist. It stays pending, because nothing here can prove otherwise.
             Err(_) => {
-                (self.log)(&format!(
-                    "Budget reservation of {estimate} is uncertain. Nothing was sent. Attempt {}",
-                    hold.attempt.0
-                ));
+                uncertain(&self.log, &hold);
                 Err(budget_unavailable())
             }
         }
     }
+}
+
+/// Money whose minute isn't committed yet. If the commit panics or the runtime ends, it goes the
+/// way of every [`Held`] that nobody received: back, or into the log.
+struct Reserved {
+    shared: Arc<Shared>,
+    call: Arc<Call>,
+    money: Option<Money>,
+}
+impl Drop for Reserved {
+    fn drop(&mut self) {
+        if let Some(money) = self.money.take() {
+            drop(self.shared.held(self.call.clone(), Some(money), None));
+        }
+    }
+}
+
+/// A reservation without an answer. If nobody waits for it any more, only the log can say so.
+struct Unheard<'a>(Option<(&'a Log, &'a Hold)>);
+impl Drop for Unheard<'_> {
+    fn drop(&mut self) {
+        if let Some((log, hold)) = self.0.take() {
+            uncertain(log, hold);
+        }
+    }
+}
+
+fn uncertain(log: &Log, hold: &Hold) {
+    log(&format!(
+        "Budget reservation of {} is uncertain. Nothing was sent. Attempt {}",
+        hold.estimate, hold.attempt.0
+    ));
 }
 
 /// One hold in one ledger. It can only be settled by giving it up.
@@ -341,14 +378,19 @@ impl Money {
                 Ok(if settled { Ended::Exact(actual) } else { Ended::Late })
             }
             Charge::Pending => {
-                if let Some((provider, id)) = note {
-                    store.note_request(&hold, provider, &id).await;
-                } else if store.leave_pending(&hold).await.is_err() {
-                    (shared.log)(&format!(
-                        "Attempt {} of {} may be missing from the ledger until its allowance closes.",
-                        hold.attempt.0, hold.estimate
-                    ));
-                }
+                let log = shared.log.clone();
+                let work = async move {
+                    if let Some((provider, id)) = note {
+                        store.note_request(&hold, provider, &id).await;
+                    } else if store.leave_pending(&hold).await.is_err() {
+                        log(&format!(
+                            "Attempt {} of {} may be missing from the ledger until its allowance closes.",
+                            hold.attempt.0, hold.estimate
+                        ));
+                    }
+                };
+                // No money moves, so the client doesn't wait for long.
+                shared.tasks.run_for(late::PATIENCE, work).await;
                 Ok(Ended::Pending)
             }
         }
@@ -374,7 +416,7 @@ struct Open {
 }
 
 impl Open {
-    /// The only way out. Minutes first, then money, even if the minutes fail.
+    /// The only way out. Minutes and money don't wait for each other, and neither fails the other.
     async fn settle(
         mut self,
         cx: Option<Arc<AttemptCx>>,
@@ -386,22 +428,31 @@ impl Open {
         let attempt = self.money.as_ref().map(|money| money.hold.attempt.0.clone());
         self.settling = true;
         let mut watch = Unfinished(Some((shared.clone(), attempt.unwrap_or_default())));
-        if let (Some(store), Some(receipt)) = (&shared.minutes, self.receipt.take())
-            && let Some(actual) = actual_tokens(&call, &outcome.proof).or(counted)
-            && store.settle(&receipt, actual).await.is_err()
-        {
-            // The provider has answered. Its minute keeps the estimate, the client its reply.
-            (shared.log)(
-                "Cannot correct a token charge. Its estimate counts until the minute ends",
-            );
-        }
+        let actual = actual_tokens(&call, &outcome.proof).or(counted);
+        let correction = shared.minutes.clone().zip(self.receipt.take()).zip(actual);
+        let minutes = async {
+            let Some(((store, receipt), actual)) = correction else { return };
+            let log = shared.log.clone();
+            let work = async move {
+                if store.settle(&receipt, actual).await.is_err() {
+                    // The provider has answered. Its minute keeps the estimate, the client its
+                    // reply.
+                    log("Cannot correct a token charge. Its estimate counts until the minute ends");
+                }
+            };
+            shared.tasks.run_for(late::PATIENCE, work).await;
+        };
         let note = cx.filter(|_| !self.noted).and_then(|cx| {
             cx.evidence.request_id().map(|(provider, id)| (provider, id.to_owned()))
         });
-        let ended = match self.money.take() {
-            Some(money) => money.settle(&shared, &call, outcome, note).await.map(Some),
-            None => Ok(None),
+        let money = self.money.take();
+        let money = async {
+            match money {
+                Some(money) => money.settle(&shared, &call, outcome, note).await.map(Some),
+                None => Ok(None),
+            }
         };
+        let ((), ended) = tokio::join!(minutes, money);
         watch.0 = None;
         let (counter, charged) = match &ended {
             Err(_) => (&shared.counters.failed, None),

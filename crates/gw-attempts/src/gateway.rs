@@ -346,7 +346,7 @@ impl Core {
                     Keep::Finished => Some(ClaimEnd::CompleteWithoutReply),
                     Keep::Failed => None,
                 };
-                rest.release(end).await;
+                rest.release(&self.tasks, end).await;
                 Finished::Page(page)
             }
         }
@@ -713,6 +713,10 @@ impl Core {
         let (mut target, mut next, mut tried) = (target, out, 0_u32);
         let mut recovered = false;
         loop {
+            // Nobody would wait for the answer, and the provider may charge for it.
+            if self.tasks.stopping() {
+                return Err(stopping());
+            }
             // Bodies are shared, so a copy costs nothing.
             let sent = next.clone();
             let result = self.or_stop(self.parts.client.send(next, target, cx)).await;
