@@ -143,7 +143,7 @@ pub struct Deployment {
     /// Largest input it accepts.
     pub max_input_tokens: Option<u64>,
     /// Lower goes first. Entries without an order come last.
-    pub order: Option<i128>,
+    pub order: Option<i64>,
     /// Set on every deployment of a pool or on none.
     pub routing_tag: Option<String>,
 }

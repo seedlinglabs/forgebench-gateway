@@ -20,7 +20,7 @@ Python opens its databases while it loads. Here P08 to P11 do that afterwards. T
 
 | Setting | Python | Here |
 | --- | --- | --- |
-| Counts of 2^64 or more, money of 2^127 or more, `order` outside 128 bits | Accepted | Refused by name |
+| Counts of 2^64 or more, money of 2^127 or more, `order` outside 64 bits | Accepted | Refused by name |
 | Alias or upstream model with an unpaired surrogate | Sometimes accepted, but no client can send it | Refused |
 | Timeout above ten years | Accepted | Stored as ten years |
 | Database number of 2^64 or more in the Valkey address | Accepted, then refused by the server | Stored as the largest number, then refused by the server |

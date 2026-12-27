@@ -254,13 +254,12 @@ fn route(route: &Route) -> Value {
     let Route::Pool(pool) = route else { return json!({"targets": targets}) };
     let list =
         |read: &dyn Fn(&Deployment) -> Value| pool.deployments.iter().map(read).collect::<Vec<_>>();
-    let order = |order: i128| serde_json::from_str::<Value>(&order.to_string()).unwrap();
     json!({
         "targets": targets, "strategy": pool.strategy.name(), "cooldown": pool.cooldown_seconds,
         "allowed_fails": pool.allowed_fails, "retry_on_429": pool.retry_on_429,
         "lists": [
             list(&|d| json!(d.weight)), list(&|d| json!(d.max_parallel_requests)), list(&|d| json!(d.bounds.rpm)),
-            list(&|d| json!(d.bounds.tpm)), list(&|d| json!(d.max_input_tokens)), list(&|d| json!(d.order.map(order))),
+            list(&|d| json!(d.bounds.tpm)), list(&|d| json!(d.max_input_tokens)), list(&|d| json!(d.order)),
             list(&|d| json!(d.routing_tag)),
         ],
     })

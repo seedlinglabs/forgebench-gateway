@@ -419,8 +419,10 @@ fn deployment(
     let max_input_tokens = count("max_input_tokens")?;
     let order = match field("order") {
         None => None,
-        Some(Json::Int(Int::Small(order))) => Some(*order),
-        Some(Json::Int(Int::Huge(_))) => {
+        Some(Json::Int(Int::Small(order))) if i64::try_from(*order).is_ok() => {
+            i64::try_from(*order).ok()
+        }
+        Some(Json::Int(_)) => {
             return refuse(format!("Deployment {number} order is out of range"));
         }
         Some(_) => return refuse(format!("Deployment {number} order must be an integer")),
