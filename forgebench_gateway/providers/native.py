@@ -5,6 +5,7 @@ import re
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from functools import lru_cache, partial
+from typing import TYPE_CHECKING
 
 import anyio
 
@@ -51,6 +52,9 @@ from .cohere import send_chat as cohere_chat
 from .gemini import interactions
 from .gemini.chat import send_chat as gemini_chat
 from .openai_chat import FAMILIES, OpenAIChatSender, replay_message
+
+if TYPE_CHECKING:
+    from .prepared_request import PreparedRequest
 
 
 @dataclass(frozen=True)
@@ -630,3 +634,16 @@ async def invoke(
     if embedding_reuse is not None and target.family == "openai" and path == "/v1/embeddings" and not target.destination:
         return await handler(target, path, body, headers, unit_admit, embedding_reuse=embedding_reuse)
     return await handler(target, path, body, headers, unit_admit)
+
+
+async def invoke_prepared(target: Target, request: "PreparedRequest", headers, admit: execution.Admit | None):
+    """Send a request that RequestEngine accepted for this target. It needs no further checks."""
+    if request.call.path == PATH_MESSAGES:
+        return await execution.prepared_messages(
+            anthropic_messages.MESSAGES, request, target.key,
+            client_headers=headers, timeout=target.timeout, admit=admit,
+        )
+    adapter = _standalone_adapter(os.environ.get("GATEWAY_RESPONSE_CONTRACT", "enforce"))
+    return await execution.prepared_chat(
+        adapter, request, FAMILIES[target.family], target.key, timeout=target.timeout, admit=admit,
+    )

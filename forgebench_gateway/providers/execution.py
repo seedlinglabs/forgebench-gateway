@@ -36,6 +36,7 @@ if TYPE_CHECKING:
     from .anthropic_messages import AnthropicMessagesSender
     from .dispatch import Dispatch
     from .openai_chat import Family, OpenAIChatSender
+    from .prepared_request import PreparedRequest
 
 
 def _requested_output_tokens(path: str, body: Mapping[str, Any]) -> int | None:
@@ -636,6 +637,39 @@ async def chat(
     return await execute(
         call, admit, lambda: send(payload, family, upstream, key, timeout=timeout)
     )
+
+
+async def prepared_chat(
+    adapter: OpenAIChatSender, request: PreparedRequest, family: Family, key: str, *,
+    timeout: float, admit: Admit | None,
+):
+    """``chat`` for a request that is already sized and encoded."""
+    call = request.call
+    send = adapter.send_stream if call.stream else adapter.send_chat
+
+    def dispatch():
+        return send(
+            request, family, adapter.compose_encoded(family, request.content, call.upstream_model), key,
+            timeout=timeout,
+        )
+
+    return await dispatch() if admit is None else await execute(call, admit, dispatch)
+
+
+async def prepared_messages(
+    adapter: AnthropicMessagesSender, request: PreparedRequest, key: str, *,
+    client_headers: Mapping[str, str], timeout: float, admit: Admit | None,
+):
+    """``messages`` for a request that is already sized and encoded."""
+    call = request.call
+
+    def dispatch():
+        return adapter.send_dispatch(
+            adapter.compose_encoded(call.path, request.content, call.upstream_model, client_headers=client_headers),
+            call.path, stream=call.stream, model=call.model, key=key, timeout=timeout,
+        )
+
+    return await dispatch() if admit is None else await execute(call, admit, dispatch)
 
 
 async def chat_with_reuse(

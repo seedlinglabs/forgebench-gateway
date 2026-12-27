@@ -58,6 +58,7 @@ static PyMethodDef methods[] = {
     {"count_v1", count, METH_VARARGS, NULL},
     {"decode_v1", forgebench_json_decode, METH_O, NULL},
     {"encode_v1", forgebench_json_encode, METH_O, NULL},
+    {"prepare_v1", forgebench_prepare, METH_VARARGS, NULL},
     {NULL, NULL, 0, NULL},
 };
 

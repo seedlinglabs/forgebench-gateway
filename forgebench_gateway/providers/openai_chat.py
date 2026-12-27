@@ -847,9 +847,10 @@ class OpenAIChatSender:
         return completion
 
     def compose(self, family: Family, upstream: dict[str, Any]) -> Dispatch:
-        return Dispatch(
-            self._url(family), tuple(self._headers(family).items()), _encode(upstream), upstream.get("model"), family.pin,
-        )
+        return self.compose_encoded(family, _encode(upstream), upstream.get("model"))
+
+    def compose_encoded(self, family: Family, content: bytes, model: str | None) -> Dispatch:
+        return Dispatch(self._url(family), tuple(self._headers(family).items()), content, model, family.pin)
 
     async def send_stream(
         self, payload: Mapping[str, Any], family: Family, upstream: dict[str, Any] | Dispatch, key: str,

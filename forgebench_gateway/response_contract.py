@@ -39,6 +39,9 @@ class Violation:
 
 def declares_tools(payload: Mapping[str, Any]) -> bool:
     """True when the request offered the model any tool, or a legacy function."""
+    # A prepared request knows this without parsing its body.
+    if (declared := getattr(payload, "declares_tools", None)) is not None:
+        return declared
     return bool(payload.get("tools")) or bool(payload.get("functions"))
 
 
