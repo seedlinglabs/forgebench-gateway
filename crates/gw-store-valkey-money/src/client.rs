@@ -82,19 +82,30 @@ impl Client {
     /// TLS trusts the system's roots, or `SSL_CERT_FILE` and `SSL_CERT_DIR`, and always checks
     /// the host name.
     pub fn new(endpoint: Endpoint) -> Result<Self, ClientError> {
+        let mut roots = rustls::RootCertStore::empty();
+        if matches!(endpoint.address, Address::Tcp { tls: true, .. }) {
+            roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
+        }
+        Self::trusting(endpoint, roots)
+    }
+
+    fn trusting(endpoint: Endpoint, roots: rustls::RootCertStore) -> Result<Self, ClientError> {
         let tls = match &endpoint.address {
             Address::Tcp { host, tls: true, .. } => {
-                let mut roots = rustls::RootCertStore::empty();
-                roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
                 if roots.is_empty() {
                     return Err(ClientError("No trusted certificates for the Valkey connection"));
                 }
                 let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-                let config = rustls::ClientConfig::builder_with_provider(provider)
+                let mut config = rustls::ClientConfig::builder_with_provider(provider)
                     .with_safe_default_protocol_versions()
                     .map_err(|_| ClientError("Unsupported TLS versions"))?
                     .with_root_certificates(roots)
                     .with_no_client_auth();
+                // rustls doesn't check the certificate again when it resumes a session. A server
+                // that can resume an earlier session, which was fully checked, would be accepted
+                // on a reconnect even if its certificate has expired or changed since. A stranger
+                // can't resume, so its certificate was always refused.
+                config.resumption = rustls::client::Resumption::disabled();
                 // A scoped address such as fe80::1%eth0 is checked without its zone.
                 let name = host.split('%').next().unwrap_or_default().to_string();
                 let name = ServerName::try_from(name).map_err(|_| ClientError("Invalid Valkey host name for TLS"))?;
@@ -384,6 +395,89 @@ impl Link {
                 () = self.wake.notified() => {}
                 () = &mut idle, if due.is_some() => return,
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair, date_time_ymd};
+    use rustls::ServerConfig;
+    use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
+
+    struct Ca(Issuer<'static, KeyPair>, rustls::pki_types::CertificateDer<'static>);
+    impl Ca {
+        fn new() -> Self {
+            let mut params = CertificateParams::new(vec![]).unwrap();
+            params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+            let key = KeyPair::generate().unwrap();
+            let own = params.self_signed(&key).unwrap().der().clone();
+            Self(Issuer::new(params, key), own)
+        }
+
+        fn server(&self, until: i32, version: &'static rustls::SupportedProtocolVersion) -> ServerConfig {
+            let mut params = CertificateParams::new(vec!["localhost".to_owned()]).unwrap();
+            (params.not_before, params.not_after) = (date_time_ymd(2020, 1, 1), date_time_ymd(until, 1, 1));
+            let key = KeyPair::generate().unwrap();
+            let cert = params.signed_by(&key, &self.0).unwrap().der().clone();
+            let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.serialize_der()));
+            ServerConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
+                .with_protocol_versions(&[version])
+                .unwrap()
+                .with_no_client_auth()
+                .with_single_cert(vec![cert], key)
+                .unwrap()
+        }
+    }
+
+    /// One client reconnects five times. The server can resume its first session throughout, and
+    /// shows an expired and a stranger's certificate in between.
+    #[tokio::test]
+    async fn a_reconnect_checks_the_certificate_again() {
+        for version in [&rustls::version::TLS13, &rustls::version::TLS12] {
+            let ca = Ca::new();
+            let good = ca.server(2100, version);
+            let same_sessions = |mut config: ServerConfig| {
+                config.session_storage = good.session_storage.clone();
+                config
+            };
+            let expired = same_sessions(ca.server(2021, version));
+            let stranger = same_sessions(Ca::new().server(2100, version));
+            let configs = [good.clone(), good.clone(), expired, stranger, good.clone()];
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let server = tokio::spawn(async move {
+                let mut commands = vec![];
+                for config in configs {
+                    let (tcp, _) = listener.accept().await.unwrap();
+                    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+                    let mut got = [0; 14];
+                    let read = async {
+                        let mut tls = acceptor.accept(tcp).await?;
+                        tls.read_exact(&mut got).await?;
+                        tls.write_all(b"+PONG\r\n").await?;
+                        tls.shutdown().await
+                    };
+                    commands.push(read.await.is_ok() && &got == b"*1\r\n$4\r\nPING\r\n");
+                }
+                commands
+            });
+
+            let mut roots = rustls::RootCertStore::empty();
+            roots.add(ca.1.clone()).unwrap();
+            let endpoint = Endpoint::parse(&format!("rediss://localhost:{port}/0")).unwrap();
+            let client = Client::trusting(endpoint, roots).unwrap();
+            let mut answers = vec![];
+            for _ in 0..5 {
+                answers.push(client.send(b"*1\r\n$4\r\nPING\r\n", 1).await.is_ok());
+                // Until the client has noticed that the server closed the connection.
+                while lock(&client.0.slot).link.as_ref().is_some_and(|link| !lock(&link.state).dead) {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+            }
+            assert_eq!(answers, [true, true, false, false, true], "{version:?}");
+            assert_eq!(server.await.unwrap(), answers, "no command reached a refused server");
         }
     }
 }

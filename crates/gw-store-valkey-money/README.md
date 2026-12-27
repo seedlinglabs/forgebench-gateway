@@ -20,6 +20,8 @@ Shared spending limits in Valkey for the native gateway (P08). It replaces `valk
 - Call `BudgetStore::close` before `Client::close`. Otherwise open allowances stay pending.
 - `reserve`, `settle` and `correlate` need a Tokio runtime with time enabled.
 
+- Every TLS connection checks the certificate in full. Session resumption is off, because `rustls` doesn't check again when it resumes: a server that can resume an earlier session, which was fully checked, stayed accepted on a reconnect after its certificate had expired or changed. A server without such a session was always refused.
+
 ## Differences from Python
 
 - TLS checks the host name. redis-py 5.2 doesn't. A `rediss://` URL with an address that isn't in the certificate stops working.
@@ -38,6 +40,7 @@ Shared spending limits in Valkey for the native gateway (P08). It replaces `valk
 | `sha1` | Script digests |
 | `memchr`, `itoa` | Reply lines and numbers on the hot path |
 | `rand` | Attempt IDs |
+| `rcgen` (tests only) | Certificates |
 | `mlua` (tests only) | Runs the real Lua scripts in virtual time |
 
 ## Tests

@@ -18,6 +18,7 @@ tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws-lc-rs", "tls12"] }
 
 [dev-dependencies]
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
 mlua = { version = "0.11", features = ["lua51", "send", "vendored"] }
 tokio = { version = "1", features = ["io-std", "rt-multi-thread", "test-util"] }
 
