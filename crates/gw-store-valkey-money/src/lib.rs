@@ -27,6 +27,7 @@ pub use report::{CalendarReport, read_calendar_report};
 pub use resp::Reply;
 pub use store::{Options, ValkeyBudgets};
 
+use std::io::Write;
 use std::sync::Arc;
 
 /// Seconds since 1970 in UTC. Replaced in tests.
@@ -50,7 +51,11 @@ pub fn system_clock() -> Clock {
 }
 
 pub fn stderr_log() -> Log {
-    Arc::new(|level, message| eprintln!("{level:?}: {message}"))
+    // `eprintln!` panics when nobody reads stderr any more. A second panic while the first one
+    // drops its guards would abort the process and leave every open allowance pending.
+    Arc::new(|level, message| {
+        let _ = writeln!(std::io::stderr(), "{level:?}: {message}");
+    })
 }
 
 /// Whitespace as Python's `str.isspace` sees it.

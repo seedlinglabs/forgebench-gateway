@@ -349,7 +349,11 @@ impl Pool {
         state.filling = true;
         let own = self.clone();
         self.spawn(async move {
+            // Even a panic in a caller's log or clock must not end allowances for good.
+            let pool = own.clone();
+            let mut stuck = OnDrop(Some(move || pool.lock().filling = false));
             let opened = own.fill().await;
+            stuck.0 = None;
             let mut state = own.lock();
             state.filling = false;
             if !opened {

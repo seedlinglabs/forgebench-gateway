@@ -1,6 +1,7 @@
 //! One [`BudgetStore`] for every client of a shared namespace.
 use std::collections::HashMap;
 use std::hash::{BuildHasher, Hash, Hasher, RandomState};
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
@@ -36,6 +37,8 @@ struct Shared {
     options: Options,
     /// One per distinct set of caps, which is one per client. Caps come from configuration.
     budgets: RwLock<HashMap<u64, Vec<Known>>>,
+    /// Changes only under the write lock of `budgets`. No allowance opens after that.
+    closed: AtomicBool,
     hasher: RandomState,
 }
 
@@ -87,6 +90,7 @@ impl ValkeyBudgets {
             namespace: namespace.into(),
             options,
             budgets: RwLock::default(),
+            closed: AtomicBool::new(false),
             hasher: RandomState::new(),
         };
         Self { shared: Arc::new(shared), buffered: false }
@@ -126,7 +130,9 @@ impl ValkeyBudgets {
             return Ok(entry.clone());
         }
         let pooled = || AllowanceBudget::new(exact.clone(), clock, shared.options.log.clone());
-        let entry = Arc::new(Entry { allowance: shared.options.allowances.then(pooled), exact });
+        // Nobody would settle an allowance that a first request opens after `close`.
+        let allowed = shared.options.allowances && !shared.closed.load(SeqCst);
+        let entry = Arc::new(Entry { allowance: allowed.then(pooled), exact });
         budgets.entry(hash).or_default().push((caps.into(), entry.clone()));
         Ok(entry)
     }
@@ -208,9 +214,11 @@ impl BudgetStore for ValkeyBudgets {
     /// for the other stores that use it.
     fn close(&self, limit: Duration) -> BoxFuture<'_, ()> {
         Box::pin(async move {
-            let deadline = Instant::now() + limit;
+            let now = Instant::now();
+            let deadline = now.checked_add(limit).unwrap_or(now + Duration::from_secs(86400 * 365));
             let entries: Vec<_> = {
-                let budgets = self.shared.budgets.read().unwrap_or_else(PoisonError::into_inner);
+                let budgets = self.shared.budgets.write().unwrap_or_else(PoisonError::into_inner);
+                self.shared.closed.store(true, SeqCst);
                 budgets.values().flatten().map(|(_, entry)| entry.clone()).collect()
             };
             for entry in &entries {

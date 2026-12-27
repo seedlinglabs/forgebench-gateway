@@ -163,8 +163,9 @@ impl Shared {
                 slot.link = None;
             }
             match &slot.opening {
-                Some(opening) => opening.clone(),
-                None => {
+                // Its sender is gone if the attempt died with its runtime.
+                Some(opening) if opening.has_changed().is_ok() => opening.clone(),
+                _ => {
                     let (done, opening) = watch::channel(None);
                     slot.opening = Some(opening.clone());
                     let shared = self.clone();
@@ -265,13 +266,20 @@ impl Shared {
             state: Mutex::new(State { out: vec![], waiting: VecDeque::new(), dead: false }),
             wake: Notify::new(),
         });
-        let own = link.clone();
+        // Also fails its callers if the task panics or its runtime ends.
+        let own = FailOnDrop(link.clone());
         tokio::spawn(async move {
             // The stream closes before its callers learn that it failed.
-            own.run(stream).await;
-            own.fail();
+            own.0.run(stream).await;
         });
         Ok(link)
+    }
+}
+
+struct FailOnDrop(Arc<Link>);
+impl Drop for FailOnDrop {
+    fn drop(&mut self) {
+        self.0.fail();
     }
 }
 
