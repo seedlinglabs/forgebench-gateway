@@ -1,0 +1,4 @@
+#!/bin/bash
+here=$(cd "$(dirname "$0")" && pwd); src=${SRC:-$here/../..}
+exec docker --context "${DOCKER_LAB:-colima-fb-pyfloor}" run --rm --name "tls-micro-$$" --network none --cap-add NET_ADMIN --add-host provider.test:127.0.0.1 --memory 4g --ulimit nofile=65535:65535 \
+  -e GOMAXPROCS=2 "${EXTRA[@]}" -v "$src/forgebench_gateway:/app/forgebench_gateway:ro" -v "$here:/bench:ro" "${IMG:-tlsbench}" bash -c "$1"

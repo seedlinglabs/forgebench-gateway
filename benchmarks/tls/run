@@ -1,0 +1,8 @@
+#!/bin/bash
+# run ARM API SIZE RATE SECS [KEY=VALUE ...]: one trial in one container without a network. SRC selects the gateway source.
+here=$(cd "$(dirname "$0")" && pwd); src=${SRC:-$here/../..}; e=()
+for v in $GWENV; do e+=(-e "$v"); done
+exec docker --context "${DOCKER_LAB:-colima-fb-pyfloor}" run --rm --name "tls-trial-$$" --network none --add-host provider.test:127.0.0.1 --cap-drop ALL \
+  --security-opt no-new-privileges --memory 6g --ulimit nofile=65535:65535 -e BENCH_PIPE=1 -e BENCH_DECODER=native "${e[@]}" \
+  -v "$src/forgebench_gateway:/app/forgebench_gateway:ro" -v "$here/../balance.py:/app/balance.py:ro" -v "$here/app.py:/app/app.py:ro" \
+  -v "$here/gw.py:/app/gw.py:ro" -v "$here/trial.py:/app/trial.py:ro" "${EXTRA[@]}" "${IMG:-tlsbench}" python trial.py "$@"
