@@ -26,3 +26,4 @@
 - P25: `LocalReplies` must pass on the provider's headers, raw reply and prepared request, and allow a "bypass" answer, before any cache goes live (P13).
 - P02: the corpus is final for ../src. 154 stream cases depend on how bytes arrive in Python (marked). Next: rerun every translator against it after the masking and JSON switches, and record rc5 differences.
 - P26: `Outbound` needs a method for GET and DELETE (P04); until then stored reads and deletes answer 502. P14 mounts it as described in its README.
+- P04, from the Python HTTPS work (opt6/tls): keep as many idle connections per provider as may be open (500), since handshakes dominate the cost under bursts; reuse the newest idle connection first, which avoids connections the provider is about to close; send large bodies in slices of about 128 KiB so that idle connections keep little memory.
