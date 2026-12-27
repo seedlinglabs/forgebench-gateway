@@ -1,0 +1,44 @@
+[package]
+name = "gw-cli"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.93"
+description = "Operator commands of the native ForgeBench gateway"
+license = "LicenseRef-Proprietary"
+publish = false
+
+[lib]
+name = "gw_cli"
+
+[[bin]]
+name = "forgebench-gateway"
+path = "src/main.rs"
+
+[dependencies]
+base64 = "0.22"
+bytes = "1"
+caseless = "0.2"
+getrandom = "0.3"
+gw-policy-config = { path = "../gw-policy-config" }
+gw-prov-openai = { path = "../gw-prov-openai" }
+gw-store-local = { path = "../gw-store-local" }
+gw-store-sqlite = { path = "../gw-store-sqlite" }
+gw-store-valkey-limits = { path = "../gw-store-valkey-limits" }
+gw-store-valkey-money = { path = "../gw-store-valkey-money" }
+gw-types = { path = "../gw-types" }
+rusqlite = { version = "0.37", features = ["bundled"] }
+rustix = { version = "1", default-features = false, features = ["fs", "process", "std"] }
+tokio = { version = "1", default-features = false, features = ["net", "rt", "time"] }
+unicode-normalization = "0.1"
+
+[lints.rust]
+missing_docs = "warn"
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+
+[workspace]
