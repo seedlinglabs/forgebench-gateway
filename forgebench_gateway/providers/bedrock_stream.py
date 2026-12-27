@@ -14,6 +14,7 @@ from .bedrock_converse import (
     _usage,
 )
 from .errors import mask, stream_error
+from .request_json import json_decoder
 from .streams import NativeUsageEvidence
 
 _STATUS = {
@@ -35,10 +36,7 @@ def _invalid_constant(value):
     raise ValueError
 
 
-def _parse(text):
-    return json.loads(
-        text, parse_constant=_invalid_constant, object_pairs_hook=_unique_object
-    )
+_parse = json_decoder(parse_constant=_invalid_constant, object_pairs_hook=_unique_object)
 
 
 class BedrockStream:

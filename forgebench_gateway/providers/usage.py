@@ -80,10 +80,12 @@ def valid_gemini_text_usage(meta: Any) -> bool:
     """Check raw Gemini token counts before normalizing the text response."""
     if not isinstance(meta, dict):
         return False
-    required = ("promptTokenCount", "totalTokenCount")
-    optional = ("candidatesTokenCount", "thoughtsTokenCount", "cachedContentTokenCount", "toolUsePromptTokenCount")
-    if any(type(meta.get(k)) is not int or meta[k] < 0 for k in required + optional if k in required or k in meta):
-        return False
+    for key in ("promptTokenCount", "totalTokenCount"):
+        if type(value := meta.get(key)) is not int or value < 0:
+            return False
+    for key in ("candidatesTokenCount", "thoughtsTokenCount", "cachedContentTokenCount", "toolUsePromptTokenCount"):
+        if key in meta and (type(value := meta[key]) is not int or value < 0):
+            return False
     prompt = meta["promptTokenCount"]
     output = meta.get("candidatesTokenCount", 0)
     thoughts = meta.get("thoughtsTokenCount", 0)
