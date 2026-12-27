@@ -1,0 +1,28 @@
+[package]
+name = "gw-size"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.93"
+description = "Token estimates, media sizes and local token counts, integer-equal to the Python gateway"
+license = "LicenseRef-Proprietary"
+publish = false
+
+[dependencies]
+gw-types = { path = "../gw-types" }
+memchr = "2"
+sha2 = "0.10"
+
+[dev-dependencies]
+bytes = "1"
+
+[lints.rust]
+# One call in src/masks.rs, which explains itself.
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+
+[workspace]
