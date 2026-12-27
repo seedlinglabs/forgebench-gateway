@@ -129,6 +129,19 @@ extension at startup. Unset the variable or use `python` to run without it.
 Both modes use the same estimates and byte limits. The counter needs no
 vocabulary files and does not change the token counter endpoint.
 
+### Speed up large requests
+
+The same extension reads and writes the JSON of large Chat and Messages
+requests. Install it as above with `requirements-transport.txt`, then run
+
+```sh
+export FORGEBENCH_GATEWAY_JSON_DECODER=native
+```
+
+Both packages are required at startup. The gateway accepts the same requests
+and sends the same bytes as with `msgspec`, which still handles unusual values,
+invalid input and provider replies.
+
 ### Managed storage and shared policy state
 
 Set `FORGEBENCH_GATEWAY_POLICY` to the absolute path of a version 1 JSON

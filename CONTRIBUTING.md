@@ -101,8 +101,10 @@ only when its terminal event proves the final billable usage.
 Test both committed and held amounts with `MemoryBudget`. When changing
 stream handling, also check cancellation and a missing terminal event.
 
-The optional [character counter](gateway_accel/) accelerates prompt estimates.
-The Python implementation must still work on its own.
+The optional [C extension](gateway_accel/) accelerates prompt estimates and the
+JSON of large requests. The Python implementation must still work on its own.
+The JSON functions return `NotImplemented` for any value that needs a decision,
+so the existing codec reports every error.
 
 ## Prepare a source release
 

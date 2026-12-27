@@ -87,10 +87,15 @@ def _plain(body: Mapping[str, Any]) -> bool:
 
 
 def encode_request(body: Mapping[str, Any]) -> bytes:
+    codec = os.environ.get("FORGEBENCH_GATEWAY_JSON_DECODER")
+    if codec == "native":
+        content = _native().encode_v1(body)
+        if content is not NotImplemented:
+            return content
     if _plain(body):
         # Use the opted-in codec in both directions. msgspec writes directly
         # into the output bytes, avoiding a separate UTF-8 buffer.
-        if os.environ.get("FORGEBENCH_GATEWAY_JSON_DECODER") == "msgspec":
+        if codec in ("msgspec", "native"):
             try:
                 return _msgspec().json.encode(body)
             except (ValueError, RecursionError, OverflowError):
@@ -109,10 +114,25 @@ def _msgspec():
         import msgspec
     except ImportError:
         raise RuntimeError(
-            "FORGEBENCH_GATEWAY_JSON_DECODER=msgspec requires the optional dependencies "
+            f"FORGEBENCH_GATEWAY_JSON_DECODER={os.environ.get('FORGEBENCH_GATEWAY_JSON_DECODER')} "
+            "requires the optional dependencies "
             "in requirements-transport.txt"
         ) from None
     return msgspec
+
+
+@lru_cache(maxsize=1)
+def _native():
+    """The optional C codec. It returns NotImplemented for values it leaves to the other codecs."""
+    try:
+        import forgebench_gateway_accel as accel
+
+        accel.decode_v1, accel.encode_v1
+    except (ImportError, AttributeError):
+        raise RuntimeError(
+            "FORGEBENCH_GATEWAY_JSON_DECODER=native requires the optional gateway_accel package"
+        ) from None
+    return accel
 
 
 @lru_cache(maxsize=1)
@@ -136,11 +156,20 @@ def request_decoder(*, require_encodable: bool = False):
     name = os.environ.get("FORGEBENCH_GATEWAY_JSON_DECODER", "stdlib")
     if name == "stdlib":
         return _client_json if require_encodable else json.loads
-    if name == "msgspec":
-        if require_encodable:
-            return _msgspec().json.Decoder(float_hook=_finite_number).decode
-        return _fast_decoder()
-    raise ValueError("FORGEBENCH_GATEWAY_JSON_DECODER must be stdlib or msgspec")
+    if name in ("msgspec", "native"):
+        native = _native().decode_v1 if name == "native" else None
+        if not require_encodable:
+            return _fast_decoder()  # Replies and stream events are mostly small.
+        decode = _msgspec().json.Decoder(float_hook=_finite_number).decode
+        if native is None:
+            return decode
+
+        def decode_native(raw: bytes) -> Any:
+            value = native(raw)
+            return decode(raw) if value is NotImplemented else value
+
+        return decode_native
+    raise ValueError("FORGEBENCH_GATEWAY_JSON_DECODER must be stdlib, msgspec or native")
 
 
 def decode_request(raw: bytes) -> Any:
