@@ -18,7 +18,7 @@ type ByModel<T> = BTreeMap<(String, String), T>;
 type Grants = BTreeMap<String, BTreeSet<String>>;
 
 const DATABASES: [&str; 4] = ["key_db", "client_limits_db", "idempotency_db", "budget_db"];
-const FIELDS: [&str; 41] = [
+const FIELDS: [&str; 42] = [
     "version",
     "key_source",
     "key_db",
@@ -51,6 +51,7 @@ const FIELDS: [&str; 41] = [
     "valkey_idempotency_max_replay_bytes",
     "valkey_stream_request_ids",
     "valkey_budget_allowances",
+    "valkey_pipeline",
     "client_model_limits",
     "team_model_limits",
     "embedding_cache",
@@ -83,6 +84,8 @@ pub(crate) struct Policy {
     pub slot_store: Option<SlotLocation>,
     pub replay: Option<ReplayConfig>,
     pub valkey: Option<ValkeyConfig>,
+    /// `valkey_pipeline` is present. The native client always pipelines.
+    pub names_pipeline: bool,
     pub budget: Option<BudgetConfig>,
     pub caches: CacheConfig,
     pub tool_allowlists: Option<Vec<(String, Json)>>,
@@ -639,6 +642,16 @@ pub(crate) fn load(path: &str, env: Env<'_>, external: bool) -> Result<Policy, C
     };
     let stream_request_ids = flag("valkey_stream_request_ids")?;
     let allowances = flag("valkey_budget_allowances")?;
+    let on_valkey = data.0.iter().any(|(name, _)| {
+        name.text.starts_with("valkey_idempotency_")
+            || (name.text.starts_with("valkey_") && name.text.ends_with("_namespace"))
+    });
+    if let Some(value) = data.get("valkey_pipeline") {
+        if !on_valkey || value.as_bool().is_none() {
+            return refuse("valkey_pipeline requires a boolean and a Valkey namespace");
+        }
+        policy.names_pipeline = true;
+    }
     let shared = shared.map(|value| namespace(value, "valkey_budget_namespace")).transpose()?;
     let priced = data.has("model_prices");
     if shared.is_some() {
@@ -761,11 +774,7 @@ pub(crate) fn load(path: &str, env: Env<'_>, external: bool) -> Result<Policy, C
         }
         None => KeySource::External,
     });
-    if shared.is_some()
-        || slots
-        || data.has("valkey_limits_namespace")
-        || data.0.iter().any(|(name, _)| name.text.starts_with("valkey_idempotency_"))
-    {
+    if on_valkey {
         shared_stores(&data, env, &mut policy)?;
     }
     if let Some(path) = path("client_limits_db") {

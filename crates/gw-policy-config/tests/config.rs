@@ -38,14 +38,15 @@ fn retired_settings_are_named_in_a_notice() {
         ("FORGEBENCH_GATEWAY_HTTP_TRANSPORT", "aiohttp"),
         ("FORGEBENCH_GATEWAY_JSON_DECODER", "native"),
         ("FORGEBENCH_GATEWAY_TEXT_COUNTER", "native"),
+        ("FORGEBENCH_GATEWAY_REQUEST_ENGINE", "native"),
         // Python's aiohttp transport refuses proxies. The native client supports them.
         ("HTTPS_PROXY", "http://user:proxy-password@proxy.example"),
     ])
     .unwrap();
-    assert_eq!(config.notices.len(), 3);
+    assert_eq!(config.notices.len(), 4);
     assert!(config.notices.iter().all(|line| line.contains("has no effect")));
     assert!(!format!("{config:?}").contains("proxy-password"));
-    for name in ["HTTP_TRANSPORT", "JSON_DECODER", "TEXT_COUNTER"] {
+    for name in ["HTTP_TRANSPORT", "JSON_DECODER", "TEXT_COUNTER", "REQUEST_ENGINE"] {
         let name = format!("FORGEBENCH_GATEWAY_{name}");
         let error = load_from(&[(&name, "mistyped")]).unwrap_err();
         assert!(error.starts_with(&name) && !error.contains("mistyped"), "{error}");
@@ -145,4 +146,26 @@ fn the_catalog_is_readable() {
     assert!(catalog().is_chat("openai", "gpt-4o-mini"));
     assert_eq!(catalog().mode("openai", "nothing"), None);
     assert!(catalog().models("anthropic").count() > 10);
+}
+
+#[test]
+fn a_policy_from_rc5_loads_and_names_the_pipeline_setting() {
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    let root = std::env::temp_dir().join(format!("gw-policy-pipeline-{}", std::process::id()));
+    std::fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+    let keys = root.join("keys.db");
+    std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&keys).unwrap();
+    let policy = root.join("policy.json");
+    let text = format!(
+        r#"{{"version": 1, "key_db": {keys:?}, "valkey_idempotency_namespace": "a", "valkey_pipeline": true}}"#
+    );
+    std::fs::write(&policy, text).unwrap();
+    let config = load_from(&[
+        ("FORGEBENCH_GATEWAY_TOKEN", ""),
+        ("FORGEBENCH_GATEWAY_POLICY", policy.to_str().unwrap()),
+        ("FORGEBENCH_GATEWAY_VALKEY_URL", "redis://localhost"),
+    ])
+    .unwrap();
+    std::fs::remove_dir_all(&root).unwrap();
+    assert_eq!(config.notices, ["valkey_pipeline has no effect. You can remove it."]);
 }

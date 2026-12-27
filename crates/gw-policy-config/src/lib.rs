@@ -127,8 +127,32 @@ fn digest(secret: &str) -> [u8; 32] {
     Sha256::digest(secret.as_bytes()).into()
 }
 
-/// Settings that chose between Python implementations. Keep refusing typing errors.
-fn retired(env: Env<'_>, notices: &mut Vec<String>) -> Result<(), ConfigError> {
+/// A setting that chose between Python implementations. Keep refusing typing errors.
+fn retired(
+    env: Env<'_>,
+    name: &str,
+    known: &[&str],
+    expected: &str,
+    notices: &mut Vec<String>,
+) -> Result<(), ConfigError> {
+    let Some(value) = env(name) else { return Ok(()) };
+    if !known.contains(&value.as_str()) {
+        return refuse(format!("{name} must be {expected}"));
+    }
+    notices.push(no_effect(name));
+    Ok(())
+}
+
+fn no_effect(name: &str) -> String {
+    format!("{name} has no effect. You can remove it.")
+}
+
+/// `create_app` from the point where the policy is known.
+fn assemble(env: Env<'_>, mut policy: Policy) -> Result<Config, ConfigError> {
+    let mut notices = Vec::new();
+    if policy.names_pipeline {
+        notices.push(no_effect("valkey_pipeline"));
+    }
     for (name, known, expected) in [
         ("FORGEBENCH_GATEWAY_HTTP_TRANSPORT", &["httpx", "aiohttp"][..], "httpx or aiohttp"),
         (
@@ -138,20 +162,8 @@ fn retired(env: Env<'_>, notices: &mut Vec<String>) -> Result<(), ConfigError> {
         ),
         ("FORGEBENCH_GATEWAY_TEXT_COUNTER", &["python", "native"], "python or native"),
     ] {
-        if let Some(value) = env(name) {
-            if !known.contains(&value.as_str()) {
-                return refuse(format!("{name} must be {expected}"));
-            }
-            notices.push(format!("{name} has no effect. You can remove it."));
-        }
+        retired(env, name, known, expected, &mut notices)?;
     }
-    Ok(())
-}
-
-/// `create_app` from the point where the policy is known.
-fn assemble(env: Env<'_>, mut policy: Policy) -> Result<Config, ConfigError> {
-    let mut notices = Vec::new();
-    retired(env, &mut notices)?;
     let token = match policy.source {
         Some(_) => String::new(),
         None => routes::gateway_token(env)?,
@@ -206,6 +218,8 @@ fn assemble(env: Env<'_>, mut policy: Policy) -> Result<Config, ConfigError> {
         }
         Some(key) => Some(shared_batches(env, key, &token, &routes, &reserved)?),
     };
+    let engine = "FORGEBENCH_GATEWAY_REQUEST_ENGINE";
+    retired(env, engine, &["python", "native"], "python or native", &mut notices)?;
     let budget = policy.budget.take();
     let batches = policy.batches.take();
     let batches = batches.map(|b| batch_config(b, budget.as_ref(), &routes, &mut reserved));

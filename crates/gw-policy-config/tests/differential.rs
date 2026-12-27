@@ -1,6 +1,6 @@
 //! Compares this crate with the Python gateway on generated environments and policies.
 //!
-//! Needs Python with the gateway on PYTHONPATH, as in the build image. Set GW_CASES and GW_SEED
+//! Needs Python with the gateway's dependencies, as in the build image, and ../../../wt-rc5. Set GW_CASES and GW_SEED
 //! to change the sample, or GW_SKIP_DIFFERENTIAL=1 on a machine without Python.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 
@@ -13,9 +13,16 @@ use std::sync::Arc;
 
 const MARK: &str = "zq";
 
+/// The Python gateway to compare with. GW_REFERENCE names another checkout.
+fn reference() -> std::ffi::OsString {
+    let default = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../wt-rc5");
+    std::env::var_os("GW_REFERENCE").unwrap_or_else(|| default.into())
+}
+
 fn python(arguments: &[&str]) -> Vec<u8> {
     let output = Command::new("python3")
         .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/tests"))
+        .env("PYTHONPATH", reference())
         .args(arguments)
         .output()
         .expect("python3 must be installed");

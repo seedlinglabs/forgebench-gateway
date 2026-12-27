@@ -183,7 +183,8 @@ class Case:
             "FORGEBENCH_GATEWAY_RPM": ["5", "0010"], "FORGEBENCH_GATEWAY_TPM": ["1000"],
             "FORGEBENCH_GATEWAY_UNVERSIONED_ROUTES": ["0", "1"], "FORGEBENCH_GATEWAY_LITELLM_CORRELATION": ["0", "1"],
             "FORGEBENCH_GATEWAY_METRICS_TOKEN": [self.key()], "FORGEBENCH_GATEWAY_HTTP_TRANSPORT": ["httpx", "aiohttp"],
-            "FORGEBENCH_GATEWAY_JSON_DECODER": ["stdlib", "msgspec"], "FORGEBENCH_GATEWAY_TOKENIZER_DIR": ["/zq/words"],
+            "FORGEBENCH_GATEWAY_JSON_DECODER": ["stdlib", "msgspec", "native"],
+            "FORGEBENCH_GATEWAY_REQUEST_ENGINE": ["python", "native"], "FORGEBENCH_GATEWAY_TOKENIZER_DIR": ["/zq/words"],
             "FORGEBENCH_GATEWAY_AZURE_RESPONSES_API_VERSION": ["v1", "preview", "latest"],
             "FORGEBENCH_GATEWAY_MAX_ATTEMPTS": ["1", "2", "3"],
             "VOICE_MAX_UPLOAD_BYTES": ["1000", "zq"], "GATEWAY_RESPONSE_CONTRACT": ["enforce", "off", "observe", "zq"],
@@ -280,6 +281,8 @@ class Case:
             if self.chance(.1):
                 name = "FORGEBENCH_GATEWAY_BUDGET_URL"
             self.env[name] = self.pick(URLS[:5] if self.chance(.7) else URLS)
+            if self.chance(.4):
+                policy["valkey_pipeline"] = self.chance(.7)
         self.tools(policy, aliases)
 
     def budgets(self, policy, clients, teams, members, use_teams, shared):
@@ -409,7 +412,7 @@ class Case:
             ("idempotency_db", f"{folder}/state/replay.db"), ("budget_db", f"{folder}/state/budget.db"),
             ("budget_ledger_id", "0" * 32), ("valkey_limits_namespace", "zq"), ("valkey_budget_namespace", "zq"),
             ("valkey_concurrency_namespace", "zq"), ("valkey_idempotency_namespace", "zq"), ("valkey_idempotency_max_entries", 5),
-            ("valkey_stream_request_ids", True), ("client_teams", {"zq-client-0": "zq-team-0"}), ("team_models", {"zq-team-0": []}),
+            ("valkey_stream_request_ids", True), ("valkey_pipeline", self.pick([True, False, 1, None])), ("client_teams", {"zq-client-0": "zq-team-0"}), ("team_models", {"zq-team-0": []}),
             ("team_operations", {"zq-team-0": [self.pick(PATHS + OPTIONAL_PATHS + ["/zq"])]}), ("team_limits", {}),
             ("client_limits", {}), ("client_concurrency", {}), ("team_deployment_tags", {}), ("self_usage_clients", []),
             ("response_cost_header", True), ("cost_estimate_units_per_usd", 100), ("stored_responses", {"zq-chat": {"cached_input_per_token": 1}}),
@@ -551,7 +554,8 @@ def generate(count, seed, root):
                     name = rng.choice(list(case.env) + [
                         "FORGEBENCH_GATEWAY_REQUEST_TIMEOUT_S", "FORGEBENCH_GATEWAY_STREAM_IDLE_TIMEOUT_S", "FORGEBENCH_GATEWAY_RPM",
                         "FORGEBENCH_GATEWAY_TPM", "FORGEBENCH_GATEWAY_MAX_ATTEMPTS", "FORGEBENCH_GATEWAY_TOKEN",
-                        "FORGEBENCH_GATEWAY_UNVERSIONED_ROUTES", "FORGEBENCH_BATCH_API_KEY", "FORGEBENCH_GATEWAY_METRICS_TOKEN",
+                        "FORGEBENCH_GATEWAY_UNVERSIONED_ROUTES", "FORGEBENCH_GATEWAY_REQUEST_ENGINE", "FORGEBENCH_GATEWAY_JSON_DECODER",
+                        "FORGEBENCH_BATCH_API_KEY", "FORGEBENCH_GATEWAY_METRICS_TOKEN",
                     ])
                     action = rng.random()
                     if action < .3:
@@ -597,7 +601,7 @@ def generate(count, seed, root):
 
 
 def stub_optional_packages():
-    """The test image has neither package. Neither decides what a configuration means."""
+    """The test image lacks these packages. None decides what a configuration means."""
     fernet = types.ModuleType("cryptography.fernet")
 
     class Fernet:
@@ -612,7 +616,9 @@ def stub_optional_packages():
     fernet.Fernet, fernet.InvalidToken = Fernet, type("InvalidToken", (Exception,), {})
     package = types.ModuleType("cryptography")
     package.fernet = fernet
-    sys.modules.update({"cryptography": package, "cryptography.fernet": fernet})
+    accel = types.ModuleType("forgebench_gateway_accel")
+    accel.prepare_v1 = accel.decode_v1 = accel.encode_v1 = accel.count_v1 = lambda *args: NotImplemented
+    sys.modules.update({"cryptography": package, "cryptography.fernet": fernet, "forgebench_gateway_accel": accel})
 
 
 class Recorder:

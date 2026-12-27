@@ -24,16 +24,17 @@ Python opens its databases while it loads. Here P08 to P11 do that afterwards. T
 | Alias or upstream model with an unpaired surrogate | Sometimes accepted, but no client can send it | Refused |
 | Timeout above ten years | Accepted | Stored as ten years |
 | Database number of 2^64 or more in the Valkey address | Accepted, then refused by the server | Stored as the largest number, then refused by the server |
-| `FORGEBENCH_GATEWAY_HTTP_TRANSPORT`, `_JSON_DECODER`, `_TEXT_COUNTER` | Choose an implementation, and may need extra packages | No effect and a notice. Unknown names are still refused. `aiohttp` with a proxy is accepted |
+| `FORGEBENCH_GATEWAY_HTTP_TRANSPORT`, `_JSON_DECODER`, `_TEXT_COUNTER`, `_REQUEST_ENGINE` | Choose an implementation, and may need extra packages | No effect and a notice. Unknown names are still refused. `aiohttp` with a proxy is accepted |
+| `valkey_pipeline` in the policy | Turns pipelining on or off | Same checks, then no effect and a notice. The native client always pipelines |
 | `VOICE_MAX_*` that isn't an integer | Uploads fail | Default limit and a notice |
 | Unknown `GATEWAY_RESPONSE_CONTRACT` | Chat fails | `enforce` and a notice |
 | A setting that isn't UTF-8 | Depends on the setting | Refused by name |
 
 ## Tests
 
-`cargo test` in the build image. The image has no `cryptography` or `prometheus_client`, so the Python side runs with stand-ins for both. Neither affects a decision. `tests/differential.rs` generates cases with `tests/oracle.py`, loads them here, loads them in Python, and compares the decision, message, whole configuration and 20 access decisions per accepted case. `GW_CASES` and `GW_SEED` change the sample. `GW_SKIP_DIFFERENTIAL=1` skips it on a machine without Python.
+`cargo test` in the build image. The image has no `cryptography`, `prometheus_client` or `gateway_accel`, so the Python side runs with stand-ins. None affects a decision. The reference is `../wt-rc5`, or the checkout in `GW_REFERENCE`. `tests/differential.rs` generates cases with `tests/oracle.py`, loads them here, loads them in Python, and compares the decision, message, whole configuration and 20 access decisions per accepted case. `GW_CASES` and `GW_SEED` change the sample. `GW_SKIP_DIFFERENTIAL=1` skips it on a machine without Python.
 
-If the Python lists change, copy `routing/provider_catalog.json` to `data/` and run `python3 tests/tables.py > data/tables.json`. A test fails until both match.
+If the Python lists change, copy `routing/provider_catalog.json` to `data/` and run `PYTHONPATH=REFERENCE python3 tests/tables.py > data/tables.json`. A test fails until both match.
 
 ## Dependencies
 
