@@ -9,6 +9,7 @@ from fastapi import HTTPException, Request
 from .gateway_core.results import PATH_MESSAGES, PATH_RESPONSES
 from .providers import anthropic_messages, customer_gateway, response_compaction
 from .providers.native import Target
+from .providers.request_json import encode_request
 from .standalone_http import require_unambiguous
 
 # Destinations, credentials, limits and retries come only from operator configuration.
@@ -57,6 +58,30 @@ async def require_supported(request: Request, path: str, body: dict, target: Tar
         await require_unambiguous(request, body, "Responses")
 
 
+# The encoder accepts slightly deeper nesting than the strict parser. Encoding the body
+# inside these extra levels leaves every request near that limit to the parser.
+_NESTED_START, _NESTED_END = b'{"":' + b"[" * 16, b"]" * 16 + b"}"
+
+
+def _reencodes_exactly(raw: bytes, body: dict) -> bool:
+    """Whether encoding ``body`` gives back ``raw``, which then cannot repeat a member name.
+
+    The Anthropic SDKs send the same compact JSON that the gateway does. False means
+    unknown: other spacing, escapes or number formats are also valid.
+    """
+    nested: object = body
+    for _ in range(16):
+        nested = [nested]
+    try:
+        encoded = encode_request({"": nested})
+    except (ValueError, RecursionError):
+        return False
+    return (
+        len(encoded) == len(_NESTED_START) + len(raw) + len(_NESTED_END)
+        and encoded.startswith(raw, len(_NESTED_START))
+    )
+
+
 async def require_plain_messages(request: Request, body: dict, name: str) -> None:
     """Refuse beta features, which can change what a request does, and ambiguous JSON."""
     if (
@@ -64,7 +89,9 @@ async def require_plain_messages(request: Request, body: dict, name: str) -> Non
         or request.headers.getlist("anthropic-version") not in ([], [anthropic_messages.DEFAULT_VERSION])
     ):
         raise HTTPException(400, f"Unsupported {name} headers or query")
-    await require_unambiguous(request, body, "Messages")
+    # A second parse of a long history costs more than the rest of the request.
+    if not _reencodes_exactly(await request.body(), body):
+        await require_unambiguous(request, body, "Messages")
 
 
 async def _require_customer_messages(request: Request, path: str, body: dict) -> None:
