@@ -262,8 +262,7 @@ fn run(case: &Case, replies: &[Reply]) -> Result<Observed, String> {
                             (Some(_), Operation::CountTokens) => {
                                 p16::check_count_reply(&reply.body)
                             }
-                            (Some(offered), _) => p16::check_messages_reply(&reply.body, offered)
-                                .map(|()| reply.body.clone()),
+                            (Some(offered), _) => p16::check_messages_reply(&reply.body, offered),
                         };
                         let mut response = refusal(&GatewayError::request(""));
                         response.status = reply.status;

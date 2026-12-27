@@ -50,6 +50,120 @@ const REFUSAL: &str = "Messages request not permitted. This alias accepts only i
                        tools and no server-side features";
 /// The content a reply may hold.
 const CONTENT: [&str; 4] = ["text", "thinking", "redacted_thinking", "tool_use"];
+/// How a member of a reply is passed on.
+#[derive(Clone, Copy)]
+enum Keep {
+    /// A string or null.
+    Text,
+    /// As it is. For counters, citations and arguments, where no client looks for a call.
+    Any,
+    /// Only these members of an object.
+    Only(Known),
+    /// A content block.
+    Block,
+    /// A list of content blocks.
+    Blocks,
+}
+use Keep::{Any, Block, Blocks, Only, Text};
+
+/// The members of an object that a client may see. All others are left out: a new one could hold
+/// a call, and a client that ignores case would read `Name` over the checked `name`.
+type Known = &'static [(&'static str, Keep)];
+
+const MESSAGE: Known = &[
+    ("id", Text),
+    ("type", Text),
+    ("role", Text),
+    ("model", Text),
+    ("content", Blocks),
+    ("stop_reason", Text),
+    ("stop_sequence", Text),
+    ("stop_details", Any),
+    ("usage", Any),
+    ("container", Any),
+    ("context_management", Any),
+];
+const STOP: Known =
+    &[("stop_reason", Text), ("stop_sequence", Text), ("stop_details", Any), ("container", Any)];
+const DELTA: Known = &[
+    ("type", Text),
+    ("text", Text),
+    ("citation", Any),
+    ("thinking", Text),
+    ("signature", Text),
+    ("partial_json", Text),
+];
+
+/// The members of a content block of this kind.
+fn block_members(kind: &str) -> Known {
+    match kind {
+        "text" => &[("type", Text), ("text", Text), ("citations", Any)],
+        "thinking" => &[("type", Text), ("thinking", Text), ("signature", Text)],
+        "redacted_thinking" => &[("type", Text), ("data", Text)],
+        // `caller` was checked.
+        "tool_use" => {
+            &[("type", Text), ("id", Text), ("name", Text), ("input", Any), ("caller", Any)]
+        }
+        _ => &[],
+    }
+}
+
+/// The members of a stream event.
+fn event_members(kind: &str) -> Known {
+    match kind {
+        "message_start" => &[("type", Text), ("message", Only(MESSAGE))],
+        "content_block_start" => &[("type", Text), ("index", Any), ("content_block", Block)],
+        "content_block_delta" => &[("type", Text), ("index", Any), ("delta", Only(DELTA))],
+        "content_block_stop" => &[("type", Text), ("index", Any)],
+        "message_delta" => {
+            &[("type", Text), ("delta", Only(STOP)), ("usage", Any), ("context_management", Any)]
+        }
+        _ => &[("type", Text)],
+    }
+}
+
+/// Write an object with its known members only, each value as the provider wrote it.
+fn copy(node: &Node<'_>, known: Known, out: &mut Vec<u8>) -> Valid {
+    out.push(b'{');
+    let mut first = true;
+    for member in node.object()? {
+        let find = |(name, _): &&(&str, Keep)| *member.name == *name.as_bytes();
+        let Some((name, keep)) = known.iter().find(find) else { continue };
+        if !std::mem::take(&mut first) {
+            out.push(b',');
+        }
+        out.push(b'"');
+        out.extend_from_slice(name.as_bytes());
+        out.extend_from_slice(b"\":");
+        let value = &member.value;
+        match keep {
+            Text => {
+                require(value.is_text() || matches!(value.kind, Kind::Null))?;
+                out.extend_from_slice(value.raw);
+            }
+            Any => compact(value.raw, out),
+            Only(known) => copy(value, known, out)?,
+            Block => copy_block(value, out)?,
+            Blocks => {
+                out.push(b'[');
+                for (i, part) in value.array()?.iter().enumerate() {
+                    if i > 0 {
+                        out.push(b',');
+                    }
+                    copy_block(part, out)?;
+                }
+                out.push(b']');
+            }
+        }
+    }
+    out.push(b'}');
+    Some(())
+}
+
+fn copy_block(block: &Node<'_>, out: &mut Vec<u8>) -> Valid {
+    copy(block, block_members(block.get("type")?.one_of(&CONTENT)?), out)
+}
+
 const MAX_CALLS: usize = 128;
 /// The most that is held back at the end of a stream.
 const MAX_TERMINAL: usize = 4 * 1024 * 1024;
@@ -228,13 +342,22 @@ fn reply(body: &Node<'_>, offered: &BTreeSet<String>) -> Valid {
 }
 
 /// Refuse a buffered Messages reply that is malformed, or has a call or content that was not
-/// offered. Settle first: the provider bills it all the same. Also for a stored reply that is
-/// about to be replayed.
+/// offered. Returns what the client may get: the members that this check knows. Settle first: the
+/// provider bills it all the same. Also for a stored reply that is about to be replayed.
 ///
 /// # Errors
 /// 502 with the code `tool_response_blocked`.
-pub fn check_messages_reply(body: &[u8], offered: &BTreeSet<String>) -> Result<(), GatewayError> {
-    strict(body).and_then(|body| reply(&body, offered)).ok_or_else(blocked)
+pub fn check_messages_reply(
+    body: &[u8],
+    offered: &BTreeSet<String>,
+) -> Result<Bytes, GatewayError> {
+    let checked = strict(body).and_then(|tree| {
+        reply(&tree, offered)?;
+        let mut out = Vec::with_capacity(body.len());
+        copy(&tree, MESSAGE, &mut out)?;
+        Some(out.into())
+    });
+    checked.ok_or_else(blocked)
 }
 
 /// Reduce a token count to its number, so that it can't carry a call or other content.
@@ -304,13 +427,19 @@ fn sound(valid: bool) -> Result<(), Refused> {
     if valid { Ok(()) } else { Err(Refused::Broken) }
 }
 
-/// Name the event by its checked type, since SDKs go by the SSE name.
-fn frame(kind: &str, data: &[u8], out: &mut Vec<u8>) {
+/// Name the event by its checked type, since SDKs go by the SSE name. Appends nothing if a known
+/// member isn't of its type.
+fn frame(kind: &str, event: &Node<'_>, out: &mut Vec<u8>) -> Result<(), Refused> {
+    let from = out.len();
     out.extend_from_slice(b"event: ");
     out.extend_from_slice(kind.as_bytes());
     out.extend_from_slice(b"\ndata: ");
-    compact(data, out);
+    if copy(event, event_members(kind), out).is_none() {
+        out.truncate(from);
+        return Err(Refused::Broken);
+    }
     out.extend_from_slice(b"\n\n");
+    Ok(())
 }
 
 impl Reply {
@@ -334,8 +463,7 @@ impl Check for Reply {
         sound(!self.stopped && !kind.is("error"))?;
         let kind = kind.one_of(&EVENTS);
         if kind == Some("ping") {
-            frame("ping", &data, out);
-            return Ok(());
+            return frame("ping", &event, out);
         }
         if kind == Some("message_start") {
             let message = event.get("message").ok_or(Refused::Broken)?;
@@ -344,8 +472,7 @@ impl Check for Reply {
                 !self.started && empty && message.get("role").is_some_and(|r| r.is("assistant")),
             )?;
             self.started = true;
-            frame("message_start", &data, out);
-            return Ok(());
+            return frame("message_start", &event, out);
         }
         sound(self.started)?;
         // Anthropic can add events, and SDKs ignore those they do not know.
@@ -362,7 +489,7 @@ impl Check for Reply {
                 sound(self.stop.is_some_and(|tool| !self.calls.is_empty() || !tool))?;
                 self.stopped = true;
             }
-            frame(kind, &data, &mut self.held);
+            frame(kind, &event, &mut self.held)?;
             self.held_events += 1;
             return sound(self.held_events <= MAX_CALLS && self.held.len() <= MAX_TERMINAL);
         }
@@ -382,8 +509,7 @@ impl Check for Reply {
                 self.index += 1;
             }
         }
-        frame(kind, &data, out);
-        Ok(())
+        frame(kind, &event, out)
     }
 
     fn end(&mut self, out: &mut Vec<u8>) -> Result<(), Refused> {
@@ -396,9 +522,10 @@ impl Check for Reply {
         // Never message_stop. The status is already sent.
         let code = error.code.as_deref().unwrap_or_default();
         let data = format!(
-            r#"{{"type":"error","error":{{"code":"{code}","message":"{}","type":"api_error"}}}}"#,
+            "event: error\ndata: {{\"type\":\"error\",\"error\":{{\"code\":\"{code}\",\
+             \"message\":\"{}\",\"type\":\"api_error\"}}}}\n\n",
             error.message
         );
-        frame("error", data.as_bytes(), out);
+        out.extend_from_slice(data.as_bytes());
     }
 }

@@ -658,6 +658,56 @@ def difference(ours, theirs):
     return None
 
 
+STRINGS = {"id", "type", "role", "model", "stop_reason", "stop_sequence", "text", "thinking", "signature", "data", "name", "partial_json"}
+MEMBERS = {
+    "message": {"id", "type", "role", "model", "content", "stop_reason", "stop_sequence", "stop_details", "usage", "container", "context_management"},
+    "text": {"type", "text", "citations"}, "thinking": {"type", "thinking", "signature"}, "redacted_thinking": {"type", "data"},
+    "tool_use": {"type", "id", "name", "input", "caller"},
+    "delta": {"type", "text", "citation", "thinking", "signature", "partial_json"},
+    "message_delta.delta": {"stop_reason", "stop_sequence", "stop_details", "container"},
+    "message_start": {"type", "message"}, "content_block_start": {"type", "index", "content_block"},
+    "content_block_delta": {"type", "index", "delta"}, "content_block_stop": {"type", "index"},
+    "message_delta": {"type", "delta", "usage", "context_management"}, "error": {"type", "error"},
+}
+
+
+def checked_only(value, kind):
+    """What the check lets through of a Python reply. Raises where a text isn't a string."""
+    out = {}
+    for key, item in value.items():
+        if key not in MEMBERS.get(kind, {"type"}):
+            continue
+        if key in STRINGS and item is not None and not isinstance(item, str):
+            raise TypeError(key)
+        if key == "message":
+            item = checked_only(item, "message")
+        elif key == "content":
+            item = [checked_only(part, part["type"]) for part in item]
+        elif key == "content_block":
+            item = checked_only(item, item["type"])
+        elif key == "delta":
+            item = checked_only(item, "message_delta.delta" if kind == "message_delta" else "delta")
+        out[key] = item
+    return out
+
+
+def unknown_member(part, ours, theirs):
+    if "stream" in theirs:
+        try:
+            cleaned = [[names, checked_only(data, data["type"])] for names, data in sse(theirs["stream"])]
+        except TypeError:
+            return "upstream_stream_failed" in ours.get("stream", ours.get("body", "")) or "tool_response_blocked" in ours.get("stream", "")
+        return part == "events" and same(cleaned, sse(ours["stream"]))
+    body = loads(theirs["body"])
+    if "choices" in body:
+        return part == "status" and ours["status"] == 502 and '"tool_response_blocked"' in ours["body"]
+    try:
+        cleaned = checked_only(body, "message")
+    except TypeError:
+        return part == "status" and ours["status"] == 502
+    return part == "body" and same(cleaned, loads(ours["body"]))
+
+
 def accepted(part, ours, theirs):
     """Differences that stay. README.md gives the reasons."""
     if part == "outcome" and ours["outcome"][0] == theirs["outcome"][0] and ours["outcome"][1] is None and theirs["outcome"][1]:
@@ -670,6 +720,8 @@ def accepted(part, ours, theirs):
         return "output limit above 64 bits"
     if part == "body" and "could not be encoded" in ours["body"] and "tool_response_blocked" in theirs["body"]:
         return "blocked reply that no JSON can carry: other message"
+    if part in ("status", "body", "events", "end") and 200 <= theirs.get("status", 0) < 300 and unknown_member(part, ours, theirs):
+        return "member of a checked reply that the check doesn't know"
     return None
 
 

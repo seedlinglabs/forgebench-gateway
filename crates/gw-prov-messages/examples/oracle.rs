@@ -202,9 +202,7 @@ fn call(case: &Value, registry: &Registry) -> Value {
                 let checked = match (&offered, op) {
                     (None, _) => Ok(reply.body.clone()),
                     (_, Operation::CountTokens) => p16::check_count_reply(&reply.body),
-                    (Some(offered), _) => {
-                        p16::check_messages_reply(&reply.body, offered).map(|()| reply.body.clone())
-                    }
+                    (Some(offered), _) => p16::check_messages_reply(&reply.body, offered),
                 };
                 let mut seen = match checked {
                     Ok(body) => json!({"status": reply.status, "body": text(&body), "retry": true}),

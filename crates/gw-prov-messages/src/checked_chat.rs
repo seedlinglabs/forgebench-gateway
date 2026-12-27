@@ -93,7 +93,58 @@ fn check_finish(calls: usize, arguments: Option<&[u8]>, reason: &str, named: boo
 /// 502 with the code `tool_response_blocked`.
 pub fn check_chat_reply(body: &[u8], offered: &BTreeSet<String>) -> Result<(), GatewayError> {
     let body = strict(body).ok_or_else(blocked)?;
-    gw_policy_rules::check_response_tools(&rule(&body), offered).map_err(|_| blocked())
+    shared_rules(&body, offered)?;
+    no_other_calls(&body).ok_or_else(blocked)
+}
+
+fn shared_rules(body: &Node<'_>, offered: &BTreeSet<String>) -> Result<(), GatewayError> {
+    gw_policy_rules::check_response_tools(&rule(body), offered).map_err(|_| blocked())
+}
+
+/// Members with structured content that is no call.
+const INERT: [&str; 15] = [
+    "annotations",
+    "audio",
+    "citations",
+    "content_filter_offsets",
+    "content_filter_results",
+    "images",
+    "logprobs",
+    "prompt_annotations",
+    "prompt_filter_results",
+    "provider_specific_fields",
+    "reasoning",
+    "reasoning_content",
+    "reasoning_details",
+    "thinking_blocks",
+    "usage",
+];
+
+/// Refuse what the shared rules don't look at and a client could take for a call: an unknown list
+/// or object, any other member of a call, and a checked name in another case, since some clients
+/// ignore case.
+fn no_other_calls(body: &Node<'_>) -> Valid {
+    let known = |node: &Node<'_>, checked: &[&str]| {
+        require(node.object()?.iter().all(|m| {
+            let is = |name: &&str| *m.name == *name.as_bytes();
+            let structured = matches!(m.value.kind, Kind::Array(_) | Kind::Object(_));
+            checked.iter().any(is)
+                || !m.value.truthy()
+                || (!checked.iter().any(|name| m.name.eq_ignore_ascii_case(name.as_bytes()))
+                    && (!structured || INERT.iter().any(is)))
+        }))
+    };
+    known(body, &["choices"])?;
+    for choice in body.get("choices")?.array()? {
+        known(choice, &["index", "message", "finish_reason"])?;
+        let message = choice.get("message")?;
+        known(message, &["role", "content", "refusal", "tool_calls", "function_call"])?;
+        for call in message.some("tool_calls").and_then(Node::array).unwrap_or_default() {
+            only(call, &["index", "id", "type", "function", "provider_specific_fields"])?;
+            only(call.get("function")?, &["name", "arguments", "provider_specific_fields"])?;
+        }
+    }
+    Some(())
 }
 
 /// The same for an `openai_compatible` server, held to the rules of a checked stream. Returns
@@ -106,8 +157,8 @@ pub fn check_customer_chat_reply(
     offered: &BTreeSet<String>,
     named: bool,
 ) -> Result<Bytes, GatewayError> {
-    check_chat_reply(body, offered)?;
     let body = strict(body).ok_or_else(blocked)?;
+    shared_rules(&body, offered)?;
     customer_reply(&body, named).ok_or_else(blocked)?;
     let mut out = vec![b'{'];
     out.append(&mut envelope(&body));

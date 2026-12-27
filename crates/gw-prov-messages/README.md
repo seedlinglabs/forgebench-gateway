@@ -19,7 +19,7 @@ The crate documentation says how to drive a stream. That order matters for the o
 - **Requests are always spliced.** The provider gets the client's bytes with another model name. This holds for attachments too. Only the retry without old thinking blocks builds a new body, and it copies what stays as it is.
 - **Streams from Anthropic pass through.** Only events up to `message_start` are looked at, to put the alias back.
 - **A check owns the way to the client.** The stage before it writes into a private buffer. Only events that passed are written out, from the check's own reading of them.
-- As in Python, a Messages event that passes keeps members the check doesn't know. A Chat event keeps only known ones.
+- What passes keeps only members that the check knows, in Messages and Chat, streamed and buffered. An unknown one could hold a call. A buffered Chat reply from OpenAI or Azure is passed on as it is, so there an unknown list or object is refused.
 
 ## Differences from Python
 
@@ -30,6 +30,9 @@ The crate documentation says how to drive a stream. That order matters for the o
 | Blocked reply that also holds NaN or half a surrogate pair | "Tool response not permitted" | "Upstream response could not be encoded as JSON". Both are 502 |
 | Checked stream lost before its first event | 200 with an error event | 502 |
 | Buffered Chat reply with a repeated member, on an alias with a tool list | Last value counts | Blocked |
+| Checked Messages reply with a member the check doesn't know | Kept | Left out |
+| Checked Messages reply where a text is not a string | Kept | 502 |
+| Buffered checked Chat reply with an unknown list or object | Kept | Blocked |
 | Reply nested deeper than 512 levels | Accepted | 502 |
 
 ## Dependencies

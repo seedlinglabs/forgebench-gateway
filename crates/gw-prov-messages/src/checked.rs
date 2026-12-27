@@ -98,6 +98,10 @@ impl<C: Check> StreamStage for Checked<C> {
             // What came before a failure is judged like everything else.
             self.pass(out).map_err(|why| self.refuse(why))?;
         }
+        if read.is_err() {
+            // Something is missing now, so what follows can never be a complete reply.
+            self.refused.get_or_insert(Refused::Broken);
+        }
         read
     }
 
