@@ -142,6 +142,22 @@ Both packages are required at startup. The gateway accepts the same requests
 and sends the same bytes as with `msgspec`, which still handles unusual values,
 invalid input and provider replies.
 
+The extension can also check, size and rewrite an ordinary request in one pass,
+without building Python objects. This works with any JSON decoder. To turn it on, run
+
+```sh
+export FORGEBENCH_GATEWAY_REQUEST_ENGINE=native
+```
+
+It covers Chat on direct OpenAI aliases other than GPT-5 and later, o-series, search
+and audio models, and Messages on direct Anthropic aliases. Requests with media,
+uncommon options or repeated member names take the usual path. So does every request to an
+alias with a tool allowlist, several deployments or Messages translation, and every request
+if you configure minute limits, idempotency, response caches, managed storage or shared
+concurrency slots. Clients see the same responses and budgets see the same amounts.
+The provider gets the client's own spacing, member order and number formats, so its
+bytes can differ from those of the usual path, but not their meaning.
+
 ### Managed storage and shared policy state
 
 Set `FORGEBENCH_GATEWAY_POLICY` to the absolute path of a version 1 JSON

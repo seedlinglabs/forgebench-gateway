@@ -104,7 +104,11 @@ stream handling, also check cancellation and a missing terminal event.
 The optional [C extension](gateway_accel/) accelerates prompt estimates and the
 JSON of large requests. The Python implementation must still work on its own.
 The JSON functions return `NotImplemented` for any value that needs a decision,
-so the existing codec reports every error.
+so the existing codec reports every error. The
+[request engine](forgebench_gateway/providers/prepared_request.py) declines such requests
+in the same way. If you change request validation, sizing or the body sent to OpenAI
+or Anthropic, change [its C pass](gateway_accel/request_prep.c) too.
+[Its tests](tests/test_request_engine.py) compare both paths.
 
 ## Prepare a source release
 
