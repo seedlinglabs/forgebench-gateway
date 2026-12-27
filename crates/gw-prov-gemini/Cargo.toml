@@ -1,0 +1,41 @@
+[package]
+name = "gw-prov-gemini"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.93"
+description = "Gemini chat and embeddings for AI Studio, Vertex AI and Vertex Express"
+license-file = "NOTICE"
+publish = false
+
+[dependencies]
+base64 = "0.22"
+bytes = "1"
+gw-size = { path = "../gw-size" }
+gw-types = { path = "../gw-types" }
+gw-wire = { path = "../gw-wire" }
+memchr = "2"
+rand = "0.9"
+simdutf8 = "0.1"
+
+[dev-dependencies]
+gw-golden = { path = "../gw-golden" }
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order", "arbitrary_precision"] }
+
+[lints.rust]
+missing_docs = "warn"
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+
+# The differential tests feed many thousands of inputs. Overflow checks stay on.
+[profile.test]
+opt-level = 2
+
+[workspace]
