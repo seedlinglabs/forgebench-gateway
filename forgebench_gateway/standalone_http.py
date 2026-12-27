@@ -135,7 +135,12 @@ def _with_request_ids(app: ASGIApp, *, litellm_correlation: bool, direct: bool =
                 message["headers"] = headers
             return send(message)
 
-        await app(scope, receive, send_with_request_id)
+        try:
+            await app(scope, receive, send_with_request_id)
+        finally:
+            # The server's send refers to this scope. Left in place, every request
+            # would wait for the garbage collector, whose pauses delay other requests.
+            scope[DIRECT_SEND] = None
 
     return with_request_id
 
