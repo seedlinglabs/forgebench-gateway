@@ -1,0 +1,179 @@
+//! Every translator of this build, and the rules that no single one of them can know.
+
+use bytes::Bytes;
+use gw_prov_gemini::Host;
+use gw_prov_units::Metering;
+use gw_types::{
+    ApiRequest, Clock, Family, GatewayError, Operation, Prepared, Registry, Secret, Target,
+    Translator,
+};
+use std::collections::HashSet;
+use std::sync::Arc;
+
+/// Marks a Chat request that a Messages client wrote. It travels in [`ApiRequest::headers`], which
+/// Chat translators don't read. No client header can have a name with a space.
+pub(crate) const CONVERTED: &str = "gateway converted";
+
+/// What the configuration adds to the translators.
+#[derive(Clone)]
+pub(crate) struct Rules {
+    /// A budget, a minute limit or a gateway limit counts every call.
+    pub metered: bool,
+    /// Aliases of pools that limit tokens or input.
+    pub limited: Arc<HashSet<String>>,
+    pub max_audio_seconds: u64,
+}
+
+struct Ruled {
+    plain: Arc<Registry>,
+    family: Family,
+    op: Operation,
+    rules: Rules,
+}
+
+impl Ruled {
+    fn inner(&self) -> Result<&dyn Translator, GatewayError> {
+        let found = self.plain.get(self.family, self.op);
+        found.ok_or_else(|| GatewayError::unsupported("Unsupported provider operation"))
+    }
+}
+
+fn unsupported<T>(message: &str) -> Result<T, GatewayError> {
+    Err(GatewayError::unsupported(message))
+}
+
+impl Translator for Ruled {
+    fn supports(&self, model: &str) -> bool {
+        self.inner().is_ok_and(|inner| inner.supports(model))
+    }
+
+    fn prepare(&self, req: &ApiRequest, target: &Target) -> Result<Prepared, GatewayError> {
+        let chat = self.op == Operation::Chat;
+        if gw_prov_openai::searches_the_web(target.family, &target.model)
+            && (!chat || self.rules.metered)
+        {
+            return unsupported("Search requires unbudgeted standalone chat");
+        }
+        if !target.replicas.is_empty() && !(self.family.0 == "azure" && chat) {
+            return unsupported("Ordered replicas require Azure chat");
+        }
+        let limited = self.rules.limited.contains(&*req.alias);
+        let text = matches!(self.op, Operation::Chat | Operation::Messages | Operation::Responses);
+        if limited && !text {
+            return unsupported(
+                "Deployment TPM and max_input_tokens support only text Chat, Messages and \
+                 Responses requests",
+            );
+        }
+        let mut prepared = self.inner()?.prepare(req, target)?;
+        if req.headers.iter().any(|(name, _)| name == CONVERTED) {
+            gw_bridges::require_preserved(&req.text, &prepared.out.body)?;
+        }
+        if limited && self.op == Operation::Messages {
+            let input = gw_prov_messages::deployment_input_tokens(&req.text, &prepared.call)?;
+            prepared.call.full_input = Some(input);
+        } else if limited && chat {
+            only_text(req)?;
+        }
+        Ok(prepared)
+    }
+
+    fn recover(&self, error: &GatewayError, sent: &[u8]) -> Option<Bytes> {
+        self.inner().ok()?.recover(error, sent)
+    }
+
+    fn secrets(&self, target: &Target) -> Vec<Secret> {
+        self.inner().map_or_else(|_| vec![target.key.clone()], |inner| inner.secrets(target))
+    }
+
+    /// Without the translator nobody can tell what is private, so show nothing of the message.
+    fn withhold(&self, error: GatewayError, sent: &[u8]) -> GatewayError {
+        match self.inner() {
+            Ok(inner) => inner.withhold(error, sent),
+            Err(_) => GatewayError { message: "Upstream request failed".to_owned(), ..error },
+        }
+    }
+
+    fn chat_options(&self, model: &str) -> &'static [&'static str] {
+        self.inner().map_or(&[], |inner| inner.chat_options(model))
+    }
+}
+
+/// A pool that limits tokens can only count text.
+fn only_text(req: &ApiRequest) -> Result<(), GatewayError> {
+    use gw_types::Value;
+    let body = |name: &str| req.text.member_value(name).filter(|value| !value.is_null());
+    let plain = |content: Option<&Value>| match content {
+        None | Some(Value::Null | Value::String(_)) => true,
+        Some(Value::Array(parts)) => parts.iter().all(|part| {
+            part.get("type").and_then(Value::as_str) == Some("text")
+                && part.get("text").and_then(Value::as_str).is_some()
+        }),
+        _ => false,
+    };
+    let modes = body("modalities");
+    let text_only = modes.is_none_or(|modes| modes == Value::Array(vec!["text".into()]));
+    let messages = body("messages");
+    let messages = messages.as_ref().and_then(Value::as_array).unwrap_or_default();
+    let fine = text_only
+        && body("audio").is_none()
+        && messages.iter().all(|message| {
+            message.get("audio").is_none_or(Value::is_null) && plain(message.get("content"))
+        });
+    if fine {
+        return Ok(());
+    }
+    unsupported(
+        "Deployment TPM and max_input_tokens support only text Chat, Messages and Responses \
+         requests",
+    )
+}
+
+/// All pairs of [`crate::owner::TABLE`].
+pub(crate) fn registry(clock: &Arc<dyn Clock>, rules: &Rules) -> Registry {
+    let mut plain = Registry::new();
+    let metering = if rules.metered { Metering::On } else { Metering::Off };
+    let media = gw_prov_media::Settings {
+        max_audio_seconds: rules.max_audio_seconds,
+        metered: rules.metered,
+    };
+    let mut fresh = gw_prov_openai::register(&mut plain);
+    fresh &= gw_prov_messages::register(&mut plain);
+    fresh &= gw_prov_cloud::register(&mut plain);
+    fresh &= gw_prov_units::register(&mut plain, metering);
+    fresh &= gw_prov_media::register(&mut plain, media);
+    fresh &= gw_prov_responses::register(&mut plain);
+    let gemini: Arc<dyn Translator> = Arc::new(gw_prov_gemini::Chat::new(Host::Vertex));
+    let chats: [(&'static str, Box<dyn Translator>); 4] = [
+        ("gemini", Box::new(gw_prov_gemini::Chat::new(Host::Developer))),
+        ("vertex_express", Box::new(gw_prov_gemini::Chat::new(Host::Express))),
+        ("anthropic", Box::new(gw_prov_claude_chat::AnthropicChat::new(clock.clone()))),
+        ("vertex", Box::new(gw_prov_claude_chat::VertexChat::new(clock.clone(), Some(gemini)))),
+    ];
+    for (family, chat) in chats {
+        fresh &= plain.insert(Family(family), Operation::Chat, chat);
+    }
+    debug_assert!(fresh, "two crates serve the same pair");
+    let (plain, mut ruled) = (Arc::new(plain), Registry::new());
+    for (family, op) in plain.pairs() {
+        let translator = Ruled { plain: plain.clone(), family, op, rules: rules.clone() };
+        let _ = ruled.insert(family, op, Box::new(translator));
+    }
+    ruled
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::owner::TABLE;
+    use gw_types::SystemClock;
+
+    #[test]
+    fn the_registry_holds_exactly_the_table() {
+        let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
+        let rules = Rules { metered: true, limited: Arc::default(), max_audio_seconds: 1 };
+        let mut wanted: Vec<_> = TABLE.iter().map(|(f, op, _)| (Family(f), *op)).collect();
+        wanted.sort_unstable();
+        assert_eq!(registry(&clock, &rules).pairs(), wanted);
+    }
+}

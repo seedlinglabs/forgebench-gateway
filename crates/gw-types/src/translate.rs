@@ -211,11 +211,15 @@ pub trait ReplyReader: Send {
 
 /// One step of a stream. Python's `feed` and `finish`.
 pub trait StreamStage: Send {
-    /// Append what may go on now. Appending nothing is normal.
+    /// Append what may go on now. Appending nothing is normal. After an error, `out` still holds
+    /// the good events before the bad one, and the client gets them.
     fn feed(&mut self, chunk: &[u8], out: &mut Vec<u8>) -> Result<(), GatewayError>;
     /// The body ended by itself. The proof is valid only after this returns `Ok`.
     fn finish(&mut self, out: &mut Vec<u8>) -> Result<Outcome, GatewayError>;
     /// The bytes that end a broken stream in this dialect. Never `[DONE]` or `message_stop`.
+    /// If it appends something, the response then ends properly. If not, the connection is cut.
+    /// A lost provider connection arrives as [`ErrorKind::Transport`](crate::ErrorKind::Transport),
+    /// a refusal by this or another stage as the error that `feed` or `finish` returned.
     fn failure(&mut self, error: &GatewayError, out: &mut Vec<u8>);
 }
 

@@ -13,9 +13,8 @@
 //! Creating a stored response is the exception: its handle becomes active in the settling
 //! transaction. It uses `SqliteBudget::settle_operation` and never comes here.
 
-use crate::stores::{Ledger, SettleFailure};
 use crate::tasks::{Log, Tasks};
-use gw_types::{Hold, StoreError, Units};
+use gw_types::{BudgetStore, Hold, SettleFailure, StoreError, Units};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use tokio::sync::Notify;
@@ -82,7 +81,7 @@ pub(crate) fn reconcile(log: &Log, hold: &Hold, actual: Units, why: &str) {
 pub(crate) async fn settle(
     tasks: &Tasks,
     log: &Log,
-    store: Arc<dyn Ledger>,
+    store: Arc<dyn BudgetStore>,
     hold: Hold,
     actual: Units,
 ) -> Result<bool, StoreError> {
@@ -105,7 +104,7 @@ pub(crate) async fn settle(
     }
 }
 
-async fn repeat(tasks: Tasks, store: Arc<dyn Ledger>, hold: Hold, settling: Arc<Settling>) {
+async fn repeat(tasks: Tasks, store: Arc<dyn BudgetStore>, hold: Hold, settling: Arc<Settling>) {
     let actual = settling.actual;
     let attempts = async {
         let (mut wait, longest) = RETRY;

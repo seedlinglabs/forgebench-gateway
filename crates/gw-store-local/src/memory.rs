@@ -327,6 +327,15 @@ impl Drop for MemoryHold<'_> {
 }
 
 impl MinuteStore for MemoryMinutes {
+    fn charge<'a>(
+        &'a self,
+        client: &'a str,
+        alias: &'a str,
+        tokens: u64,
+    ) -> BoxFuture<'a, Result<MinuteAnswer, StoreError>> {
+        Box::pin(std::future::ready(MemoryMinutes::charge(self, client, alias, tokens)))
+    }
+
     fn hold<'a>(
         &'a self,
         client: &'a str,

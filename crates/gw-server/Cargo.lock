@@ -276,7 +276,6 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "gw-policy-rules",
- "gw-prov-responses",
  "gw-prov-units",
  "gw-store-local",
  "gw-store-sqlite",
@@ -397,7 +396,6 @@ name = "gw-prov-cloud"
 version = "0.1.0"
 dependencies = [
  "bytes",
- "crc32fast",
  "gw-size",
  "gw-types",
  "gw-wire",
@@ -584,6 +582,7 @@ name = "gw-types"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "gw-json",
  "simdutf8",
  "tokio",
 ]

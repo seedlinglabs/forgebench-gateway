@@ -45,7 +45,7 @@ fn act(stream: bool) -> Act {
     if stream { Act::events(&EVENTS, Last::Clean) } else { Act::json(200, REPLY) }
 }
 
-fn world(act: Act, ledger: Option<Arc<dyn Ledger>>) -> World {
+fn world(act: Act, ledger: Option<Arc<dyn BudgetStore>>) -> World {
     let model = Model::new(NOW, Hooks::default());
     let provider = Provider::new(vec![act], Hooks::default());
     let stores = Counted::new(Hooks::default());

@@ -1,0 +1,73 @@
+[package]
+name = "gw-server"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.93"
+description = "The native ForgeBench gateway: routes, authentication, request checks and dispatch"
+license = "LicenseRef-Proprietary"
+publish = false
+
+[features]
+# `forgebench-gateway lab CONFIG.json`: every provider is one plain HTTP address. For the conformance
+# suite and benchmarks with synthetic keys only. Never in a release.
+lab = ["dep:rusqlite", "dep:serde", "dep:serde_json"]
+
+[dependencies]
+bytes = "1"
+gw-attempts = { path = "../gw-attempts" }
+gw-bridges = { path = "../gw-bridges" }
+gw-discovery = { path = "../gw-discovery" }
+gw-http-client = { path = "../gw-http-client" }
+gw-http-server = { path = "../gw-http-server" }
+gw-policy-config = { path = "../gw-policy-config" }
+gw-policy-rules = { path = "../gw-policy-rules" }
+gw-prov-claude-chat = { path = "../gw-prov-claude-chat" }
+gw-prov-cloud = { path = "../gw-prov-cloud" }
+gw-prov-gemini = { path = "../gw-prov-gemini" }
+gw-prov-media = { path = "../gw-prov-media" }
+gw-prov-messages = { path = "../gw-prov-messages" }
+gw-prov-openai = { path = "../gw-prov-openai" }
+gw-prov-responses = { path = "../gw-prov-responses" }
+gw-prov-units = { path = "../gw-prov-units" }
+gw-size = { path = "../gw-size" }
+gw-store-local = { path = "../gw-store-local" }
+gw-store-sqlite = { path = "../gw-store-sqlite" }
+gw-store-valkey-limits = { path = "../gw-store-valkey-limits" }
+gw-store-valkey-money = { path = "../gw-store-valkey-money" }
+gw-types = { path = "../gw-types" }
+memchr = "2"
+mimalloc = { version = "0.1", default-features = false }
+rusqlite = { version = "0.37", features = ["bundled"], optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", optional = true }
+sha2 = "0.10"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+
+[dev-dependencies]
+gw-golden = { path = "../gw-golden" }
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+tokio = { version = "1", features = ["io-util", "test-util"] }
+
+[[bin]]
+name = "forgebench-gateway"
+path = "src/main.rs"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+panic = "unwind"
+
+[profile.test]
+opt-level = 1
+
+[lints.rust]
+missing_docs = "warn"
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+
+[workspace]

@@ -138,6 +138,15 @@ impl MinuteStore for SqliteMinutes {
         Box::pin(self.reserve(client, alias, tokens, true))
     }
 
+    fn charge<'a>(
+        &'a self,
+        client: &'a str,
+        alias: &'a str,
+        tokens: u64,
+    ) -> BoxFuture<'a, Result<MinuteAnswer, StoreError>> {
+        Box::pin(SqliteMinutes::charge(self, client, alias, tokens))
+    }
+
     /// A failed or abandoned commit also removes the row, because the call won't be sent.
     fn commit<'a>(&'a self, receipt: &'a MinuteReceipt) -> BoxFuture<'a, Result<(), StoreError>> {
         let id = receipt.0.clone();

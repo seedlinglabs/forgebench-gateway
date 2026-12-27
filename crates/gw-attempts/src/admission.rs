@@ -2,13 +2,12 @@
 
 use crate::late;
 use crate::proof::{outcome_of_abandoned, settled_outcome};
-use crate::stores::{Ledger, MinuteLimits};
 use crate::tasks::{Log, Tasks};
 use gw_store_local::{RateHeaders, actual_tokens, rate_tokens};
 use gw_types::{
-    Admission, AttemptCx, BoxFuture, Call, Caller, Cap, Charge, ErrorKind, GatewayError, Hold,
-    MinuteAnswer, MinuteReceipt, Outcome, Price, Proof, Receipt, Reservation, Settlement,
-    StoreError, UnitKind, Units,
+    Admission, AttemptCx, BoxFuture, BudgetStore, Call, Caller, Cap, Charge, ErrorKind,
+    GatewayError, Hold, MinuteAnswer, MinuteReceipt, MinuteStore, Outcome, Price, Proof, Receipt,
+    Reservation, Settlement, StoreError, UnitKind, Units,
 };
 use std::collections::HashMap;
 use std::fmt;
@@ -37,10 +36,10 @@ pub enum Unsettled {
 #[derive(Clone)]
 pub struct Budget {
     /// The exact store.
-    pub store: Arc<dyn Ledger>,
+    pub store: Arc<dyn BudgetStore>,
     /// Another view of the same ledger for buffered text and embeddings, for
     /// `ValkeyBudgets::buffered`. A hold is settled in the view that reserved it.
-    pub buffered: Option<Arc<dyn Ledger>>,
+    pub buffered: Option<Arc<dyn BudgetStore>>,
     /// Caps by client ID. A client without an entry is refused.
     pub caps: HashMap<String, Arc<[Cap]>>,
     /// Prices of the policy.
@@ -98,7 +97,7 @@ pub type OnSettled = Arc<dyn Fn(&Call, &Outcome, Option<Units>) + Send + Sync>;
 
 pub(crate) struct Shared {
     pub on_settled: Option<OnSettled>,
-    pub minutes: Option<Arc<dyn MinuteLimits>>,
+    pub minutes: Option<Arc<dyn MinuteStore>>,
     pub budget: Option<Budget>,
     pub counters: Counters,
     pub tasks: Tasks,
@@ -144,7 +143,7 @@ fn settlement_failed(message: &str) -> GatewayError {
 
 impl Admitter {
     pub(crate) fn new(
-        minutes: Option<Arc<dyn MinuteLimits>>,
+        minutes: Option<Arc<dyn MinuteStore>>,
         budget: Option<Budget>,
         tasks: Tasks,
         log: Log,
@@ -311,7 +310,7 @@ impl Shared {
 
 /// One hold in one ledger. It can only be settled by giving it up.
 struct Money {
-    store: Arc<dyn Ledger>,
+    store: Arc<dyn BudgetStore>,
     hold: Hold,
 }
 

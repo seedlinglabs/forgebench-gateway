@@ -253,7 +253,7 @@ impl<T: ?Sized> Troubled<T> {
         *self.now.lock().unwrap() == Some(name)
     }
 }
-impl BudgetStore for Troubled<dyn Ledger> {
+impl BudgetStore for Troubled<dyn BudgetStore> {
     fn new_attempt(&self) -> AttemptId {
         self.inner.new_attempt()
     }
@@ -302,8 +302,6 @@ impl BudgetStore for Troubled<dyn Ledger> {
     fn close(&self, limit: Duration) -> BoxFuture<'_, ()> {
         self.inner.close(limit)
     }
-}
-impl Ledger for Troubled<dyn Ledger> {
     fn leave_pending<'a>(&'a self, hold: &'a Hold) -> BoxFuture<'a, Result<(), StoreError>> {
         self.inner.leave_pending(hold)
     }
@@ -339,15 +337,13 @@ impl MinuteStore for Troubled<SqliteMinutes> {
         }
         self.inner.settle(receipt, actual)
     }
-}
-impl MinuteLimits for Troubled<SqliteMinutes> {
     fn charge<'a>(
         &'a self,
         client: &'a str,
         alias: &'a str,
         tokens: u64,
     ) -> BoxFuture<'a, Result<MinuteAnswer, StoreError>> {
-        MinuteLimits::charge(&*self.inner, client, alias, tokens)
+        MinuteStore::charge(&*self.inner, client, alias, tokens)
     }
 }
 impl ReplayStore for Troubled<SqliteReplay> {
@@ -493,7 +489,12 @@ fn python(store: &str, url: Option<&str>, all: &[Scenario]) -> Vec<Result_> {
     serde_json::from_slice(&done.stdout).unwrap()
 }
 
-async fn native(all: &[Scenario], store: Arc<dyn Ledger>, rows: Rows, root: &Path) -> Vec<Result_> {
+async fn native(
+    all: &[Scenario],
+    store: Arc<dyn BudgetStore>,
+    rows: Rows,
+    root: &Path,
+) -> Vec<Result_> {
     let now = Arc::new(Mutex::new(None));
     let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
     let bounds = Bounds { rpm: Some(1_000_000), tpm: Some(1_000_000_000_000) };
@@ -508,7 +509,7 @@ async fn native(all: &[Scenario], store: Arc<dyn Ledger>, rows: Rows, root: &Pat
             .unwrap();
     let minutes = Arc::new(Troubled { now: now.clone(), inner: Arc::new(minutes) });
     let replay = Arc::new(Troubled { now: now.clone(), inner: Arc::new(replay) });
-    let store: Arc<dyn Ledger> = Arc::new(Troubled { now: now.clone(), inner: store });
+    let store: Arc<dyn BudgetStore> = Arc::new(Troubled { now: now.clone(), inner: store });
     let caps: Arc<[Cap]> = Arc::new([Cap {
         scope: "client:a".into(),
         daily: Some(Units(1_000_000_000_000)),

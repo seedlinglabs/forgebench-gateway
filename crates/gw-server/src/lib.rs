@@ -1,0 +1,30 @@
+//! The native gateway: which request goes where, who may send it, and in which order it is checked.
+//!
+//! [`App`] is the application behind [`gw_http_server::Server`]. [`build`] makes one from a loaded
+//! configuration. [`owner`] lists what this process serves itself; everything else goes whole to the
+//! Python gateway, if one is attached.
+//!
+//! The order of checks is a contract: it decides which of two errors a client sees and what is
+//! charged. It is written down once, in [`App`]'s pipeline, and `tests/order.rs` compares it with
+//! Python.
+
+#![forbid(unsafe_code)]
+
+mod answers;
+mod app;
+mod auth;
+mod build;
+mod checks;
+#[cfg(feature = "lab")]
+pub mod lab;
+pub mod owner;
+mod reroute;
+pub mod serve;
+mod shape;
+mod translators;
+mod valkey;
+mod watched;
+
+pub use app::App;
+pub use build::{Extras, build};
+pub use reroute::Reroute;

@@ -10,7 +10,9 @@ use crate::ledger::{
     record_request, reserve_group, settle_group,
 };
 use crate::text::uuid4_hex;
-use gw_types::{AttemptId, Balance, BoxFuture, BudgetStore, Cap, Hold, StoreError, Units};
+use gw_types::{
+    AttemptId, Balance, BoxFuture, BudgetStore, Cap, Hold, SettleFailure, StoreError, Units,
+};
 use rusqlite::{Connection, ErrorCode};
 use std::collections::VecDeque;
 use std::fs::{File, TryLockError};
@@ -278,6 +280,20 @@ impl BudgetStore for SqliteBudget {
         actual: Units,
     ) -> BoxFuture<'a, Result<(), StoreError>> {
         Box::pin(async move { Ok(self.try_settle(hold, actual).await?) })
+    }
+
+    /// Here `Unavailable` can also mean that a cap changed. Repeating the call then can't help.
+    fn try_settle<'a>(
+        &'a self,
+        hold: &'a Hold,
+        actual: Units,
+    ) -> BoxFuture<'a, Result<(), SettleFailure>> {
+        Box::pin(async move {
+            SqliteBudget::try_settle(self, hold, actual).await.map_err(|error| match error {
+                SettleError::Refused(error) => SettleFailure::Refused(error),
+                SettleError::Busy | SettleError::Unknown => SettleFailure::Retry,
+            })
+        })
     }
 
     fn note_request<'a>(

@@ -8,7 +8,6 @@ use crate::proof::{
     complete_if_billed, counted_tokens, outcome_of_error, proof_of_broken_contract, replica_failed,
 };
 use crate::reply::{Keep, Page, Raw, Shape, cost_header, unpriced};
-use crate::stores::MinuteLimits;
 use crate::tasks::{Log, Tasks};
 use crate::watch::Watched;
 use bytes::Bytes;
@@ -16,9 +15,9 @@ use gw_policy_rules::{DeploymentGroup, Lease, PoolRefusal};
 use gw_store_local::{RateHeaders, rate_tokens};
 use gw_types::{
     ApiRequest, AttemptCx, Body, BoxFuture, Caller, ClaimAnswer, ClaimEnd, Clock, Dialect,
-    ErrorKind, GatewayError, Operation, Outbound, Outcome, Prepared, Proof, ProviderBody,
-    ProviderClient, ProviderReply, Registry, ReplayStore, ReplyHead, ResponseWriter, Sent,
-    SlotStore, State, StoreError, StoredReply, Target, Translator,
+    ErrorKind, GatewayError, MinuteStore, Operation, Outbound, Outcome, Prepared, Proof,
+    ProviderBody, ProviderClient, ProviderReply, Registry, ReplayStore, ReplyHead, ResponseWriter,
+    Sent, SlotStore, State, StoreError, StoredReply, Target, Translator,
 };
 use std::sync::Arc;
 use std::time::Duration;
@@ -55,7 +54,7 @@ pub struct Parts {
     /// Sends requests.
     pub client: Arc<dyn ProviderClient>,
     /// Minute limits.
-    pub minutes: Option<Arc<dyn MinuteLimits>>,
+    pub minutes: Option<Arc<dyn MinuteStore>>,
     /// Spending limits.
     pub budget: Option<Budget>,
     /// Concurrency limits.

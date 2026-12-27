@@ -1,0 +1,499 @@
+//! From a loaded configuration to a running application: opens the stores and joins the parts.
+
+use crate::app::{App, Shared};
+use crate::auth::Keys;
+use crate::owner::Ownership;
+use crate::translators::{Rules, registry};
+use crate::valkey;
+use gw_attempts::{Attempts, Budget, Log, OnSettled, Parts, Settings, Unsettled};
+use gw_discovery::{Discovery, Metrics, MetricsAccess};
+use gw_http_client::{Client, Options, Proxies, Trust};
+use gw_http_server::Bridge;
+use gw_policy_config::{
+    BudgetConfig, BudgetLocation, Config, KeySource, MinuteConfig, MinuteLocation, PoolConfig,
+    ReplayConfig, Route, SlotLocation, messages,
+};
+use gw_policy_rules as rules;
+use gw_store_local as local;
+use gw_store_sqlite as sqlite;
+use gw_store_valkey_limits as limits;
+use gw_store_valkey_money as money;
+use gw_types::{
+    BudgetStore, Cap, Clock, ConfigError, KeyStore, MinuteStore, ProviderClient, ReplayStore,
+    SlotStore, SystemClock, Target,
+};
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+/// What the configuration doesn't say. `Extras::default()` is right for a normal start.
+pub struct Extras {
+    /// The Python gateway's private socket, if one serves what this build doesn't.
+    pub python: Option<PathBuf>,
+    /// Longest request body in bytes. More is a 413.
+    pub max_body: u64,
+    /// Where lines for the operator go.
+    pub log: Log,
+    /// The clock of every rule that needs one, except in durable stores.
+    pub clock: Arc<dyn Clock>,
+    /// Sends the provider requests instead of the real client. For tests and lab builds.
+    pub client: Option<Arc<dyn ProviderClient>>,
+    /// Supplies the keys if the policy says `"key_source": "external"`.
+    pub keys: Option<Arc<dyn KeyStore>>,
+    /// Told about every settlement. For tests.
+    pub on_settled: Option<OnSettled>,
+    /// Another ledger. For tests.
+    pub budget: Option<Budget>,
+}
+
+/// 64 MiB, so that several inline images fit.
+pub const MAX_BODY: u64 = 64 << 20;
+
+impl Default for Extras {
+    fn default() -> Self {
+        Self {
+            python: None,
+            max_body: MAX_BODY,
+            log: Arc::new(|line| eprintln!("{line}")),
+            clock: Arc::new(SystemClock::new()),
+            client: None,
+            keys: None,
+            on_settled: None,
+            budget: None,
+        }
+    }
+}
+
+fn refuse<T>(text: &str) -> Result<T, ConfigError> {
+    Err(ConfigError(text.to_owned()))
+}
+
+fn text(error: limits::ConfigError) -> ConfigError {
+    ConfigError(error.0.to_owned())
+}
+
+/// Open everything that `config` names. Call it inside the runtime that will serve.
+///
+/// # Errors
+/// A store that can't be opened, or a setting that this build can't honour. The text names the
+/// setting and never its value.
+pub fn build(config: Config, extras: Extras) -> Result<App, ConfigError> {
+    let Extras { python, max_body, log, clock, client, keys, on_settled, budget } = extras;
+    let bridge = match python {
+        Some(socket) => {
+            let bridge = Bridge::new(socket, Some(max_body));
+            Some(bridge.map_err(|error| ConfigError(error.to_string()))?)
+        }
+        None => None,
+    };
+    let owner = Ownership::new(&config, bridge.is_some());
+    let keys = match &config.auth.source {
+        KeySource::SharedToken(token) => Keys::Shared(token.clone()),
+        KeySource::Sqlite(path) => {
+            let store = sqlite::SqliteKeys::open(path, false)
+                .map_err(|_| ConfigError(messages::KEY_DB.to_owned()))?;
+            Keys::Registry { store: Arc::new(store), reserved: config.auth.reserved.clone() }
+        }
+        KeySource::External => match keys {
+            Some(store) => Keys::Registry { store, reserved: config.auth.reserved.clone() },
+            None => return refuse("key_source external needs a program that supplies the keys"),
+        },
+    };
+    let valkey = match &config.valkey {
+        Some(address) => {
+            let client = money::Client::new(valkey::endpoint(address));
+            Some(Arc::new(client.map_err(|error| ConfigError(error.to_string()))?))
+        }
+        None => None,
+    };
+    // Python opens the databases in this order too. The minute store goes last, because it can
+    // create its file.
+    let budget = match (&config.budget, budget) {
+        (_, Some(given)) => Some(given),
+        (Some(budget), None) => Some(open_budget(budget, valkey.as_ref(), &log)?),
+        (None, None) => None,
+    };
+    let slots = open_slots(&config, valkey.as_ref(), &log)?;
+    let replay = open_replay(&config, valkey.as_ref(), &clock, &log)?;
+    let minutes = open_minutes(&config, valkey.as_ref(), &clock, &log)?;
+
+    let metered = budget.is_some() || minutes.is_some();
+    let (pools, limited) = open_pools(&config, &clock)?;
+    let rules = Rules {
+        metered,
+        limited: Arc::new(limited),
+        max_audio_seconds: config
+            .process
+            .voice_max_audio_seconds
+            .map_or(gw_size::DEFAULT_MAX_AUDIO_SECONDS, |n| u64::try_from(n).unwrap_or(0)),
+    };
+    let counter = match &config.process.tokenizer_dir {
+        Some(directory) => Some(Arc::new(
+            gw_size::TokenCounter::load(directory)
+                .map_err(|error| ConfigError(error.to_string()))?,
+        )),
+        None => None,
+    };
+    let client = match client {
+        Some(client) => client,
+        None => Arc::new(open_client(&config)?),
+    };
+    let settings = Settings {
+        max_attempts: config.process.max_attempts,
+        stream_idle: config.process.stream_idle_timeout,
+        cost_header: config
+            .budget
+            .as_ref()
+            .filter(|budget| budget.response_cost_header)
+            .and_then(|budget| budget.units_per_usd),
+        max_reply: usize::MAX,
+        clock: clock.clone(),
+        retry_delay: gw_http_client::retry_delay,
+        log: log.clone(),
+        on_settled,
+    };
+    let ledger = budget.as_ref().map(|budget| budget.store.clone());
+    let parts = Parts {
+        registry: Arc::new(registry(&clock, &rules)),
+        client,
+        minutes: minutes.clone(),
+        budget,
+        slots: slots.clone(),
+        replay: replay.clone(),
+    };
+    let metrics = config
+        .process
+        .metrics_token
+        .as_ref()
+        .map(|token| (Arc::new(Metrics::new(clock.clone())), MetricsAccess::new(token)));
+    if owner.attached() {
+        if let Some(reason) = owner.whole() {
+            log(&format!("Python serves every request, because of {reason}"));
+        }
+    } else {
+        for line in unserved(&config) {
+            log(line);
+        }
+    }
+    let targets = config
+        .routes
+        .iter()
+        .map(|(alias, route)| {
+            let targets: Arc<[Target]> = match route {
+                Route::Single(target) => Arc::new([target.clone()]),
+                Route::Pool(pool) => pool.deployments.iter().map(|d| d.target.clone()).collect(),
+            };
+            (alias.clone(), targets)
+        })
+        .collect();
+    let limited_clients = config.budget.is_some()
+        || config.limits.minutes.is_some()
+        || config.limits.concurrency.as_ref().is_some_and(|c| c.clients.is_some());
+    Ok(App(Arc::new(Shared {
+        attempts: Attempts::new(settings, parts),
+        discovery: Discovery::new(&config),
+        keys,
+        bridge,
+        owner,
+        slots,
+        minutes,
+        ledger,
+        valkey,
+        replays: replay.is_some(),
+        pools,
+        targets,
+        counter,
+        metrics,
+        clock,
+        max_body,
+        limited_clients,
+        max_upload: config
+            .process
+            .voice_max_upload_bytes
+            .map_or(26_214_400, |n| usize::try_from(n).unwrap_or(0)),
+        config,
+    })))
+}
+
+/// Settings that only Python can honour, when there is no Python.
+fn unserved(config: &Config) -> Vec<&'static str> {
+    let mut lines = Vec::new();
+    let managed = &config.managed;
+    if managed.stored.is_some() {
+        lines.push("stored_responses is not served by this build. Its routes answer 503.");
+    }
+    if managed.batches.is_some() || managed.shared_batches.is_some() {
+        lines.push("Files and batches are not served by this build. Their routes answer 503.");
+    }
+    if config.caches.chat.is_some() || config.caches.embedding.is_some() {
+        lines.push("chat_cache and embedding_cache have no effect in this build.");
+    }
+    lines
+}
+
+fn open_client(config: &Config) -> Result<Client, ConfigError> {
+    let process = &config.process;
+    let path = |path: &Option<PathBuf>| path.as_ref().map(|p| p.to_string_lossy().into_owned());
+    let (file, directory) = (path(&process.tls_cert_file), path(&process.tls_cert_dir));
+    let trust = Trust::from_settings(file.as_deref(), directory.as_deref())?;
+    let proxies = &process.proxies;
+    let secret = |value: &Option<gw_types::Secret>| value.as_ref().map(|v| v.expose().to_owned());
+    // Lowercase names win over uppercase ones, and the loader has already chosen.
+    let vars = [
+        ("http_proxy", secret(&proxies.http)),
+        ("https_proxy", secret(&proxies.https)),
+        ("all_proxy", secret(&proxies.all)),
+        ("no_proxy", proxies.no_proxy.clone()),
+    ];
+    let vars = vars.into_iter().filter_map(|(name, value)| Some((name.to_owned(), value?)));
+    Client::new(Options { proxies: Proxies::from_env(vars)?, ..Options::new(trust) })
+}
+
+fn book(budget: &BudgetConfig) -> rules::PriceBook {
+    let text = budget.text_prices.iter().map(|(key, price)| {
+        let rates = rules::TextRates {
+            input_per_token: price.input.0,
+            output_per_token: price.output.0,
+            reserve_max_output: price.reserve_max_output,
+        };
+        (key.clone(), rules::TextPrice::Flat(rates))
+    });
+    let each = |prices: &BTreeMap<(String, String), gw_types::Units>| -> Vec<_> {
+        prices.iter().map(|(key, price)| (key.clone(), price.0)).collect()
+    };
+    let embeddings = each(&budget.embedding_prices).into_iter();
+    let speech = each(&budget.speech_prices).into_iter();
+    rules::PriceBook {
+        text: text.collect(),
+        embeddings: embeddings.map(|(key, n)| (key, rules::EmbeddingPrice(n))).collect(),
+        speech: speech.map(|(key, n)| (key, rules::SpeechPrice(n))).collect(),
+    }
+}
+
+/// The caps of each client that may spend, its own before its team's.
+fn caps(budget: &BudgetConfig) -> HashMap<String, Arc<[Cap]>> {
+    let cap = |scope: String, caps: &gw_policy_config::Caps| Cap {
+        scope,
+        daily: caps.daily,
+        monthly: caps.monthly,
+    };
+    let mut all = HashMap::new();
+    for client in budget.accounts() {
+        let own = budget.clients.get(client).map(|caps| cap(format!("client:{client}"), caps));
+        let team = budget.membership.get(client).filter(|_| !budget.teams.is_empty());
+        let team = team.and_then(|team| Some(cap(format!("team:{team}"), budget.teams.get(team)?)));
+        all.insert(client.to_owned(), own.into_iter().chain(team).collect());
+    }
+    all
+}
+
+fn missing_valkey<T>() -> Result<T, ConfigError> {
+    refuse("Set FORGEBENCH_GATEWAY_VALKEY_URL for shared stores")
+}
+
+fn open_budget(
+    budget: &BudgetConfig,
+    valkey: Option<&Arc<money::Client>>,
+    log: &Log,
+) -> Result<Budget, ConfigError> {
+    let caps = caps(budget);
+    let mut early_notes = false;
+    let failed = || ConfigError(messages::BUDGET_DB.to_owned());
+    let (store, buffered): (Arc<dyn BudgetStore>, Option<Arc<dyn BudgetStore>>) = match &budget
+        .store
+    {
+        BudgetLocation::Sqlite { path, ledger_id } => {
+            let id = sqlite::prepare_budget_db(path, ledger_id.as_deref()).map_err(|_| failed())?;
+            (Arc::new(sqlite::SqliteBudget::new(path, &id).map_err(|_| failed())?), None)
+        }
+        BudgetLocation::Valkey { namespace, stream_request_ids, allowances } => {
+            early_notes = *stream_request_ids;
+            let Some(client) = valkey else { return missing_valkey() };
+            let lines = log.clone();
+            let options = money::Options {
+                allowances: *allowances,
+                log: Arc::new(move |level, line| lines(&format!("{level:?}: {line}"))),
+                ..money::Options::default()
+            };
+            let store = money::ValkeyBudgets::new(client.clone(), namespace, options);
+            for caps in caps.values() {
+                store.prepare(caps).map_err(|error| ConfigError(error.to_string()))?;
+            }
+            let buffered: Option<Arc<dyn BudgetStore>> =
+                if *allowances { Some(Arc::new(store.buffered())) } else { None };
+            (Arc::new(store), buffered)
+        }
+    };
+    Ok(Budget {
+        store,
+        buffered,
+        caps,
+        price: Arc::new(book(budget)),
+        unsettled: Unsettled::default(),
+        early_notes,
+    })
+}
+
+fn open_slots(
+    config: &Config,
+    valkey: Option<&Arc<money::Client>>,
+    log: &Log,
+) -> Result<Option<Arc<dyn SlotStore>>, ConfigError> {
+    let Some(wanted) = &config.limits.concurrency else { return Ok(None) };
+    let slots = limits::SlotConfig {
+        clients: wanted.clients.clone(),
+        teams: wanted.teams.clone(),
+        membership: wanted.membership.clone(),
+    };
+    if let SlotLocation::Directory(path) = &wanted.store {
+        let (clients, teams) = (wanted.clients.as_ref(), wanted.teams.as_ref());
+        let found = local::SlotDirectory::read(path, clients, teams, &wanted.membership)?;
+        log(found.notice());
+    }
+    Ok(Some(match &wanted.store {
+        SlotLocation::Memory | SlotLocation::Directory(_) => {
+            Arc::new(valkey::Slots(limits::MemorySlots::new(slots).map_err(text)?))
+        }
+        SlotLocation::Valkey { namespace } => {
+            let Some(client) = valkey else { return missing_valkey() };
+            let scripts = Arc::new(valkey::Shared::new(client.clone()));
+            let store = limits::ValkeySlots::new(scripts, namespace, slots).map_err(text)?;
+            Arc::new(valkey::Slots(store))
+        }
+    }))
+}
+
+fn report(log: &Log) -> local::Report {
+    let log = log.clone();
+    Arc::new(move |line| log(line))
+}
+
+fn open_replay(
+    config: &Config,
+    valkey: Option<&Arc<money::Client>>,
+    clock: &Arc<dyn Clock>,
+    log: &Log,
+) -> Result<Option<Arc<dyn ReplayStore>>, ConfigError> {
+    Ok(Some(match &config.limits.replay {
+        None => return Ok(None),
+        Some(ReplayConfig::Sqlite(path)) => Arc::new(local::SqliteReplay::new(
+            path,
+            local::ReplayCapacity::default(),
+            clock.clone(),
+            report(log),
+        )?),
+        Some(ReplayConfig::Valkey { namespace, max_entries, max_replay_bytes }) => {
+            let Some(client) = valkey else { return missing_valkey() };
+            let scripts = Arc::new(valkey::Shared::new(client.clone()));
+            let entries = u32::try_from(*max_entries).or_else(|_| {
+                refuse("Use an integer below 2^32 for valkey_idempotency_max_entries")
+            })?;
+            let store = limits::ValkeyReplay::new(scripts, namespace, entries, *max_replay_bytes);
+            Arc::new(valkey::Replay(store.map_err(text)?))
+        }
+    }))
+}
+
+fn open_minutes(
+    config: &Config,
+    valkey: Option<&Arc<money::Client>>,
+    clock: &Arc<dyn Clock>,
+    log: &Log,
+) -> Result<Option<Arc<dyn MinuteStore>>, ConfigError> {
+    if let Some(bounds) = config.limits.gateway {
+        return Ok(Some(Arc::new(local::MemoryMinutes::app(bounds, clock.clone())?)));
+    }
+    let Some(wanted) = &config.limits.minutes else { return Ok(None) };
+    let MinuteConfig { clients, client_models, teams, team_models, membership, store } = wanted;
+    let windows = || local::MinuteLimits {
+        clients: clients.clone(),
+        client_models: client_models.clone(),
+        teams: teams.clone(),
+        team_models: team_models.clone(),
+        membership: membership.clone(),
+    };
+    Ok(Some(match store {
+        MinuteLocation::Memory => {
+            Arc::new(local::MemoryMinutes::clients(&windows(), clock.clone())?)
+        }
+        MinuteLocation::Sqlite(path) => {
+            Arc::new(local::SqliteMinutes::open(path, &windows(), clock.clone(), report(log))?)
+        }
+        MinuteLocation::Valkey { namespace } => {
+            let Some(client) = valkey else { return missing_valkey() };
+            let scripts = Arc::new(valkey::Shared::new(client.clone()));
+            let one = |all: &BTreeMap<String, gw_types::Bounds>| {
+                all.iter().map(|(id, b)| (id.clone(), valkey::bounds(b))).collect()
+            };
+            let pair = |all: &BTreeMap<(String, String), gw_types::Bounds>| {
+                all.iter().map(|(id, b)| (id.clone(), valkey::bounds(b))).collect()
+            };
+            let limits = limits::MinuteConfig {
+                clients: clients.as_ref().map(one),
+                client_models: pair(client_models),
+                teams: teams.as_ref().map(one).unwrap_or_default(),
+                team_models: pair(team_models),
+                membership: membership.clone(),
+            };
+            let store = limits::ValkeyMinutes::new(scripts, namespace, limits).map_err(text)?;
+            Arc::new(valkey::Minutes(store))
+        }
+    }))
+}
+
+type Pools = (HashMap<String, Vec<Arc<rules::DeploymentGroup>>>, std::collections::HashSet<String>);
+
+/// The groups of every pool, and the aliases whose pools need token counts.
+fn open_pools(config: &Config, clock: &Arc<dyn Clock>) -> Result<Pools, ConfigError> {
+    let random: Arc<dyn rules::RandomSource> = Arc::new(rules::SystemRandom::default());
+    let (mut pools, mut limited) = (HashMap::new(), std::collections::HashSet::new());
+    for (alias, route) in &config.routes {
+        let Route::Pool(pool) = route else { continue };
+        let groups = pool_rules(pool).bind(clock, &random)?;
+        if groups.iter().any(|group| group.pool.tpm_limited() || group.pool.input_limited()) {
+            limited.insert(alias.clone());
+        }
+        pools.insert(alias.clone(), groups.into_iter().map(Arc::new).collect());
+    }
+    Ok((pools, limited))
+}
+
+fn pool_rules(pool: &PoolConfig) -> rules::PoolConfig {
+    use gw_policy_config::Strategy;
+    rules::PoolConfig {
+        strategy: match pool.strategy {
+            Strategy::RoundRobin => rules::Strategy::RoundRobin,
+            Strategy::LeastBusy => rules::Strategy::LeastBusy,
+            Strategy::LatencyBased => rules::Strategy::LatencyBased,
+            Strategy::UsageBased => rules::Strategy::UsageBased,
+            Strategy::SimpleShuffle => rules::Strategy::SimpleShuffle,
+        },
+        cooldown_seconds: pool.cooldown_seconds,
+        allowed_fails: pool.allowed_fails,
+        retry_on_429: pool.retry_on_429,
+        replicas: pool
+            .deployments
+            .iter()
+            .map(|entry| rules::Replica {
+                weight: entry.weight,
+                max_parallel_requests: entry.max_parallel_requests,
+                rpm: entry.bounds.rpm,
+                tpm: entry.bounds.tpm,
+                max_input_tokens: entry.max_input_tokens,
+                order: entry.order,
+                routing_tag: entry.routing_tag.clone(),
+            })
+            .collect(),
+    }
+}
+
+/// Balances of one client's own caps.
+pub(crate) async fn balances(
+    budget: &BudgetConfig,
+    ledger: &dyn BudgetStore,
+    client: &str,
+) -> Result<Vec<(&'static str, gw_types::Balance)>, gw_types::StoreError> {
+    let Some(caps) = budget.clients.get(client) else { return Ok(Vec::new()) };
+    let own = Cap { scope: format!("client:{client}"), daily: caps.daily, monthly: caps.monthly };
+    ledger.balances(&[own]).await
+}

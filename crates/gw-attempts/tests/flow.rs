@@ -296,8 +296,6 @@ impl MinuteStore for Minutes {
     ) -> BoxFuture<'a, Result<(), StoreError>> {
         self.note(format!("settle {actual}"), Ok(()))
     }
-}
-impl MinuteLimits for Minutes {
     fn charge<'a>(
         &'a self,
         _: &'a str,
@@ -586,8 +584,6 @@ fn the_buffered_view_serves_buffered_text_only() {
         fn close(&self, limit: Duration) -> BoxFuture<'_, ()> {
             self.0.close(limit)
         }
-    }
-    impl Ledger for View {
         fn leave_pending<'a>(&'a self, _: &'a Hold) -> BoxFuture<'a, Result<(), StoreError>> {
             self.1.fetch_add(100, SeqCst);
             Box::pin(async { Ok(()) })

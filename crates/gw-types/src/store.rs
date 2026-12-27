@@ -77,6 +77,16 @@ pub struct Balance {
     pub remaining: i128,
 }
 
+/// Why a settlement has no result. Unlike [`StoreError`], it says whether to try again.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum SettleFailure {
+    /// Unavailable or busy. The hold is still there, or this very settlement was already
+    /// recorded. The same call can be repeated and can't charge twice.
+    Retry,
+    /// The ledger answered and contradicts the hold. Repeating the call can't help.
+    Refused(StoreError),
+}
+
 /// Durable spending limits.
 pub trait BudgetStore: Send + Sync {
     /// A fresh ID for one send.
@@ -86,6 +96,25 @@ pub trait BudgetStore: Send + Sync {
     /// Replace the hold with the actual amount.
     fn settle<'a>(&'a self, hold: &'a Hold, actual: Units)
     -> BoxFuture<'a, Result<(), StoreError>>;
+    /// [`settle`](Self::settle), with an error that says whether to try again. Override it in a
+    /// store whose [`StoreError::Unavailable`] can also be a contradiction.
+    fn try_settle<'a>(
+        &'a self,
+        hold: &'a Hold,
+        actual: Units,
+    ) -> BoxFuture<'a, Result<(), SettleFailure>> {
+        Box::pin(async move {
+            self.settle(hold, actual).await.map_err(|error| match error {
+                StoreError::Unavailable => SettleFailure::Retry,
+                error => SettleFailure::Refused(error),
+            })
+        })
+    }
+    /// The usage is unknown and this gateway won't settle the hold. Never changes a balance.
+    /// [`note_request`](Self::note_request) includes it: call one or the other.
+    fn leave_pending<'a>(&'a self, _hold: &'a Hold) -> BoxFuture<'a, Result<(), StoreError>> {
+        Box::pin(std::future::ready(Ok(())))
+    }
     /// Keep the provider's request ID beside a hold. Best effort. Never changes a balance.
     fn note_request<'a>(
         &'a self,
@@ -154,7 +183,25 @@ pub trait MinuteStore: Send + Sync {
         alias: &'a str,
         tokens: u64,
     ) -> BoxFuture<'a, Result<MinuteAnswer, StoreError>>;
-    /// The budget accepted the call. The hold becomes a charge.
+    /// Hold and commit at once, for a call that no budget has to accept. As from
+    /// [`hold`](Self::hold), [`StoreError::Missing`] means that this caller has no limit at all,
+    /// which is a 403. Stores should override this with a single write.
+    fn charge<'a>(
+        &'a self,
+        client: &'a str,
+        alias: &'a str,
+        tokens: u64,
+    ) -> BoxFuture<'a, Result<MinuteAnswer, StoreError>> {
+        Box::pin(async move {
+            let answer = self.hold(client, alias, tokens).await?;
+            if let MinuteAnswer::Held { receipt: Some(receipt), .. } = &answer {
+                self.commit(receipt).await.map_err(|_| StoreError::Unavailable)?;
+            }
+            Ok(answer)
+        })
+    }
+    /// The budget accepted the call. The hold becomes a charge. [`StoreError::Missing`] is a
+    /// lost hold here, which is a 503.
     fn commit<'a>(&'a self, receipt: &'a MinuteReceipt) -> BoxFuture<'a, Result<(), StoreError>>;
     /// The budget refused the call. Give the hold back.
     fn release<'a>(&'a self, receipt: &'a MinuteReceipt) -> BoxFuture<'a, Result<(), StoreError>>;

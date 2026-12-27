@@ -19,7 +19,6 @@ mod late;
 mod live;
 mod proof;
 mod reply;
-mod stores;
 mod tasks;
 mod watch;
 
@@ -31,5 +30,4 @@ pub use gateway::{
 pub use hints::ClientHints;
 pub use proof::{outcome_of_abandoned, outcome_of_error};
 pub use reply::{Plain, Shape, fingerprint};
-pub use stores::{Ledger, MinuteLimits, SettleFailure};
 pub use tasks::Log;

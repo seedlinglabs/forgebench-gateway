@@ -269,3 +269,24 @@ async fn a_full_disk_loses_nothing() {
     assert_eq!(store.try_settle(&first, Units(1)).await, Ok(()));
     assert_eq!(pending(&store, &first).await, kept - 1);
 }
+
+/// Callers of the shared trait repeat a settlement for as long as it says `Retry`. A cap that
+/// changed under a hold never settles, so it has to say something else.
+#[tokio::test]
+async fn a_changed_cap_is_not_retried_through_the_trait() {
+    let dir = Dir::new();
+    let (store, _) = store(&dir);
+    let mut hold = hold(&store);
+    assert_eq!(store.reserve(&hold).await, Ok(true));
+    let mut caps = hold.caps.to_vec();
+    let cap = caps[0].daily.or(caps[0].monthly).unwrap();
+    if caps[0].daily.is_some() {
+        caps[0].daily = Some(Units(cap.0 + 1));
+    } else {
+        caps[0].monthly = Some(Units(cap.0 + 1));
+    }
+    hold.caps = caps.into();
+    let shared: &dyn BudgetStore = &*store;
+    let answer = shared.try_settle(&hold, Units(1)).await;
+    assert!(matches!(answer, Err(gw_types::SettleFailure::Refused(_))), "{answer:?}");
+}

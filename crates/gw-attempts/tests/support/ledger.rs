@@ -2,7 +2,6 @@
 //! the Python original can replay.
 
 use super::{Hooks, Point};
-use gw_attempts::Ledger;
 use gw_types::*;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering::SeqCst};
@@ -268,7 +267,6 @@ impl BudgetStore for Model {
         Box::pin(async {})
     }
 }
-impl Ledger for Model {}
 
 pub fn caps(client: &str, daily: u64) -> Arc<[Cap]> {
     let scope = format!("client:{client}");

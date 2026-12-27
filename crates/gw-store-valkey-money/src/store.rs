@@ -189,6 +189,10 @@ impl BudgetStore for ValkeyBudgets {
         })
     }
 
+    fn leave_pending<'a>(&'a self, hold: &'a Hold) -> BoxFuture<'a, Result<(), StoreError>> {
+        Box::pin(ValkeyBudgets::leave_pending(self, hold))
+    }
+
     fn note_request<'a>(&'a self, hold: &'a Hold, provider: &'a str, id: &'a str) -> BoxFuture<'a, ()> {
         Box::pin(async move {
             let (Ok(entry), Ok(attempt)) = (self.entry(&hold.caps), Self::attempt(hold)) else { return };
