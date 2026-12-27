@@ -28,7 +28,7 @@ from ..gateway_core.budget import current_settlement
 from ..gateway_core.errors import GatewayError, UnusableReply, transport_error_detail
 from ..gateway_core.results import GatewayCompletion, GatewayStream
 from ..gateway_core.results import OwnedStream as _OwnedStream
-from ..gateway_core.tokens import repeated_key
+from ..gateway_core.tokens import MAX_REPEATED_BYTES, exact_key
 from .request_json import decode_request as decode_reply, encode_request as _encode, request_decoder, strict_json
 from . import errors, streams, transport
 from .dispatch import Dispatch
@@ -450,10 +450,14 @@ def _tools_unchanged(key: bytes) -> bool:
 
 def _clean_openai_tools(tools: Any) -> list:
     """``_clean_tools`` without cache_control, remembering definitions that need no changes."""
-    key = repeated_key(tools)
-    if key is not None and _tools_unchanged(key):
+    key = exact_key(tools)
+    if key is not None and len(key) <= MAX_REPEATED_BYTES and _tools_unchanged(key):
         return list(tools)
-    return _strip_key(_clean_tools(tools, openai_host=True), "cache_control")
+    cleaned = _clean_tools(tools, openai_host=True)
+    # Key names appear in the bytes as they are. The search is quicker than a walk.
+    if key is not None and b"cache_control" not in key:
+        return cleaned
+    return _strip_key(cleaned, "cache_control")
 
 
 @dataclass(frozen=True)

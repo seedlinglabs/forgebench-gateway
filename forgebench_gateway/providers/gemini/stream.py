@@ -6,11 +6,14 @@ from typing import Any
 from uuid import uuid4
 
 from ...gateway_core.errors import GatewayError, UnusableReply
+from ...gateway_core.tokens import json_renderer
 from ..errors import mask, stream_error
 from .response import _BLOCKED, _message, finish_reason
 from ..streams import NativeUsageEvidence, SseEvents
 from ..usage import _grounded, gemini_usage, valid_gemini_text_usage
 from ...sse_frame import SseFrame
+
+_render = json_renderer(separators=(",", ":"))
 
 
 class GeminiStream(NativeUsageEvidence):
@@ -31,6 +34,7 @@ class GeminiStream(NativeUsageEvidence):
         self._alias = alias
         self._secrets = secrets
         self._id = ""
+        self._head = ""  # The rendered fields that every chunk repeats.
         self._created = int(time.time())
         self._tools: dict[int, int] = {}
         self._ended: set[int] = set()
@@ -56,13 +60,17 @@ class GeminiStream(NativeUsageEvidence):
                 raw.decode("utf-8")
             except UnicodeDecodeError:
                 self._clean = False
-        for line in raw.split(b"\n"):
-            line = line.removesuffix(b"\r")
-            if b"\r" in line or (
-                line
-                and not line.startswith((b":", b"data:", b"event:", b"id:", b"retry:"))
-            ):
-                self._clean = False
+        if not (
+            raw.startswith(b"data:") and raw.endswith(b"\n\n")
+            and raw.find(b"\n") == len(raw) - 2 and b"\r" not in raw
+        ):  # Anything but a single data line.
+            for line in raw.split(b"\n"):
+                line = line.removesuffix(b"\r")
+                if b"\r" in line or (
+                    line
+                    and not line.startswith((b":", b"data:", b"event:", b"id:", b"retry:"))
+                ):
+                    self._clean = False
         if frame.data is None:
             return
         if self._done or not frame.data:
@@ -92,7 +100,7 @@ class GeminiStream(NativeUsageEvidence):
             self._final_snapshot = (
                 valid_gemini_text_usage(meta)
                 and "candidatesTokenCount" in meta
-                and all(
+                and (self._usage.keys() <= meta.keys() or all(
                     key in meta or key not in self._usage
                     for key in (
                         "cachedContentTokenCount",
@@ -102,19 +110,19 @@ class GeminiStream(NativeUsageEvidence):
                         "promptTokensDetails",
                         "candidatesTokensDetails",
                     )
-                )
+                ))
             )
 
-    def _emit(self, choices: list[dict[str, Any]], **extra: Any) -> bytes:
-        body = {
-            "object": "chat.completion.chunk",
-            "id": self._id,
-            "created": self._created,
-            "model": self._alias or self._model,
-            "choices": choices,
-            **extra,
-        }
-        return b"data: " + json.dumps(body, separators=(",", ":")).encode() + b"\n\n"
+    def _emit(self, choices: list[dict[str, Any]], usage: dict[str, Any] | None = None) -> bytes:
+        if not self._head:
+            self._head = "data: " + _render({
+                "object": "chat.completion.chunk",
+                "id": self._id,
+                "created": self._created,
+                "model": self._alias or self._model,
+            })[:-1] + ',"choices":'
+        tail = "}\n\n" if usage is None else f',"usage":{_render(usage)}}}\n\n'
+        return f"{self._head}{_render(choices)}{tail}".encode()
 
     def _choice(
         self, candidate: dict[str, Any], position: int
@@ -168,6 +176,7 @@ class GeminiStream(NativeUsageEvidence):
             )
         if not self._id:
             self._id = body.get("responseId") or f"chatcmpl-{uuid4()}"
+            self._head = ""
             if body.get("modelVersion"):
                 self._model = body["modelVersion"].partition("@")[0]
         # Usage snapshots are cumulative. Search evidence can precede the final counts.

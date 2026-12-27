@@ -159,16 +159,20 @@ def json_tokens_and_ascii_size(rendered: str) -> tuple[int, int]:
     return _count_scripts(length, symbols), length + 5 * escaped + 6 * supplementary
 
 
-def _json_renderer():
-    """json.dumps(value, default=str, ensure_ascii=False) without building an encoder per call."""
-    encode = json.JSONEncoder(default=str, ensure_ascii=False).encode
+def json_renderer(*, default=None, ensure_ascii: bool = True, separators: tuple[str, str] = (", ", ": ")):
+    """json.dumps with these options, without building an encoder per call."""
+    encoder = json.JSONEncoder(default=default, ensure_ascii=ensure_ascii, separators=separators)
+    encode = encoder.encode
+    item, colon = separators
+    text = json.encoder.encode_basestring_ascii if ensure_ascii else json.encoder.encode_basestring
     try:
         # The arguments JSONEncoder.iterencode passes, except for the cycle
         # markers. A cycle raises RecursionError instead, handled below.
         chunks = json.encoder.c_make_encoder(
-            None, str, json.encoder.encode_basestring, None, ": ", ", ", False, False, True,
+            None, encoder.default, text, None, colon, item, False, False, True,
         )
-        if "".join(chunks({"a": [1.5, None, "\u00e9"]}, 0)) != '{"a": [1.5, null, "\u00e9"]}':
+        sample = {"a": [1.5, None, "\u00e9"]}
+        if "".join(chunks(sample, 0)) != encode(sample):
             return encode
     except (AttributeError, TypeError):  # not CPython's accelerated encoder
         return encode
@@ -184,25 +188,30 @@ def _json_renderer():
     return render
 
 
-render_json = _json_renderer()
+render_json = json_renderer(default=str, ensure_ascii=False)
 
 # Agents resend the same tool definitions with every turn. The caches below
 # hold at most 64 of these keys each.
-_MAX_REPEATED_BYTES = 131_072
+MAX_REPEATED_BYTES = 131_072
 
 
-def repeated_key(value: Any) -> bytes | None:
-    """An exact key for a JSON value, or None if it is too large or not plain data.
+def exact_key(value: Any) -> bytes | None:
+    """An exact key for a JSON value of any size, or None if it is not plain data.
 
     Marshal keeps the type of every value and the order of every object, so
     values with equal keys also render to the same JSON. Version 2 has no
     back references, whose use depends on how the value was built.
     """
     try:
-        key = marshal.dumps(value, 2)
+        return marshal.dumps(value, 2)
     except (ValueError, RecursionError):
         return None
-    return key if len(key) <= _MAX_REPEATED_BYTES else None
+
+
+def repeated_key(value: Any) -> bytes | None:
+    """``exact_key``, or None if it is too large to keep."""
+    key = exact_key(value)
+    return key if key is not None and len(key) <= MAX_REPEATED_BYTES else None
 
 
 @lru_cache(maxsize=64)

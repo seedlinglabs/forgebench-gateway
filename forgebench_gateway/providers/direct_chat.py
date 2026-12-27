@@ -17,7 +17,7 @@ from .openai_chat import (
     Family,
     HandBack,
     OpenAIChatSender,
-    _clean_tools,
+    _clean_openai_tools,
     _message,
     _strip_key,
 )
@@ -414,9 +414,7 @@ def openai_reasoning_request(
     ):
         raise HandBack("o-series requires temperature 1")
     if "tools" in out:
-        out["tools"] = _strip_key(
-            _clean_tools(out["tools"], openai_host=True), "cache_control"
-        )
+        out["tools"] = _clean_openai_tools(out["tools"])
 
     # The pinned map reports no system support for these three IDs. Its
     # o-series transform preserves developer messages, unlike ordinary GPT.

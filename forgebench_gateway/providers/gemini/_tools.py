@@ -16,6 +16,8 @@ from enum import Enum
 from threading import Lock
 from typing import Any, Final, Literal, TypedDict, cast
 
+from ...gateway_core.tokens import exact_key
+
 verbose_logger = logging.getLogger(__name__)
 DEFAULT_MAX_RECURSE_DEPTH = 100
 
@@ -102,6 +104,20 @@ def _remove_strict_from_schema(schema):
             _remove_strict_from_schema(item)
 
     return schema
+
+
+def _remove_unsupported(schema: dict) -> None:
+    """_remove_additional_properties and then _remove_strict_from_schema, in one pass."""
+    pending: list = [schema]
+    for node in pending:  # Visits the children appended below.
+        if type(node) is dict:
+            if node.get("additionalProperties") is False:
+                del node["additionalProperties"]
+            node.pop("strict", None)
+            node = node.values()
+        for child in node:
+            if type(child) is dict or type(child) is list:
+                pending.append(child)
 
 
 def _estimate_json_bytes(obj: object) -> int:
@@ -418,17 +434,11 @@ def process_items(schema, depth=0):
         # Vertex requires `items` whenever `type == "array"` (even inside anyOf).
         # Normalize: empty `items: {}` and missing-items both become {"type": "object"}.
         type_val: Final = schema.get("type")
-        if (
-            (
-                isinstance(type_val, str)
-                and type_val.lower() == "array"
-                and ("items" not in schema or schema.get("items") == {})
-            )
-            or schema.get("type") == "array"
-            and "items" not in schema
-        ):
+        if isinstance(type_val, str) and type_val.lower() == "array" and schema.get("items", {}) == {}:
             schema["items"] = {"type": "object"}
         for value in schema.values():
+            if type(value) is str:
+                continue
             if isinstance(value, dict):
                 process_items(value, depth + 1)
             elif isinstance(value, list):
@@ -483,7 +493,8 @@ def filter_schema_fields(schema_dict: dict[str, object], valid_fields: set[str],
         return schema_dict
 
     result: Final = {}
-    schema_dict = _filter_anyof_fields(schema_dict)
+    if schema_dict.get("anyOf"):
+        schema_dict = _filter_anyof_fields(schema_dict)
     for key, value in schema_dict.items():
         if key not in valid_fields:
             continue
@@ -707,28 +718,21 @@ _converted = _ConvertedSchemas(max_bytes=8 * 1024 * 1024, max_entry_bytes=256 * 
 
 def _convert_parameters(parameters: dict) -> dict:
     """What _map_function does to one function's schema, leaving the caller's schema intact."""
-    try:
-        # Version 2 has no back references, so equal bytes mean an equal schema
-        # with the same key order and number types.
-        key = marshal.dumps(parameters, 2)
-    except ValueError:  # Nested too deeply for marshal, or not plain JSON data.
+    key = exact_key(parameters)
+    if key is None:  # Nested too deeply, or not plain JSON data.
         schema = _remove_strict_from_schema(_remove_additional_properties(deepcopy(parameters)))
         return _build_vertex_schema(schema)
     if (known := _converted.get(key)) is not None:
         return marshal.loads(known)
     schema = marshal.loads(key)
     # Key names appear in the bytes as they are. A name that is absent leaves its step nothing to do.
-    if b"additionalProperties" in key:
-        _remove_additional_properties(schema)
-    if b"strict" in key:
-        _remove_strict_from_schema(schema)
+    if b"additionalProperties" in key or b"strict" in key:
+        _remove_unsupported(schema)
     schema = _build_vertex_schema(
         schema, has_refs=b"$ref" in key or b"$defs" in key or b"definitions" in key,
     )
-    try:
-        _converted.put(key, marshal.dumps(schema, 2))
-    except ValueError:
-        pass
+    if (converted := exact_key(schema)) is not None:
+        _converted.put(key, converted)
     return schema
 
 

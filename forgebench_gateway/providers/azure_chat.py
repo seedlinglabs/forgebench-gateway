@@ -61,7 +61,7 @@ def _encode(body: dict[str, Any], deployment: str, stream: bool) -> bytes:
                         or not isinstance(call["function"].get("arguments"), str)
                     ):
                         raise invalid
-        tools = oa._clean_tools(body.get("tools", []), openai_host=True)
+        tools = oa._clean_openai_tools(body.get("tools", []))
         names = set()
         for tool in tools:
             function = tool["function"]
@@ -89,7 +89,7 @@ def _encode(body: dict[str, Any], deployment: str, stream: bool) -> bytes:
             [oa._message(m) for m in body["messages"]], "cache_control"
         )
         if tools:
-            out["tools"] = oa._strip_key(tools, "cache_control")
+            out["tools"] = tools
         if stream:
             # Unlike LiteLLM, always request stream usage for gateway accounting.
             out["stream_options"] = {
