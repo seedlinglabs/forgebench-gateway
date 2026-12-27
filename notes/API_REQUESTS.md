@@ -18,3 +18,4 @@
 - P03: P14 implements `Service`, not `Handler`, so keys are checked before the body is read. `Fallback::forward` needs an `Exchange`. A total memory cap for request bodies is missing. Certificates reload only on restart.
 - P12 review: callers use `bind` and `DeploymentGroups`, never `Pool::new` alone, or teams share replicas.
 - P16 review: `recover` must know that a 400 carried no usage before the one allowed retry; the HTTP client should mark plain refusals.
+- P08: tests/interop.py case_rollover sets the clock before start-up, so a slow machine misses midnight (`len(load.days) == 2`). Give it a wider margin.
