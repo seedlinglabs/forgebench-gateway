@@ -24,3 +24,4 @@
 - P16: bring the known-member lists level with ../wt-tool-holes/forgebench_gateway/providers/reply_members.py (native lacks `diagnostics` and drops `toolset_name`). Python drops unknown objects in buffered Chat, native refuses the reply: one rule for both, owner decides. Until then native stays strict.
 - P21: `withhold` and private names go into gw-types with the masking change; a broken stream keeps verified usage (P13).
 - P25: `LocalReplies` must pass on the provider's headers, raw reply and prepared request, and allow a "bypass" answer, before any cache goes live (P13).
+- P02: the corpus is final for ../src. 154 stream cases depend on how bytes arrive in Python (marked). Next: rerun every translator against it after the masking and JSON switches, and record rc5 differences.
