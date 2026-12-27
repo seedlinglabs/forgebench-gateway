@@ -11,7 +11,7 @@ from itertools import groupby
 
 from ..strict_schema import StrictScalarFormat, closed_object_schema
 
-from . import translate_tools
+from . import translate_functions
 
 _GEMMA_2 = frozenset({"gemini-gemma-2-27b-it", "gemini-gemma-2-9b-it"})
 
@@ -77,7 +77,47 @@ def _texts(content):
     return [item["text"] for item in content]
 
 
-def _assistant(message, parts, names, modern):
+def _frozen(value):
+    """A hashable form of a JSON value. Two forms are equal exactly when the values are."""
+    if isinstance(value, dict):
+        return frozenset([(key, _frozen(item)) for key, item in value.items()])
+    if isinstance(value, list):
+        return tuple([_frozen(item) for item in value])
+    return value
+
+
+# Up to this many parts, comparing them all is quicker than hashing.
+_FEW_PARTS = 16
+
+
+class _TurnCalls:
+    """Appends the calls of one model turn to its parts, except calls it already has."""
+
+    def __init__(self, parts):
+        self.parts = parts
+        self.seen = set()
+        self.read = 0  # Parts already in seen.
+
+    def add(self, functions):
+        for part in functions:
+            if not self._has(part["function_call"]):
+                self.parts.append(part)
+
+    def _has(self, call):
+        parts = self.parts
+        if len(parts) > _FEW_PARTS and self.seen is not None:
+            try:
+                for part in parts[self.read:]:
+                    if "function_call" in part:
+                        self.seen.add(_frozen(part["function_call"]))
+                self.read = len(parts)
+                return _frozen(call) in self.seen
+            except (RecursionError, TypeError):  # Arguments nested too deeply to walk here.
+                self.seen = None
+        return any(part.get("function_call") == call for part in parts)
+
+
+def _assistant(message, parts, names, modern, turn):
     if message.get("images") or message.get("function_call"):
         raise ValueError("Unsupported assistant content")
     if message.get("reasoning_content") is not None:
@@ -141,19 +181,17 @@ def _assistant(message, parts, names, modern):
             if isinstance(content, str) and signatures and signatures[0] not in signed:
                 part["thoughtSignature"] = signatures[0]
             parts.append(part)
-    for part in functions:
-        if not any(old.get("function_call") == part["function_call"] for old in parts):
-            parts.append(part)
+    turn.add(functions)
 
 
 def _result(message, names, modern):
     call_id = message["tool_call_id"]
     name = names.get(call_id) or message.get("name")
     text = "".join(_texts(message["content"]))
-    if not name or text.lower().startswith("data:image/"):
+    if not name or text[:11].lower() == "data:image/":
         raise ValueError("Expected a named text tool result")
     try:
-        parsed = json.loads(text) if text.strip().startswith("{") else None
+        parsed = json.loads(text) if text.lstrip().startswith("{") else None
     except ValueError:
         parsed = None
     result = {
@@ -165,22 +203,18 @@ def _result(message, names, modern):
     return {"function_response": result}
 
 
+_MESSAGE_FIELDS = frozenset({
+    "role", "content", "name", "tool_call_id", "tool_calls", "images",
+    "reasoning_content", "thinking_blocks", "provider_specific_fields",
+})
+
+
 def _history(messages, modern):
     if not isinstance(messages, list) or not messages:
         raise ValueError("Expected messages")
     system, turns, contents = [], [], []
     for msg in messages:
-        if msg.keys() - {
-            "role",
-            "content",
-            "name",
-            "tool_call_id",
-            "tool_calls",
-            "images",
-            "reasoning_content",
-            "thinking_blocks",
-            "provider_specific_fields",
-        }:
+        if not msg.keys() <= _MESSAGE_FIELDS:
             raise ValueError("Unsupported message fields")
         if msg["role"] == "system":
             system.append({"text": "".join(_texts(msg["content"]))})
@@ -189,6 +223,7 @@ def _history(messages, modern):
     names = {}
     for role, group in groupby(turns, key=lambda msg: msg["role"]):
         parts = []
+        turn = _TurnCalls(parts)
         for msg in group:
             if role == "user":
                 content = msg["content"]
@@ -198,7 +233,7 @@ def _history(messages, modern):
                     if s or isinstance(content, str)
                 )
             elif role == "assistant":
-                _assistant(msg, parts, names, modern)
+                _assistant(msg, parts, names, modern, turn)
             elif role == "tool":
                 parts.append(_result(msg, names, modern))
             else:
@@ -428,7 +463,7 @@ def _request(body, model, *, direct=False):
             for tool in tools
         ):
             raise ValueError("Expected function tools")
-        data["tools"] = translate_tools(tools, {})
+        data["tools"] = translate_functions(tools)
     if "tool_choice" in body:
         choice = body["tool_choice"]
         if isinstance(choice, dict) and choice.get("type") == "function":

@@ -9,8 +9,11 @@ are resolved once at import. Retain the upstream recursion and reference expansi
 from __future__ import annotations
 
 import logging
+import marshal
+from collections import OrderedDict
 from copy import deepcopy
 from enum import Enum
+from threading import Lock
 from typing import Any, Final, Literal, TypedDict, cast
 
 verbose_logger = logging.getLogger(__name__)
@@ -328,7 +331,7 @@ def _fix_enum_types(schema, depth=0):
                 _fix_enum_types(item, depth=depth + 1)
 
 
-def _build_vertex_schema(parameters: dict, add_property_ordering: bool = False):
+def _build_vertex_schema(parameters: dict, add_property_ordering: bool = False, *, has_refs: bool = True):
     """
     This is a modified version of https://github.com/google-gemini/generative-ai-python/blob/8f77cc6ac99937cd3a81299ecf79608b91b06bbb/google/generativeai/types/content_types.py#L419
 
@@ -338,6 +341,7 @@ def _build_vertex_schema(parameters: dict, add_property_ordering: bool = False):
         parameters: dict - the json schema to build from
         add_property_ordering: bool - whether to add propertyOrdering to the schema. This is only applicable to schemas for structured outputs. See
           set_schema_property_ordering for more details.
+        has_refs: bool - pass False only if no key is "$ref", "$defs" or "definitions". There is nothing to expand then.
     Returns:
         parameters: dict - the input parameters, modified in place
     """
@@ -349,7 +353,8 @@ def _build_vertex_schema(parameters: dict, add_property_ordering: bool = False):
     # Note: We don't pre-flatten defs as that causes exponential memory growth
     # with circular references (see issue #19098). unpack_defs handles nested
     # refs recursively and correctly detects/skips circular references.
-    unpack_defs(parameters, defs, max_inlined_bytes=10_000_000)
+    if has_refs:
+        unpack_defs(parameters, defs, max_inlined_bytes=10_000_000)
 
     # 5. Nullable fields:
     #     * https://github.com/pydantic/pydantic/issues/1270
@@ -653,6 +658,104 @@ def _convert_schema_types(schema, depth=0):
             elif key == "anyOf" and isinstance(value, list):
                 for anyof_schema in value:
                     _convert_schema_types(anyof_schema, depth + 1)
+
+
+class _ConvertedSchemas:
+    """Converted tool schemas, bounded by their total size. Agents resend the same tools with every turn.
+
+    Keys and values are marshal bytes, so nothing a request holds is shared with another one.
+    """
+
+    def __init__(self, max_bytes: int, max_entry_bytes: int) -> None:
+        self.max_bytes = max_bytes
+        self.max_entry_bytes = max_entry_bytes
+        self.size = 0
+        self._entries: OrderedDict[bytes, bytes] = OrderedDict()
+        self._lock = Lock()
+
+    def __len__(self) -> int:
+        return len(self._entries)
+
+    def get(self, key: bytes) -> bytes | None:
+        with self._lock:
+            value = self._entries.get(key)
+            if value is not None:
+                self._entries.move_to_end(key)
+            return value
+
+    def put(self, key: bytes, value: bytes) -> None:
+        size = len(key) + len(value)
+        if size > self.max_entry_bytes:
+            return
+        with self._lock:
+            if key in self._entries:
+                return
+            self._entries[key] = value
+            self.size += size
+            while self.size > self.max_bytes:
+                old, converted = self._entries.popitem(last=False)
+                self.size -= len(old) + len(converted)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._entries.clear()
+            self.size = 0
+
+
+_converted = _ConvertedSchemas(max_bytes=8 * 1024 * 1024, max_entry_bytes=256 * 1024)
+
+
+def _convert_parameters(parameters: dict) -> dict:
+    """What _map_function does to one function's schema, leaving the caller's schema intact."""
+    try:
+        # Version 2 has no back references, so equal bytes mean an equal schema
+        # with the same key order and number types.
+        key = marshal.dumps(parameters, 2)
+    except ValueError:  # Nested too deeply for marshal, or not plain JSON data.
+        schema = _remove_strict_from_schema(_remove_additional_properties(deepcopy(parameters)))
+        return _build_vertex_schema(schema)
+    if (known := _converted.get(key)) is not None:
+        return marshal.loads(known)
+    schema = marshal.loads(key)
+    # Key names appear in the bytes as they are. A name that is absent leaves its step nothing to do.
+    if b"additionalProperties" in key:
+        _remove_additional_properties(schema)
+    if b"strict" in key:
+        _remove_strict_from_schema(schema)
+    schema = _build_vertex_schema(
+        schema, has_refs=b"$ref" in key or b"$defs" in key or b"definitions" in key,
+    )
+    try:
+        _converted.put(key, marshal.dumps(schema, 2))
+    except ValueError:
+        pass
+    return schema
+
+
+def convert_functions(tools: list[dict]) -> list[dict] | None:
+    """Convert a list that holds only function tools, as ToolMapper does, without copying it.
+
+    Returns None if a field has an unexpected type. ToolMapper handles that list.
+    """
+    declarations = []
+    for tool in tools:
+        function = tool["function"]
+        if type(function) is not dict or type(function["name"]) is not str:
+            return None
+        declaration = {"name": function["name"]}
+        description, parameters = function.get("description"), function.get("parameters")
+        if description is not None:
+            if type(description) is not str:
+                return None
+            declaration["description"] = description
+        if type(parameters) is dict:
+            declaration["parameters"] = _convert_parameters(parameters)
+        elif parameters is not None:
+            if type(parameters) is not str:
+                return None
+            declaration["parameters"] = parameters or {"type": "object"}
+        declarations.append(declaration)
+    return [{"function_declarations": declarations}]
 
 
 class ToolMapper:
