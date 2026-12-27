@@ -12,3 +12,4 @@
 - P18/P19: move `mask` from gw-http-client to gw-types. An error that carries `Proof::Final` settles as complete (P13). The server cuts the connection when a Gemini stream breaks. Family `vertex`: choose between P17 and P19 with `is_vertex_gemini`.
 - P16: `StreamStage` must report how a broken stream ended. `BufferedReply` must be able to withhold the cost header. The pipeline calls `require_customer_messages` with all client headers. Recheck the 1 MB request time (1.1 ms) after gw-json lands: the prototypes take 0.17 ms for the same scan.
 - P10: add `StoreError::Busy` (retryable) for settlement. `Cap.scope` is passed as `client:ID` or `team:ID`.
+- P17: register only `VertexChat` and pass it P18's Gemini translator. P14 removes `source` and `trace_id` and runs `portable_history`. The pipeline forwards output even when `feed` returns an error. P13 infers "complete and billed" from the proof on an error.
