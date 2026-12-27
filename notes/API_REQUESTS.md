@@ -21,3 +21,4 @@
 - P08: tests/interop.py case_rollover sets the clock before start-up, so a slow machine misses midnight (`len(load.days) == 2`). Give it a wider margin.
 - P01: switch gw-types to re-export gw-json as soon as the key masking change lands (exact lines in crates/gw-json/README.md). Check `Splice::is_valid()` before sending. x86-64 code has not run on x86-64 yet: test it on the cluster's amd64 nodes.
 - Corpus growth: P01 saw gw-prov-cloud, gw-prov-units, gw-prov-gemini and gw-wire fail tests with and without the switch. Rerun every golden comparison once P02 stops changing the corpus, and triage new cases.
+- P16: bring the known-member lists level with ../wt-tool-holes/forgebench_gateway/providers/reply_members.py (native lacks `diagnostics` and drops `toolset_name`). Python drops unknown objects in buffered Chat, native refuses the reply: one rule for both, owner decides. Until then native stays strict.
