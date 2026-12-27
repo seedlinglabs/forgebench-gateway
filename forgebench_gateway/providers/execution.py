@@ -296,6 +296,17 @@ class _ObservedStream:
     def __aiter__(self):
         return self
 
+    def _plain(self, chunk):
+        # Small whole events that _observe would skip, checked before splitting them into frames.
+        if chunk.find(b'"usage"') >= 0 or chunk.find(b'"error"') >= 0 or chunk.find(b"\\u") >= 0:
+            return False
+        if self.call.path == CHAT:
+            if self.usage_final or chunk.find(b"[DONE]") >= 0:
+                return False
+        elif self.call.path != PATH_MESSAGES or chunk.find(b'"message_') >= 0:
+            return False
+        return self.events.small(chunk, 512)
+
     def _observe(self, frame):
         # Look for settlement fields in the assembled frame, never in a
         # transport chunk. Folding inserts a newline, so it cannot split a
@@ -414,8 +425,9 @@ class _ObservedStream:
                     chunk = await self.chunks.__anext__()
                 except StopAsyncIteration:
                     break
-                for frame in self.events.feed(chunk):
-                    self._observe(frame)
+                if not self._plain(chunk):
+                    for frame in self.events.feed(chunk):
+                        self._observe(frame)
                 if self.visible is None or (chunk := self.visible(chunk)):
                     return chunk
             tail = self.events.finish()

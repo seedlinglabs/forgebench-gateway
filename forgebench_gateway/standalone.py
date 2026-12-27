@@ -162,6 +162,8 @@ class _RawRoute(StarletteRoute):
 class _ProviderScope:
     """Select this app's provider pools for the complete ASGI response."""
 
+    passes_send_through = True
+
     def __init__(self, app, pools: transport.ClientPools):
         self.app = app
         self.pools = pools

@@ -72,6 +72,22 @@ class SseEvents:
             raise UnusableReply("provider SSE event exceeds the buffer limit")
         return frames
 
+    def whole(self, chunk: bytes) -> bool:
+        """Whether ``chunk`` is exactly one LF-framed event, so ``feed`` would return it unchanged."""
+        return not self._pending and chunk.find(b"\n\n") == len(chunk) - 2 >= 0 and chunk.find(b"\r") < 0
+
+    def small(self, chunk: bytes, limit: int) -> bool:
+        """Whether ``chunk`` is only complete LF-framed events of at most ``limit`` bytes each."""
+        if self._pending or chunk.find(b"\r") >= 0:
+            return False
+        start, size = 0, len(chunk)
+        while start < size:
+            end = chunk.find(b"\n\n", start) + 2
+            if end < 2 or end - start > limit:
+                return False
+            start = end
+        return True
+
     def finish(self) -> Optional[SseFrame]:
         """The bytes after the last blank line, if any: a final event the provider did not terminate."""
         tail = bytes(self._pending)

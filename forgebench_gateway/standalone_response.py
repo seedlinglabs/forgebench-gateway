@@ -35,7 +35,7 @@ from .providers.checked_chat_stream import CHAT_ENVELOPE
 from .providers.streams import SseEvents
 from .sse_frame import SseFrame
 from .standalone_attempt import ProviderAttempt
-from .standalone_http import refusal_body
+from .standalone_http import DIRECT_SEND, refusal_body
 from .standalone_minute_limits import MinuteLimitExceeded
 
 logger = logging.getLogger(f"{__package__}.standalone")
@@ -69,7 +69,18 @@ class ProviderStreamResponse(StreamingResponse):
     claim: Claim | SQLiteClaim | ValkeyClaim | None = None
     checkpoint: Callable[[], Awaitable[None]] | None = None
 
+    _direct_send = None
+
+    async def stream_response(self, send):
+        await send({"type": "http.response.start", "status": self.status_code, "headers": self.raw_headers})
+        # The wrappers around send have now recorded the start. Bodies can skip them.
+        send = self._direct_send or send
+        async for chunk in self.body_iterator:
+            await send({"type": "http.response.body", "body": chunk, "more_body": True})
+        await send({"type": "http.response.body", "body": b"", "more_body": False})
+
     async def __call__(self, scope, receive, send):
+        self._direct_send = scope.get(DIRECT_SEND)
         try:
             if self.checkpoint is not None:
                 await self.checkpoint()

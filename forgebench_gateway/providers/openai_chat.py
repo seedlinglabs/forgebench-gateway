@@ -535,6 +535,10 @@ class _Relay:
         self._ended = False
 
     def feed(self, chunk: bytes) -> bytes:
+        # Most reads hold one compact delta. Skip the frame when only its prefix can change.
+        if (self._started and not self._ended and self._events.whole(chunk) and chunk.find(b'"error"') < 0
+                and (out := self._compact(chunk)) is not None):
+            return out
         return self._emit(self._events.feed(chunk))
 
     def finish(self) -> bytes:
@@ -568,8 +572,7 @@ class _Relay:
             out.append(self._translate(frame))
         return b"".join(out)
 
-    def _translate(self, frame: SseFrame) -> bytes:
-        raw = frame.raw
+    def _compact(self, raw: bytes) -> bytes | None:
         # Compact OpenAI deltas put the model before any nested object or array.
         # Only edit that prefix and the terminal usage field. A nested tool,
         # annotation or vendor payload can have its own model and usage.
@@ -580,6 +583,12 @@ class _Relay:
                 if raw.endswith(b',"usage":null}\n\n'):
                     raw = raw[:-len(b',"usage":null}\n\n')] + b"}\n\n"
                 return raw.replace(self._from, self._to, 1) if self._from != self._to else raw
+        return None
+
+    def _translate(self, frame: SseFrame) -> bytes:
+        raw = frame.raw
+        if (out := self._compact(raw)) is not None:
+            return out
         event = frame.event
         if event is None:
             return raw
