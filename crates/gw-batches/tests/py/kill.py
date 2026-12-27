@@ -85,6 +85,9 @@ def recover(site, provider, turn, seen, done):
                 seen["bound"] += 1
             else:
                 assert "error" in native.reconcile("abandon", **of)
+                early = native.reconcile("abandon", **of, evidence="confirmed_non_submission")
+                assert early == {"error": 409}, early
+                site.sql("UPDATE batch_jobs SET poll_after=poll_after-600 WHERE phase='dispatched'")
                 answer = native.reconcile("abandon", **of, evidence="confirmed_non_submission")
                 assert answer == {"ok": {"stage": "released"}}, answer
                 seen["abandoned"] += 1

@@ -14,8 +14,10 @@
 //!
 //! - `abandon` is for a crash between the claim and the POST. Nothing on this side can tell it from
 //!   a crash right after the POST. Look for `forgebench_batch_intent` in the provider's project
-//!   first, with every gateway stopped or the job older than the request timeout. If the job is
-//!   there, use `bind`. Only if it isn't, pass `"evidence": "confirmed_non_submission"`.
+//!   first. If the job is there, use `bind`. Only if it isn't, pass
+//!   `"evidence": "confirmed_non_submission"`. A claim younger than ten minutes or twice the
+//!   longest timeout is refused with a conflict, because its POST may still be on the way. For a
+//!   claim that Python made, that time begins with the first `abandon`. Look again after it.
 //! - `deletes` must run while no gateway is deleting a file.
 
 use crate::batches::Phase;
@@ -72,11 +74,22 @@ pub async fn run(service: &Batches, command: &str, input: &[u8]) -> Result<Value
             return Err(wrong);
         }
         let (mut deleted, mut restored, mut unknown) = (0u64, 0u64, 0u64);
-        for file in blocking(move || store.deleting(100)).await? {
-            match service.finish_delete(file).await {
-                Ok(true) => deleted += 1,
-                Ok(false) => restored += 1,
-                Err(_) => unknown += 1,
+        let mut after = 0;
+        loop {
+            let own = store.clone();
+            let page = blocking(move || own.deleting(after, 100)).await?;
+            let Some((last, _)) = page.last() else { break };
+            after = *last;
+            for (_, file) in page {
+                let gone = match file {
+                    Ok(file) => service.finish_delete(file).await,
+                    Err(error) => Err(error),
+                };
+                match gone {
+                    Ok(true) => deleted += 1,
+                    Ok(false) => restored += 1,
+                    Err(_) => unknown += 1,
+                }
             }
         }
         return Ok(object([
@@ -106,7 +119,10 @@ pub async fn run(service: &Batches, command: &str, input: &[u8]) -> Result<Value
         if text("evidence").as_deref() != Some("confirmed_non_submission") {
             return Err(wrong);
         }
-        blocking(move || store.release_dispatched(&job)).await?;
+        let quiet = service.quiet_seconds();
+        if !blocking(move || store.release_dispatched(&job, quiet)).await? {
+            return Err(Error::Conflict);
+        }
         return Ok(stage("released"));
     }
     let remote = text("provider_id");

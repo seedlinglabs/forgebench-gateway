@@ -51,7 +51,8 @@ fn open(path: &Path, write: bool) -> Answer<Connection> {
     db.busy_timeout(Duration::from_secs(5))?;
     db.pragma_update(None, "trusted_schema", false)?;
     if write {
-        db.pragma_update(None, "synchronous", "FULL")?;
+        // FULL alone can lose a confirmed commit in a power failure.
+        db.pragma_update(None, "synchronous", "EXTRA")?;
     }
     Ok(db)
 }

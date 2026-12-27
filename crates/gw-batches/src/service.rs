@@ -242,6 +242,12 @@ impl Batches {
         &self.0.stores.store
     }
 
+    /// After this long no POST of a claimed submission can still be on its way.
+    pub(crate) fn quiet_seconds(&self) -> u32 {
+        let longest = self.0.routes.values().map(|route| route.target.timeout.as_secs()).max();
+        u32::try_from(longest.unwrap_or(0).saturating_mul(2)).unwrap_or(u32::MAX).max(600)
+    }
+
     /// Find out how a deletion ended whose answer was lost. True if the file is gone. If the
     /// provider still has it, its owner sees it again.
     pub(crate) async fn finish_delete(&self, file: File) -> Result<bool> {

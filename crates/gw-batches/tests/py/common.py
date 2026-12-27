@@ -7,6 +7,7 @@ import re
 import sqlite3
 import subprocess
 import sys
+import time
 from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
@@ -91,7 +92,7 @@ class Site:
             for row in self.sql(f"SELECT * FROM {table} ORDER BY {order}"):
                 row = [cipher.decrypt(v).decode() if isinstance(v, bytes) else v for v in row]
                 if table == "batch_jobs":
-                    row[-1] = row[-1] > 0
+                    row[-1] = row[-1] > time.time()
                 out.append(f"{table} {row}")
         return "\n".join(out)
 

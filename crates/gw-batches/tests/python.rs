@@ -40,3 +40,7 @@ fn killed_while_submitting() {
 fn single_cases() {
     python("cases.py", &[]);
 }
+#[test]
+fn second_reader() {
+    python("rev_p26.py", &[]);
+}

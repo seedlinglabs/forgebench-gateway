@@ -122,7 +122,7 @@ pub fn steps(default: u64) -> u64 {
     std::env::var("STEPS").ok().and_then(|text| text.parse().ok()).unwrap_or(default)
 }
 
-/// A private directory in memory, so that `synchronous=FULL` costs nothing.
+/// A private directory in memory, so that `synchronous=EXTRA` costs nothing.
 pub struct Directory(pub PathBuf);
 
 impl Directory {

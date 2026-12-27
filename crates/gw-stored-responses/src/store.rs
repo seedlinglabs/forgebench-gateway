@@ -14,13 +14,18 @@ use rusqlite::{
     Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
 };
 use std::fmt;
+use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Seconds a record can be used.
 const TTL: i64 = 86_400;
-const WAIT: Duration = Duration::from_secs(2);
+/// How long a call waits for SQLite's lock, and before that for its turn. As in Python's
+/// `sqlite_writer.py`, gw-store-sqlite and gw-batches.
+const WAIT: Duration = Duration::from_secs(5);
+const TURN: Duration = Duration::from_millis(2_500);
+const POLL: Duration = Duration::from_millis(3);
 
 /// Why a record can't be used. Neither says anything about records of other people.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -183,16 +188,32 @@ impl ResponseStore {
         // Python opens for reading and writing here too. Both need it to recover a journal.
         let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
         let mut db = Connection::open_with_flags(&self.0.path, flags)?;
-        db.busy_timeout(WAIT)?;
+        db.busy_handler(Some(poll))?;
         db.pragma_update(None, "trusted_schema", false)?;
-        db.pragma_update(None, "synchronous", "FULL")?;
+        // FULL alone can lose a confirmed commit in a power failure. A lost claim would tell
+        // the operator that a call was never sent.
+        db.pragma_update(None, "synchronous", "EXTRA")?;
+        let turn = if write { self.turn() } else { None };
         let behavior =
             if write { TransactionBehavior::Immediate } else { TransactionBehavior::Deferred };
         let tx = db.transaction_with_behavior(behavior)?;
+        drop(turn);
         check_ledger(&tx, &self.0.ledger_id).map_err(|_| Fault::Broken)?;
         let result = run(&tx)?;
         tx.commit()?;
         Ok(result)
+    }
+
+    /// Queue behind other gateway processes. Only about order, so failing is harmless.
+    fn turn(&self) -> Option<File> {
+        let mut name = self.0.path.as_os_str().to_owned();
+        name.push(".ledger-id");
+        let file = File::open(PathBuf::from(name)).ok()?;
+        let start = Instant::now();
+        while matches!(file.try_lock(), Err(TryLockError::WouldBlock)) && start.elapsed() < TURN {
+            std::thread::sleep(POLL);
+        }
+        Some(file)
     }
 
     /// Run on a thread that may block. It ends even if nobody waits any more.
@@ -368,9 +389,42 @@ impl ResponseStore {
     }
 }
 
+/// SQLite calls this while another process has the lock. False gives up.
+fn poll(tries: i32) -> bool {
+    let more = u32::try_from(tries).is_ok_and(|tries| POLL * tries < WAIT);
+    if more {
+        std::thread::sleep(POLL);
+    }
+    more
+}
+
 fn blob(value: ValueRef<'_>) -> rusqlite::Result<Vec<u8>> {
     match value {
         ValueRef::Blob(bytes) | ValueRef::Text(bytes) => Ok(bytes.to_vec()),
         _ => Err(rusqlite::Error::InvalidQuery),
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod rev_p26 {
+    use super::*;
+
+    /// With the rollback journal, only EXTRA syncs the removal of the journal, which is what
+    /// commits. With FULL a power failure can bring back `pending` after the send, and the
+    /// operator is told that nothing was sent. `sqlite_writer.py` sets EXTRA for this reason.
+    #[test]
+    fn a_claim_survives_a_power_failure() {
+        let folder = std::env::temp_dir().join(format!("rev-p26-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("spend.db");
+        let id = gw_store_sqlite::provision_budget_db(&path).unwrap();
+        let cipher = Fernet::new(&format!("{}=", "A".repeat(43))).unwrap();
+        let store = ResponseStore::open(&path, &id, cipher).unwrap();
+        let level = store.transact(true, |db| {
+            Ok(db.query_row("PRAGMA synchronous", [], |row| row.get::<_, i64>(0))?)
+        });
+        let _ = std::fs::remove_dir_all(&folder);
+        assert_eq!(level, Ok(3), "3 is EXTRA");
     }
 }

@@ -10,7 +10,7 @@ use crate::json::{
 };
 use gw_size::{Extra, token_sizes};
 use gw_types::Value;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// Models without reasoning. They alone take sampling settings, and their text can be replayed.
 pub(crate) const TEXT_MODELS: [&str; 3] = ["gpt-4.1", "gpt-4.1-mini", "gpt-4o-mini"];
@@ -114,12 +114,12 @@ fn flat_parameters(tool: &Value, secrets: &[&str]) -> bool {
         return false;
     };
     let Some(required) = required(schema) else { return false };
+    // A schema can be as large as the body, so never look for each name in a list.
+    let known: HashSet<&str> = properties.iter().map(|(name, _)| &**name).collect();
     let mut seen = HashSet::new();
-    let listed = required.iter().all(|name| {
-        name.as_str().is_some_and(|name| {
-            seen.insert(name) && properties.iter().any(|(property, _)| property == name)
-        })
-    });
+    let listed = required
+        .iter()
+        .all(|name| name.as_str().is_some_and(|name| seen.insert(name) && known.contains(name)));
     let closed = schema.get("additionalProperties").is_some() && required.len() == properties.len();
     listed
         && (!strict || closed)
@@ -255,9 +255,11 @@ impl<'a> Calls<'a> {
     fn arguments(&self, raw: &str, schema: &Value) -> Option<()> {
         let given = strict_object(raw.as_bytes())?;
         let given = given.as_object()?;
-        let properties = schema.get("properties")?;
+        let properties: HashMap<&str, &Value> =
+            schema.get("properties")?.as_object()?.iter().map(|(k, v)| (&**k, v)).collect();
+        let names: HashSet<&str> = given.iter().map(|(name, _)| &**name).collect();
         let typed = given.iter().all(|(name, value)| {
-            let wanted = properties.get(name).and_then(|property| text(property, "type"));
+            let wanted = properties.get(&**name).and_then(|property| text(property, "type"));
             match (wanted, value) {
                 (Some("string"), Value::String(value)) => is_safe(value, self.secrets),
                 (Some("integer"), Value::Number(value)) => value.is_int(),
@@ -267,7 +269,7 @@ impl<'a> Calls<'a> {
         });
         let complete = required(schema)?
             .iter()
-            .all(|name| given.iter().any(|(given, _)| Some(&**given) == name.as_str()));
+            .all(|name| name.as_str().is_some_and(|name| names.contains(name)));
         (typed && complete).then_some(())
     }
 }

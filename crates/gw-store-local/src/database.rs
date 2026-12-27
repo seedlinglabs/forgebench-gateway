@@ -68,7 +68,9 @@ impl Database {
             }
             let connection = Connection::open_with_flags(&self.path, flags)?;
             connection.busy_timeout(self.patience)?;
-            connection.pragma_update(None, "synchronous", "FULL")?;
+            // With FULL a power failure can bring back a deleted journal and so undo a confirmed
+            // commit. A lost claim would let a retry be sent, and paid for, again.
+            connection.pragma_update(None, "synchronous", "EXTRA")?;
             connection.pragma_update(None, "trusted_schema", false)?;
             self.open = Some((connection, identity(&self.path)?));
         }

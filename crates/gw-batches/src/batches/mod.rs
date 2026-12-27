@@ -373,7 +373,11 @@ impl BatchStore {
         }
         self.ledger.write(|db| {
             self.check_input(db, job)?;
-            self.replace(db, job, |job| job.phase = Phase::Dispatched)
+            let claimed = self.replace(db, job, |job| job.phase = Phase::Dispatched)?;
+            // Tells an operator how old the claim is. Polling only looks at later phases, and a
+            // time that has passed means there what 0 does.
+            self.stamp_claim(db, job)?;
+            Ok(claimed)
         })
     }
 
@@ -479,21 +483,46 @@ impl BatchStore {
 
     /// Return the money of a job that a crash left before its submission.
     pub fn release_pending(&self, job: &Job) -> Result<()> {
-        self.release(job, Phase::Pending)
-    }
-
-    /// The same for a claimed submission that certainly never reached the provider.
-    pub fn release_dispatched(&self, job: &Job) -> Result<()> {
-        self.release(job, Phase::Dispatched)
-    }
-
-    fn release(&self, job: &Job, phase: Phase) -> Result<()> {
-        if job.phase != phase {
+        if job.phase != Phase::Pending {
             return Err(Error::Conflict);
         }
         self.ledger.write(|db| {
             self.abort(db, job)?;
             self.pay(db, job, Units(0))
+        })
+    }
+
+    fn stamp_claim(&self, db: &Connection, job: &Job) -> Result<()> {
+        let sql = "UPDATE batch_jobs SET poll_after=unixepoch() WHERE digest=?";
+        one(db.execute(sql, [job.digest()])?, Error::Conflict)
+    }
+
+    /// The same for a claimed submission that certainly never reached the provider. False while
+    /// the claim is younger than `quiet` seconds: its POST may still be on the way, and then the
+    /// provider can't know the job yet. Python's claims have no time, so the wait for them begins
+    /// with the first call.
+    pub fn release_dispatched(&self, job: &Job, quiet: u32) -> Result<bool> {
+        if job.phase != Phase::Dispatched {
+            return Err(Error::Conflict);
+        }
+        self.ledger.write(|db| {
+            let sql = "SELECT poll_after, poll_after<=unixepoch()-? FROM batch_jobs \
+                       WHERE digest=? AND phase='dispatched'";
+            let found: Option<(i64, bool)> = db
+                .query_row(sql, params![quiet, job.digest()], |row| Ok((row.get(0)?, row.get(1)?)))
+                .optional()?;
+            match found.ok_or(Error::Conflict)? {
+                (0, _) => {
+                    self.stamp_claim(db, job)?;
+                    Ok(false)
+                }
+                (_, false) => Ok(false),
+                (_, true) => {
+                    self.abort(db, job)?;
+                    self.pay(db, job, Units(0))?;
+                    Ok(true)
+                }
+            }
         })
     }
 

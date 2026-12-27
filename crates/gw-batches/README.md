@@ -52,7 +52,7 @@ A result of 45 MiB raised the memory of the test driver by 48 MiB at settlement.
 | --- | --- | --- |
 | Submission, cancel or deletion failed before a byte left | Stays claimed, money held | Undone, money returned (ruling 9.4) |
 | Client leaves during a request | Cancelled, and undone if nothing was sent | Runs to its end |
-| Crash between claim and POST | No command returns the money | `abandon`, with the operator's evidence |
+| Crash between claim and POST | No command returns the money | `abandon`, with the operator's evidence, once the claim is older than any POST can be |
 | Deletion without an answer | The file stays hidden for good | `deletes` asks the provider |
 | Reply body that takes too long | 503 | 502 if the provider client reports it as a rejected reply |
 | Deletion that times out | 504 or 502 | 503 |

@@ -231,16 +231,20 @@ impl BatchStore {
         self.ledger.write(|db| self.move_file(db, file, "deleting", "state='active'"))
     }
 
-    /// Files whose deletion has no known result, for an operator.
-    pub fn deleting(&self, limit: usize) -> Result<Vec<File>> {
+    /// Files whose deletion has no known result, for an operator, with their place in the table.
+    /// A damaged one doesn't hide the others.
+    pub fn deleting(&self, after: i64, limit: usize) -> Result<Vec<(i64, Result<File>)>> {
         self.ledger.read(|db| {
             // The owner is part of what the envelope has to confirm.
-            let sql = "SELECT owner,digest,route,locator,kind,envelope FROM batch_files \
-                       WHERE state='deleting' ORDER BY ordinal LIMIT ?";
-            let found = crate::store::rows(db, sql, [i64::try_from(limit).unwrap_or(i64::MAX)])?;
+            let sql = "SELECT ordinal,owner,digest,route,locator,kind,envelope FROM batch_files \
+                       WHERE state='deleting' AND ordinal>? ORDER BY ordinal LIMIT ?";
+            let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+            let found = crate::store::rows(db, sql, [after, limit])?;
             let decode = |mut row: Cells| {
+                let place = row.text.remove(0).and_then(|text| text.parse().ok());
+                let place: i64 = place.ok_or(Error::Failed)?;
                 let owner = row.text.remove(0).ok_or(Error::Failed)?;
-                self.decode_file(&row, &owner)
+                Ok((place, self.decode_file(&row, &owner)))
             };
             found.into_iter().map(decode).collect()
         })
