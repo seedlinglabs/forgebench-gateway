@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import ssl
-from functools import lru_cache
+from functools import cached_property, lru_cache
 
 import aiohttp
 import httpx
@@ -142,6 +142,19 @@ class _Stream(httpx.AsyncByteStream):
         finally:
             await self.aclose()
 
+    async def read_all(self) -> bytes:
+        """Read the body under the caller's deadline instead of a timer for each read."""
+        try:
+            return await self._response.content.read()
+        except TimeoutError as exc:
+            raise httpx.ReadTimeout("Provider read timed out") from exc
+        except aiohttp.ClientPayloadError as exc:
+            raise httpx.RemoteProtocolError("Incomplete provider response") from exc
+        except (aiohttp.ClientError, OSError) as exc:
+            raise httpx.ReadError("Provider read failed") from exc
+        finally:
+            await self.aclose()
+
     async def aclose(self):
         if self._timer is not None:
             self._timer.cancel()
@@ -159,8 +172,95 @@ def _target(url: str) -> URL:
     return URL(url, encoded=True)
 
 
+@lru_cache(maxsize=256)
+def _destination(url: str) -> tuple[httpx.URL, URL] | None:
+    """Parse an endpoint once. None leaves credentials, relative URLs and re-encoded paths to HTTPX."""
+    parsed = httpx.URL(url)
+    if parsed.userinfo or not parsed.host:
+        return None
+    target = _target(str(parsed))
+    if target.raw_path_qs.encode("ascii") != parsed.raw_path:
+        return None
+    return parsed, target
+
+
+@lru_cache(maxsize=256)
+def _client_timeout(connect: float | None) -> aiohttp.ClientTimeout:
+    return aiohttp.ClientTimeout(total=None, connect=connect, sock_connect=connect, ceil_threshold=float("inf"))
+
+
+class _Connector(aiohttp.TCPConnector):
+    """Mark failures to obtain a connection, for sessions without trace hooks."""
+
+    async def connect(self, req, traces, timeout):
+        try:
+            return await super().connect(req, traces, timeout)
+        except (TimeoutError, aiohttp.ClientConnectorError) as exc:
+            exc.forgebench_unacquired = True
+            raise
+
+
+def _unacquired(exc: BaseException) -> bool:
+    # aiohttp wraps a connector timeout in its own exception.
+    return any(getattr(e, "forgebench_unacquired", False) for e in (exc, exc.__cause__))
+
+
+class BufferedPost:
+    """A complete POST whose caller bounds the entire exchange with one deadline.
+
+    It carries what the transport reads from an httpx.Request. Sending never
+    modifies it, so a retry before transmission can reuse it.
+    """
+
+    __slots__ = ("url", "target", "headers", "content", "connect", "extensions")
+
+    def __init__(
+        self, destination: tuple[httpx.URL, URL], headers: list[tuple[str, str]], content: bytes, connect: float,
+    ):
+        self.url, self.target = destination
+        self.headers = headers
+        self.content = content
+        self.connect = connect
+        self.extensions: dict = {}
+
+
+class _BufferedResponse(httpx.Response):
+    """A 2xx response with an unencoded body. Parse its headers only when they are read."""
+
+    def __init__(self, status_code: int, raw_headers, stream: _Stream):
+        self.status_code = status_code
+        self.raw_headers = raw_headers
+        self.stream = stream
+        self._request = self.next_request = None
+        self.extensions = {}
+        self.history = []
+        self.is_closed = self.is_stream_consumed = False
+        self.default_encoding = "utf-8"
+        self._num_bytes_downloaded = 0
+
+    @cached_property
+    def headers(self) -> httpx.Headers:
+        return httpx.Headers(self.raw_headers)
+
+    async def aread(self) -> bytes:
+        if not hasattr(self, "_content"):
+            if self.is_stream_consumed:
+                raise httpx.StreamConsumed()
+            if self.is_closed:
+                raise httpx.StreamClosed()
+            self.is_stream_consumed = True
+            content = await self.stream.read_all()
+            self._num_bytes_downloaded = len(content)
+            self.is_closed = True
+            self._content = content
+        return self._content
+
+
 class AiohttpTransport(httpx.AsyncBaseTransport):
     """One event loop and one direct origin. Only native GET and byte POST are supported."""
+
+    request_type = BufferedPost
+    destination = staticmethod(_destination)
 
     def __init__(self, *, verify: ssl.SSLContext, limits: httpx.Limits):
         maximum = limits.max_connections
@@ -173,26 +273,31 @@ class AiohttpTransport(httpx.AsyncBaseTransport):
         self._slots = _PoolSlots(maximum)
         self._kept = asyncio.BoundedSemaphore(self._pooled_limit)
         self._sessions = {}
+        self._connectors = {}
         self._verify = verify
         self._limits = limits
 
-    def _session(self, pooled):
-        if pooled not in self._sessions:
-            connector = aiohttp.TCPConnector(
-                ssl=self._verify,
-                limit=self._pooled_limit if pooled else self._limits.max_connections,
-                force_close=not pooled,
-                keepalive_timeout=self._limits.keepalive_expiry if pooled else None,
-            )
-            self._sessions[pooled] = aiohttp.ClientSession(
+    def _session(self, pooled, traced):
+        session = self._sessions.get((pooled, traced))
+        if session is None:
+            connector = self._connectors.get(pooled)
+            if connector is None:
+                connector = self._connectors[pooled] = _Connector(
+                    ssl=self._verify,
+                    limit=self._pooled_limit if pooled else self._limits.max_connections,
+                    force_close=not pooled,
+                    keepalive_timeout=self._limits.keepalive_expiry if pooled else None,
+                )
+            session = self._sessions[pooled, traced] = aiohttp.ClientSession(
                 connector=connector,
+                connector_owner=False,
                 cookie_jar=aiohttp.DummyCookieJar(),
                 auto_decompress=False,
                 trust_env=False,
-                trace_configs=[_trace_config()],
+                trace_configs=[_trace_config()] if traced else None,
                 skip_auto_headers={"Content-Type", "Accept", "Accept-Encoding", "User-Agent"},
             )
-        return self._sessions[pooled]
+        return session
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         if request.method not in ("GET", "POST") or "transfer-encoding" in request.headers:
@@ -201,9 +306,30 @@ class AiohttpTransport(httpx.AsyncBaseTransport):
         if target.raw_path_qs.encode("ascii") != request.url.raw_path:
             raise httpx.LocalProtocolError("Provider request target changed")
         data = _Payload(request) if request.method == "POST" else None
-        trace = _RequestTrace(request.extensions.get("trace"))
         limits = request.extensions.get("timeout", {})
-        await self._slots.acquire(limits.get("pool"))
+        response, stream = await self._exchange(
+            request.method, target, request.headers.multi_items(), data,
+            pool=limits.get("pool"), connect=limits.get("connect"), read=limits.get("read"),
+            trace=_RequestTrace(request.extensions.get("trace")),
+            quickack=request.extensions.get(_STREAM_QUICKACK),
+        )
+        return httpx.Response(response.status, headers=response.raw_headers, stream=stream)
+
+    async def post(self, request: BufferedPost) -> httpx.Response:
+        """Send a request whose caller owns the deadline, so only connecting needs timers."""
+        response, stream = await self._exchange(
+            "POST", request.target, request.headers, aiohttp.BytesPayload(request.content),
+            pool=request.connect, connect=request.connect,
+        )
+        if 200 <= response.status < 300 and "Content-Encoding" not in response.headers:
+            return _BufferedResponse(response.status, response.raw_headers, stream)
+        return httpx.Response(response.status, headers=response.raw_headers, stream=stream)
+
+    async def _exchange(
+        self, method, target, headers, data, *, pool, connect, read=None, trace=None, quickack=False,
+    ) -> tuple[aiohttp.ClientResponse, _Stream]:
+        """Send and read the response headers. Without a trace the caller bounds the whole exchange."""
+        await self._slots.acquire(pool)
         response = None
         pooled_slot = None
         handed_off = False
@@ -211,24 +337,24 @@ class AiohttpTransport(httpx.AsyncBaseTransport):
             if not self._kept.locked():
                 await self._kept.acquire()
                 pooled_slot = self._kept
-            session = self._session(pooled_slot is not None)
-            connect = limits.get("connect")
-            read = limits.get("read")
-            # Every caller also bounds pool acquisition through first byte with
-            # one total deadline. Keep socket timers off during downstream yield.
-            async with asyncio.timeout(read):
-                response = await session.request(
-                    request.method,
-                    target,
-                    data=data,
-                    headers=request.headers.multi_items(),
-                    allow_redirects=False,
-                    trace_request_ctx=trace,
-                    timeout=aiohttp.ClientTimeout(
-                        total=None, connect=connect, sock_connect=connect, ceil_threshold=float("inf")
-                    ),
-                )
-            if (request.extensions.get(_STREAM_QUICKACK) and 200 <= response.status < 300
+            session = self._session(pooled_slot is not None, trace is not None)
+            sending = session.request(
+                method,
+                target,
+                data=data,
+                headers=headers,
+                allow_redirects=False,
+                trace_request_ctx=trace,
+                timeout=_client_timeout(connect),
+            )
+            if trace is None:
+                response = await sending
+            else:
+                # Every caller also bounds pool acquisition through first byte with
+                # one total deadline. Keep socket timers off during downstream yield.
+                async with asyncio.timeout(read):
+                    response = await sending
+            if (quickack and 200 <= response.status < 300
                     and response.version in (aiohttp.HttpVersion10, aiohttp.HttpVersion11)
                     and not response.closed):
                 # aiohttp can release the connection at EOF before request()
@@ -236,24 +362,21 @@ class AiohttpTransport(httpx.AsyncBaseTransport):
                 connection = response.connection
                 if connection is not None:
                     _ack_stream_headers(connection.transport)
-            result = httpx.Response(
-                response.status,
-                headers=response.raw_headers,
-                stream=_Stream(response, self._slots, pooled_slot, read),
-            )
+            stream = _Stream(response, self._slots, pooled_slot, read)
             handed_off = True
-            return result
+            return response, stream
         except (aiohttp.ConnectionTimeoutError, aiohttp.ClientConnectorError) as exc:
-            if trace.acquired_connection:
+            if not _unacquired(exc) if trace is None else trace.acquired_connection:
                 # A connection-shaped error after acquisition is ambiguous. Keep
                 # it out of the native sender's retryable connection errors.
                 raise httpx.RemoteProtocolError("Provider connection failed after acquisition") from exc
-            await trace.connection_failed()
+            if trace is not None:
+                await trace.connection_failed()
             if isinstance(exc, aiohttp.ConnectionTimeoutError):
                 raise httpx.ConnectTimeout("Provider connection timed out") from exc
             raise httpx.ConnectError("Provider connection failed") from exc
         except TimeoutError as exc:
-            if data is not None and data.write_timed_out:
+            if trace is not None and data is not None and data.write_timed_out:
                 raise httpx.WriteTimeout("Provider write timed out") from exc
             raise httpx.ReadTimeout("Provider headers timed out") from exc
         except (aiohttp.ClientError, OSError) as exc:
@@ -270,3 +393,5 @@ class AiohttpTransport(httpx.AsyncBaseTransport):
         self._slots.close()
         for session in self._sessions.values():
             await session.close()
+        for connector in self._connectors.values():
+            await connector.close()

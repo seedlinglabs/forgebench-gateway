@@ -18,6 +18,7 @@ to the caller so it can account for a partial response.
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import socket
 import ssl
@@ -54,6 +55,7 @@ MAX_PINNED_KEEPALIVE_CONNECTIONS = 8
 
 # Bound both wire and decoded diagnostics before JSON parsing or credential masking.
 MAX_ERROR_BODY_BYTES = 64 * 1024
+_HTTPX_LOG = logging.getLogger("httpx")
 _OMITTED_ERROR = b"Provider error body omitted"
 
 _QUICKACK = getattr(socket, "TCP_QUICKACK", None) if sys.platform == "linux" else None
@@ -242,6 +244,31 @@ class _LeasedStream(httpx.AsyncByteStream):
                 release()
 
 
+class _DirectClient(_ProviderClient):
+    """An aiohttp pool that can also send complete requests without HTTPX's client layers."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.buffered_post = kwargs["transport"].request_type
+        self.destination = kwargs["transport"].destination
+        self.default_headers = tuple(self.headers.multi_items())
+
+    async def send_buffered(self, request) -> httpx.Response:
+        if self.is_closed:
+            raise RuntimeError("Cannot send a request, as the client has been closed.")
+        response = await self._transport.post(request)
+        if response.has_redirect_location:
+            # HTTPX rejects a redirect it cannot parse, even when it will not follow it.
+            try:
+                self._build_redirect_request(
+                    httpx.Request("POST", request.url, headers=request.headers, content=request.content), response,
+                )
+            except BaseException:
+                await response.aclose()
+                raise
+        return response
+
+
 class _OriginClient(_ProviderClient):
     """Queue before HTTPcore, which can reassign pending requests even after aclose."""
 
@@ -387,7 +414,7 @@ def client(origin: str, *, pinned: bool = False) -> httpx.AsyncClient:
             if (proxies.get(url.scheme) or proxies.get("all")) and not proxy_bypass(url.netloc):
                 raise ValueError(_DIRECT_CONNECTIONS_REQUIRED)
             adapter = backend(verify=_tls(), limits=limits)
-        client_type = _OriginClient if adapter is None else _ProviderClient
+        client_type = _OriginClient if adapter is None else _ProviderClient if backend is None else _DirectClient
         pool = client_type(
             verify=_tls(),
             cookies=CookieJar(policy=DefaultCookiePolicy(allowed_domains=())),
@@ -445,9 +472,61 @@ async def _drain_close(closing: asyncio.Future):
 
 
 @lru_cache(maxsize=256)
+def _origin(url: str) -> str:
+    parts = urlsplit(url)
+    return f"{parts.scheme}://{parts.netloc}"
+
+
+@lru_cache(maxsize=256)
 def _url(url: str) -> httpx.URL:
     """Parse each provider endpoint once. httpx.URL is immutable."""
     return httpx.URL(url)
+
+
+@lru_cache(maxsize=256)
+def _header_template(authority: bytes, names: tuple[str, ...], defaults: tuple) -> list | None:
+    """Return (wire name, caller's name or fixed value) in the order HTTPX sends them.
+
+    HTTPX puts Host first, then the client's defaults, then the caller's headers
+    and Content-Length. None leaves an unusual combination to HTTPX.
+    """
+    lowered = [name.lower() for name in names]
+    if (
+        not authority or len(set(lowered)) != len(lowered)
+        or not {"host", "content-length", "transfer-encoding", "cookie"}.isdisjoint(lowered)
+        or not all(name.isascii() for name in names)
+    ):
+        return None
+    fixed = [("host", authority.decode("ascii"))]
+    fixed += [(name, value) for name, value in defaults if name not in lowered]
+    return [(name, None, value) for name, value in fixed] + [
+        (lower, name, None) for lower, name in zip(lowered, names)
+    ]
+
+
+def _buffered_post(pool: httpx.AsyncClient, url: str, headers: Mapping[str, str], content: bytes, connect: float):
+    """Build the request HTTPX would send through the aiohttp transport, without its generic layers.
+
+    Return None if any of those layers could change the request or report on it.
+    """
+    direct = getattr(pool, "buffered_post", None)
+    if direct is None or not content or type(content) is not bytes or _HTTPX_LOG.isEnabledFor(logging.INFO):
+        return None
+    destination = pool.destination(url)
+    if destination is None:
+        return None
+    template = _header_template(destination[0].netloc, tuple(headers), pool.default_headers)
+    if template is None:
+        return None
+    wire = []
+    for name, source, value in template:
+        if source is not None:
+            value = headers[source]
+            if type(value) is not str or not value.isascii():
+                return None
+        wire.append((name, value))
+    wire.append(("content-length", str(len(content))))
+    return direct(destination, wire, content, connect)
 
 
 def _request(
@@ -456,8 +535,7 @@ def _request(
     limit = min(CONNECT_TIMEOUT_S, timeout)
     deadlines = httpx.Timeout(timeout, connect=limit, pool=limit)
     if pin is None:
-        parts = urlsplit(url)
-        pool = client(f"{parts.scheme}://{parts.netloc}")
+        pool = client(_origin(url))
         return pool, pool.build_request("POST", _url(url), headers=headers, content=content, timeout=deadlines)
 
     # Authorization is the caller's responsibility. Dial exactly its validated
@@ -550,8 +628,9 @@ async def _open_response(pool, request: httpx.Request, *, alternates) -> httpx.R
     limit = _attempts.get() or 1
     if alternates:
         limit = min(limit, 1 + len(alternates))
+    buffered = not isinstance(request, httpx.Request)
     if limit == 1 and tracker is None:
-        return await pool.send(request, stream=True)
+        return await (pool.send_buffered(request) if buffered else pool.send(request, stream=True))
 
     previously_sent = tracker is not None and tracker.started
     # Only retry failures before transmission. Keep all attempts inside the
@@ -563,7 +642,7 @@ async def _open_response(pool, request: httpx.Request, *, alternates) -> httpx.R
         if tracker is not None:
             tracker.started = True
         try:
-            response = await pool.send(request, stream=True)
+            response = await (pool.send_buffered(request) if buffered else pool.send(request, stream=True))
             break
         except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout) as exc:
             if alternates and (
@@ -590,6 +669,8 @@ async def _open_response(pool, request: httpx.Request, *, alternates) -> httpx.R
                     "POST", url, headers=headers, content=request.content,
                     extensions=extensions,
                 )
+                continue
+            if buffered:
                 continue
             request = httpx.Request(
                 request.method, request.url, headers=request.headers,
@@ -724,7 +805,12 @@ async def send(
     """POST ``content`` and read the whole 2xx answer within ``timeout``. ``secrets`` are masked in any error."""
     if pin is not None and alternates:
         raise ValueError("A pinned request cannot change destination")
-    pool, request = _request(url, headers, content, timeout, pin=pin)
+    request = None
+    if pin is None and not alternates:
+        pool = client(_origin(url))
+        request = _buffered_post(pool, url, headers, content, min(CONNECT_TIMEOUT_S, timeout))
+    if request is None:
+        pool, request = _request(url, headers, content, timeout, pin=pin)
     accepted = False
 
     def on_accept() -> None:
