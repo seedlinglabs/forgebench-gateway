@@ -14,6 +14,15 @@ from hashlib import sha1
 import hiredis
 
 
+def _bulk(parts) -> bytes:
+    out = []
+    for part in parts:
+        if type(part) is not bytes:
+            part = str(part).encode()
+        out.append(b"$%d\r\n%b\r\n" % (len(part), part))
+    return b"".join(out)
+
+
 def _encode(*parts) -> bytes:
     out = [b"*%d\r\n" % len(parts)]
     for part in parts:
@@ -139,6 +148,23 @@ class PipelinedScripts:
                 raise reply
             return reply
 
+        def bind(keys, first, last):
+            """Encode the arguments that never change once. The rest go between them."""
+            head = _bulk(("EVALSHA", digest, len(keys), *keys, *first))
+            tail = _bulk(last)
+            fixed = 3 + len(keys) + len(first) + len(last)
+
+            async def call(*middle):
+                reply = await self._send(b"*%d\r\n%b%b%b" % (fixed + len(middle), head, _bulk(middle), tail))
+                if isinstance(reply, Exception):
+                    if isinstance(reply, hiredis.ReplyError) and str(reply).startswith("NOSCRIPT"):
+                        return await run(keys=keys, args=(*first, *middle, *last))
+                    raise reply
+                return reply
+
+            return call
+
+        run.bind = bind
         return run
 
     async def _send(self, payload: bytes):

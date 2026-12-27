@@ -213,8 +213,12 @@ def _money(value: int) -> str:
 
 
 async def _execute(script: Callable[..., Awaitable[object]], key: bytes, *args: str | bytes) -> object:
+    return await _result(script(keys=[key], args=args))
+
+
+async def _result(pending: Awaitable[object]) -> object:
     try:
-        result = await script(keys=[key], args=args)
+        result = await pending
     except Exception:  # noqa: BLE001 - injected drivers have no shared error type
         # Do not expose driver details, infer a denial, or compensate for a
         # possibly committed write. asyncio cancellation propagates unchanged.
@@ -304,6 +308,7 @@ class ValkeyBudgetGroup:
         self._key = _name(ledger)
         self._window: tuple[str, ...] = ()
         self._prefix = ""
+        self._bound = None
         if not isinstance(limits, Mapping):
             raise TypeError("Expected a mapping of budget scopes to limits")
         limits = dict(limits)
@@ -340,15 +345,18 @@ class ValkeyBudgetGroup:
         group = cls(client, _month_key(namespace, month), limits)
         group._window = _window(day, 1)
         group._prefix = month + ":"
+        if bind := getattr(group._script, "bind", None):
+            group._bound = bind([group._key], group._window, (group._terms, *group._scopes))
         return group
 
     async def _request(self, op: str, hold: Hold, actual: int | None, *, hint: str = "") -> str:
         if self._prefix and not hold.attempt.startswith(self._prefix):
             raise BudgetConflict
-        reply = await _execute(
-            self._script, self._key, *self._window, op, b"a:" + hold.attempt.encode(), _money(hold.estimate),
-            hint if actual is None else _money(actual), self._terms, *self._scopes,
-        )
+        varying = op, b"a:" + hold.attempt.encode(), _money(hold.estimate), hint if actual is None else _money(actual)
+        if self._bound is None:
+            reply = await _execute(self._script, self._key, *self._window, *varying, self._terms, *self._scopes)
+        else:
+            reply = await _result(self._bound(*varying))
         if type(reply) is not str:
             raise GatewayError(503, "Gateway budget unavailable")
         if reply == "conflict":
