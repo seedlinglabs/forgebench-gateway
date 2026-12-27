@@ -202,7 +202,7 @@ def _client_timeout(connect: float | None) -> aiohttp.ClientTimeout:
 
 
 class _Connector(aiohttp.TCPConnector):
-    """Mark failures to obtain a connection, for sessions without trace hooks."""
+    """Reuse the newest idle connection, and mark failures to obtain one for sessions without trace hooks."""
 
     async def connect(self, req, traces, timeout):
         try:
@@ -210,6 +210,16 @@ class _Connector(aiohttp.TCPConnector):
         except (TimeoutError, aiohttp.ClientConnectorError) as exc:
             exc.forgebench_unacquired = True
             raise
+
+    def _release(self, key, protocol, *, should_close=False):
+        # aiohttp takes idle connections from the left and returns them on the
+        # right. The oldest is the likeliest to be closed by the provider just as
+        # a request is written to it, and a POST that may have been sent is not
+        # repeated. The newest also keeps more of its TCP congestion window.
+        super()._release(key, protocol, should_close=should_close)
+        idle = self._conns.get(key)
+        if idle and idle[-1][0] is protocol:
+            idle.appendleft(idle.pop())
 
 
 def _unacquired(exc: BaseException) -> bool:
