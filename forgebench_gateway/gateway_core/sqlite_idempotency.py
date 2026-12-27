@@ -121,7 +121,9 @@ class SQLiteIdempotencyStore:
             if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077 or info.st_uid != os.geteuid():
                 raise StorageError("Use a private regular file")
             with closing(sqlite3.connect(self.path.as_uri() + "?mode=rw", uri=True, timeout=5)) as db, db:
-                db.execute("PRAGMA synchronous=FULL")
+                # FULL can undo a confirmed commit in a power failure. A lost
+                # claim would let a retry reach the provider a second time.
+                db.execute("PRAGMA synchronous = EXTRA")
                 db.execute("BEGIN IMMEDIATE")
                 if operation == self._claim and not db.execute("PRAGMA user_version").fetchone()[0]:
                     self._initialize(db)
