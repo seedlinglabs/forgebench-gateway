@@ -446,57 +446,257 @@ fn only_wording(difference: &gw_golden::Difference) -> bool {
         && cut(&difference.expected) == cut(&difference.actual)
 }
 
+/// Broken streams that Python answers by how their bytes arrive. If good events share a read with
+/// the bad one, it drops them, and the client gets a 502. The gateway always hands them over, as
+/// Python does when each event has a read of its own. The hold stays pending either way.
+///
+/// This is wt-rc5's own answer to the same bytes, one event for each read. It also gave it for
+/// single bytes and for at least 19 of 20 random cuts. The others lost the last good events, or all
+/// of them. It takes the place of the recording, and has to be met at every cut.
+struct Arrival {
+    cases: &'static [&'static str],
+    /// Whether the response ended properly.
+    clean: bool,
+    state: &'static str,
+    body: &'static str,
+}
+const ARRIVALS: &[Arrival] = &[
+    Arrival {
+        cases: &[
+            "anthropic_compatible/messages/hosted/customer-messages-invalid-stream-cannot-settle.3",
+            "anthropic_compatible/messages/hosted/customer-messages-invalid-stream-cannot-settle.4",
+            "anthropic_compatible/messages/hosted/customer-messages-invalid-stream-cannot-settle.5",
+            "anthropic_compatible/messages/hosted/customer-messages-invalid-stream-cannot-settle.7",
+        ],
+        clean: true,
+        state: "failed",
+        body: r#"event: message_start
+data: {"type":"message_start","message":{"type":"message","id":"msg_test","model":"public-alias","role":"assistant","content":[],"stop_reason":null,"usage":{"input_tokens":5,"output_tokens":1,"cache_read_input_tokens":2}}}
+
+event: content_block_start
+data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hi"}}
+
+event: content_block_stop
+data: {"type":"content_block_stop","index":0}
+
+event: error
+data: {"type":"error","error":{"type":"api_error","message":"Incomplete customer Messages stream"}}
+
+"#,
+    },
+    Arrival {
+        cases: &[
+            "anthropic_compatible/messages/hosted/customer-messages-invalid-stream-cannot-settle.6",
+        ],
+        clean: true,
+        state: "failed",
+        body: r#"event: message_start
+data: {"type":"message_start","message":{"type":"message","id":"msg_test","model":"public-alias","role":"assistant","content":[],"stop_reason":null,"usage":{"input_tokens":5,"output_tokens":1,"cache_read_input_tokens":2}}}
+
+event: content_block_start
+data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}
+
+event: error
+data: {"type":"error","error":{"type":"api_error","message":"Incomplete customer Messages stream"}}
+
+"#,
+    },
+    Arrival {
+        cases: &["anthropic_compatible/messages/stream/bad-utf8"],
+        clean: true,
+        state: "failed",
+        body: r#"event: message_start
+data: {"type":"message_start","message":{"id":"msg_up1","type":"message","role":"assistant","model":"public-alias","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":11,"cache_creation_input_tokens":0,"cache_read_input_tokens":2,"output_tokens":1}}}
+
+event: content_block_start
+data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}
+
+event: error
+data: {"type":"error","error":{"type":"api_error","message":"Incomplete customer Messages stream"}}
+
+"#,
+    },
+    Arrival {
+        cases: &["bedrock/chat/stream/bad-checksum"],
+        clean: false,
+        state: "interrupted",
+        body: r#"data: {"id": "chatcmpl-<gen:1:hex32>", "object": "chat.completion.chunk", "model": "public-alias", "created": 1797336000, "choices": [{"index": 0, "delta": {"role": "assistant"}, "finish_reason": null}]}
+
+"#,
+    },
+    Arrival {
+        cases: &[
+            "openai_compatible_responses/responses/hosted/customer-responses-stream-rejects-ambiguous-or-non-text-events.11",
+        ],
+        clean: true,
+        state: "failed",
+        body: r#"event: response.created
+data: {"type":"response.created","model":"public-alias","response":{"object":"response","model":"public-alias","id":"resp_123","status":"in_progress","output":[],"usage":null}}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","delta":"x","sequence_number":2}
+
+event: error
+data: {"type":"error","code":"server_error","message":"Invalid customer Responses stream","error":{"type":"server_error","message":"Invalid customer Responses stream"}}
+
+"#,
+    },
+    Arrival {
+        cases: &["openai_compatible_responses/responses/stream/bad-utf8"],
+        clean: true,
+        state: "failed",
+        body: r#"event: response.created
+data: {"type":"response.created","sequence_number":0,"response":{"id":"resp_up1","object":"response","created_at":1700000000,"status":"in_progress","error":null,"incomplete_details":null,"model":"public-alias","output":[],"store":false,"usage":null}}
+
+event: response.in_progress
+data: {"type":"response.in_progress","sequence_number":1,"response":{"id":"resp_up1","object":"response","created_at":1700000000,"status":"in_progress","error":null,"incomplete_details":null,"model":"public-alias","output":[],"store":false,"usage":null}}
+
+event: response.output_item.added
+data: {"type":"response.output_item.added","sequence_number":2,"output_index":0,"item":{"type":"message","id":"msg_up1","status":"in_progress","role":"assistant","content":[]}}
+
+event: response.content_part.added
+data: {"type":"response.content_part.added","sequence_number":3,"item_id":"msg_up1","output_index":0,"content_index":0,"part":{"type":"output_text","text":"","annotations":[]}}
+
+event: error
+data: {"type":"error","code":"server_error","message":"Invalid customer Responses stream","error":{"type":"server_error","message":"Invalid customer Responses stream"}}
+
+"#,
+    },
+];
+
+/// Put Python's answer for one event at a time in place of the recorded one.
+fn one_event_each(case: &mut Case) -> bool {
+    let Some(python) = ARRIVALS.iter().find(|a| a.cases.contains(&&*case.id)) else { return false };
+    let [attempt] = &mut *case.attempts else { panic!("{}: one attempt", case.id) };
+    assert_eq!(attempt.charged, None, "{}", case.id);
+    let outcome = attempt.outcome.as_mut().unwrap();
+    assert_eq!(outcome.proof, gw_golden::Proof::Unknown, "{}", case.id);
+    (outcome.state, outcome.status) = (python.state.into(), Some(200));
+    case.response.headers.retain(|(name, _)| name != "x-should-retry");
+    for (name, value) in &mut case.response.headers {
+        if name == "content-type" {
+            *value = "text/event-stream; charset=utf-8".into();
+        }
+    }
+    case.response.status = 200;
+    case.response.body = python.body.into();
+    case.response.clean = python.clean;
+    case.split_sensitive = gw_golden::case::Sensitive::No;
+    true
+}
+
+/// Whether every difference is only an identifier that the gateway invented for a provider request:
+/// the right shape, and the same one wherever Python used the same one.
+fn invented_ids(all: &[gw_golden::replay::Finding]) -> bool {
+    let mut names: HashMap<(String, &str), &str> = HashMap::new();
+    all.iter().all(|finding| {
+        let d = &finding.difference;
+        let id = |text: &'_ str| -> Option<(usize, usize)> {
+            let at = text.find("call_")? + 5;
+            Some((at, text.len().checked_sub(1)?))
+        };
+        let (Some((a, b)), Some((c, e))) = (id(&d.expected), id(&d.actual)) else { return false };
+        let (Some(label), Some(name)) = (d.expected.get(a..b), d.actual.get(c..e)) else {
+            return false;
+        };
+        d.part.starts_with("provider[")
+            && d.part.contains("].body.")
+            && d.expected[..a] == *"\"call_"
+            && d.actual[..c] == *"\"call_"
+            && label.starts_with("<gen:")
+            && label.ends_with(":hex24>")
+            && name.len() == 24
+            && name.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+            && *names.entry((format!("{:?}", finding.split), label)).or_insert(name) == name
+    })
+}
+
 /// Why a whole case may differ although no ruling lists it. Every condition is on the recording and
 /// on all of its differences at once, so one more difference makes the case a failure again.
+/// Each names the exact cases or the exact values.
 fn explained(case: &Case, all: &[gw_golden::replay::Finding]) -> Option<&'static str> {
     let every =
         |test: &dyn Fn(&gw_golden::Difference) -> bool| all.iter().all(|f| test(&f.difference));
-    let connect = case
-        .provider
-        .iter()
-        .any(|e| matches!(&e.reply, Reply::Fail(kind) if kind.starts_with("connect")));
-    let freed = |d: &gw_golden::Difference| {
-        let end = |name: &str| d.part.ends_with(name);
-        (end("outcome.proof") && d.expected == "unknown" && d.actual == "unsent")
-            || (end("charged") && d.expected == "null" && d.actual == "0")
+    let is = |d: &gw_golden::Difference, part: &str, expected: &str, actual: &str| {
+        d.part == part && d.expected == expected && d.actual == actual
     };
-    if connect && every(&freed) {
-        return Some("ruling 9.4: a refused connection is free (case not listed in rulings.toml)");
-    }
-    let early = |d: &gw_golden::Difference| d.part == "attempts.count" && d.actual == "0";
-    // The status, the code and the text are compared too, and would be further differences.
-    let refused = (400..500).contains(&case.response.status);
-    if case.provider.is_empty() && refused && every(&early) {
-        return Some("ruling: refused before admission (case not listed in rulings.toml)");
-    }
-    if every(&|d| {
-        d.part.starts_with("provider") && d.expected.contains("<gen:") && d.actual.contains("call_")
-    }) {
+    // The provider's count is no proof, so nothing is charged. Never the other way round.
+    let pending = |d: &gw_golden::Difference| {
+        (d.part == "outcome.proof" && d.actual == "unknown")
+            || (d.part == "charged" && d.actual == "null")
+    };
+    if invented_ids(all) {
         return Some("an invented call ID in a provider request, which the comparison can't match");
     }
-    if every(&|d| d.part == "response.headers.x-should-retry" && d.expected == "false, false") {
+    if every(&|d| is(d, "response.headers.x-should-retry", "false, false", "false")) {
         return Some("Python sends x-should-retry: false twice");
     }
-    if case.id.starts_with("azure/responses/") && case.response.status == 400 {
-        let known = |d: &gw_golden::Difference| d.part.starts_with("response.");
-        if every(&known)
-            && all.iter().any(|f| f.difference.actual.contains("Text pricing unavailable"))
-        {
-            return Some("known: Azure Responses without a price is 503 before 400 (no money)");
-        }
+    const AZURE: [&str; 4] = [
+        "azure/responses/field/input-image",
+        "azure/responses/pair/input-image+tool-choice-allowed",
+        "azure/responses/pair/input-image+tool-choice-required",
+        "azure/responses/pair/input-image+tools-nested",
+    ];
+    if AZURE.contains(&&*case.id)
+        && case.provider.is_empty()
+        && every(&|d| {
+            let refused = "\"Unsupported Azure Responses request\"";
+            is(d, "response.status", "400", "503")
+                || is(d, "response.body.error.message", refused, "\"Text pricing unavailable\"")
+                || is(d, "response.body.error.type", "(absent)", "\"api_error\"")
+                || is(d, "response.body.error.code", "(absent)", "null")
+                || is(d, "response.body.error.param", "(absent)", "null")
+        })
+    {
+        return Some("known: Azure Responses without a price is 503 before 400 (no money)");
     }
-    if case.id.ends_with("/usage-huge-count") {
+    const HUGE: [&str; 2] =
+        ["anthropic/chat/reply/usage-huge-count", "anthropic/messages/reply/usage-huge-count"];
+    if HUGE.contains(&&*case.id) && every(&pending) {
         return Some("counter above 64 bits: the hold stays pending");
     }
-    if every(&|d| d.part.ends_with("call.units") && d.expected.contains("audio_seconds")) {
+    let rounded = |d: &gw_golden::Difference| {
+        let seconds = |text: &str| text.strip_suffix(" audio_seconds")?.parse::<f64>().ok();
+        d.part.ends_with("call.units")
+            && seconds(&d.expected).zip(seconds(&d.actual)).is_some_and(|(a, b)| a.ceil() == b)
+    };
+    if every(&rounded) {
         return Some("audio seconds are rounded up in Call.units (no price uses them)");
     }
-    if case.response.status == 500 && case.response.body == b"Internal Server Error" {
-        return Some("the recorder had no reply for a later send");
-    }
+    const CHECKED: [&str; 2] =
+        ["openai/chat/checked-stream/bad-json", "openai_compatible/chat/checked-stream/bad-json"];
     let tiny = |f: &gw_golden::replay::Finding| f.split == gw_golden::Split::SingleBytes;
-    if case.id.contains("/checked-stream/") && all.iter().all(tiny) {
-        return Some("usage after a refused stream is read for 128 chunks at most");
+    if CHECKED.contains(&&*case.id)
+        && all.iter().all(tiny)
+        && every(&|d| pending(d) || is(d, "outcome.state", "complete", "interrupted"))
+    {
+        return Some(
+            "known: single bytes use up the 128 reads after a refused stream (hold stays)",
+        );
+    }
+    // Python sent a second request, as the gateway does. The recorder had no reply and crashed.
+    const UNSCRIPTED: [&str; 2] = [
+        "anthropic/messages/hosted/standalone-deployment-state-single-attempt-messages-never-retry-an-upstream-reje.1",
+        "anthropic/messages/hosted/standalone-retries-client-can-only-turn-retries-off.5",
+    ];
+    if UNSCRIPTED.contains(&&*case.id)
+        && every(&|d| {
+            is(d, "provider.count", "1", "2")
+                || is(d, "response.status", "500", "502")
+                || is(
+                    d,
+                    "response.headers.content-type",
+                    "text/plain; charset=utf-8",
+                    "application/json",
+                )
+                || is(d, "response.headers.x-should-retry", "(absent)", "false")
+                || (d.part == "response.body" && d.expected == "Internal Server Error")
+        })
+    {
+        return Some("the recorder had no reply for the second send");
     }
     None
 }
@@ -543,6 +743,8 @@ fn recorded_cases_pass_through_the_whole_gateway() {
         }
         None => true,
     });
+    let replaced = cases.iter_mut().filter_map(|c| one_event_each(c).then_some(())).count();
+    println!("compared with Python's answer to one event at a time: {replaced}");
     let rulings = Rulings::load(&root.join("rulings.toml")).unwrap();
     let splits = env("P14_SPLITS").map_or(1, |n| n.parse().unwrap());
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();

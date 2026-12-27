@@ -33,7 +33,7 @@ EVERY_CUT = True
 PATHS = {"chat": execution.CHAT, "messages": execution.PATH_MESSAGES, "responses": execution.PATH_RESPONSES,
          "compact": execution.PATH_RESPONSES_COMPACT, "count_tokens": execution.PATH_COUNT_TOKENS}
 FAMILIES = {
-    "chat": ["openai", "openai", "azure", "gemini", "vertex", "anthropic", "bedrock", "groq"],
+    "chat": ["openai", "openai", "azure", "gemini", "vertex", "anthropic", "bedrock", "groq", "cohere"],
     "messages": ["anthropic", "anthropic", "anthropic_compatible", "minimax"],
     "responses": ["openai", "openai", "azure", "openai_compatible_responses", "xai"],
 }
@@ -72,8 +72,8 @@ async def observe(path, family, chunks, ending, evidence):
     async def finish(outcome):
         seen.append(outcome)
 
-    if ending == "broken" and path == "chat" and family not in ("gemini", "vertex", "vertex_express", "anthropic", "bedrock"):
-        # openai_chat.py relays whole events and ends a broken stream with an error event.
+    if ending == "broken" and path == "chat" and family not in ("gemini", "vertex", "vertex_express", "anthropic", "bedrock", "cohere"):
+        # openai_chat.py relays whole events and ends a broken stream with an error event. cohere.py doesn't use it.
         events = SseEvents()
         chunks = [b"".join(f.raw for f in events.feed(c)) for c in chunks] + [openai_chat._error_event("broke", 500)]
         ending, evidence = "clean", (False, None)

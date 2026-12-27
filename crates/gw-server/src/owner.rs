@@ -22,7 +22,7 @@ use Operation::{
     Chat, Compact, CountTokens, Embeddings, ImageEdits, ImageGenerations, InputTokens, Messages,
     Moderations, Ocr, Rerank, Responses, Speech, Transcriptions, Translations,
 };
-use Served::{All, No};
+use Served::All;
 
 /// Every pair that Python serves. `gemini` interactions have no [`Operation`] and stay in Python.
 pub const TABLE: &[(&str, Operation, Served)] = &[
@@ -30,14 +30,14 @@ pub const TABLE: &[(&str, Operation, Served)] = &[
     ("anthropic", Messages, All),
     ("anthropic", CountTokens, All),
     ("anthropic", Chat, All),
-    ("anthropic_compatible", Messages, No), // invalid streams are refused later than in Python (6 cases)
+    ("anthropic_compatible", Messages, All),
     ("azure", Chat, All),
     ("azure", Embeddings, All),
     ("azure", Responses, All),
     ("azureai", Chat, All),
-    ("bedrock", Chat, No), // a damaged frame after good ones (1 case)
+    ("bedrock", Chat, All),
     ("bedrock_mantle", Responses, All),
-    ("cohere", Chat, No), // the recorded state of a closed stream (7 cases)
+    ("cohere", Chat, All),
     ("cohere", Embeddings, All),
     ("cohere", Rerank, All),
     ("deepgram", Transcriptions, All),
@@ -72,7 +72,7 @@ pub const TABLE: &[(&str, Operation, Served)] = &[
     ("openai", Translations, All),
     ("openai_compatible", Chat, All),
     ("openai_compatible_embeddings", Embeddings, All),
-    ("openai_compatible_responses", Responses, No), // invalid streams (2 cases)
+    ("openai_compatible_responses", Responses, All),
     ("openrouter", Chat, All),
     ("openrouter", Embeddings, All),
     ("openrouter", Responses, All),

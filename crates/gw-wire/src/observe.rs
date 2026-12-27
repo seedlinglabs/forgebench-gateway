@@ -338,8 +338,12 @@ impl UsageObserver {
             Ending::Clean(evidence) => self.ended(evidence),
             // The client of an OpenAI-format Chat stream gets an error event when the connection
             // breaks, so usage reported before that is not final. The other Chat families only
-            // have proof after a clean end.
-            Ending::Broken if self.wire == Wire::Chat && !translated_chat(self.family) => {
+            // have proof after a clean end. Cohere never has any, and its stream just stops.
+            Ending::Broken
+                if self.wire == Wire::Chat
+                    && !translated_chat(self.family)
+                    && self.family.0 != "cohere" =>
+            {
                 self.failed = true;
                 self.stream_error = true;
             }
@@ -533,6 +537,44 @@ mod tests {
         assert!(!charged(&[TEXT, REPORT, REPORT, "[DONE]"], clean()));
         assert!(!charged(&[REPORT, TEXT, "[DONE]"], clean()));
         assert!(!charged(&[TEXT, REPORT, r#"{"error":null}"#], clean()));
+    }
+
+    /// What each Chat family's stream shows a client when the provider's connection breaks. The
+    /// recorded `stream/cut` cases say the same.
+    #[test]
+    fn a_broken_chat_stream_has_failed_only_if_the_client_is_told() {
+        const TEXT: &str = r#"{"choices":[{"delta":{"content":"a"}}]}"#;
+        const REPORT: &str =
+            r#"{"choices":[],"usage":{"prompt_tokens":3,"completion_tokens":4,"total_tokens":7}}"#;
+        let quiet = ["anthropic", "bedrock", "cohere", "gemini", "vertex", "vertex_express"];
+        let told = [
+            "azure",
+            "azureai",
+            "deepseek",
+            "groq",
+            "minimax",
+            "mistral",
+            "moonshot",
+            "nvidia",
+            "openai",
+            "openai_compatible",
+            "openrouter",
+            "sarvam",
+            "together_ai",
+            "vultr",
+            "xai",
+            "zai",
+        ];
+        let all = quiet.map(|f| (f, State::Interrupted)).into_iter();
+        for (family, state) in all.chain(told.map(|f| (f, State::Failed))) {
+            for events in [&[TEXT][..], &[TEXT, REPORT]] {
+                let seen = end(Operation::Chat, family, events, Ending::Broken);
+                assert_eq!((seen.state, seen.proof()), (state, Proof::Unknown), "{family}");
+            }
+            let error = [TEXT, r#"{"error":{"message":"x"}}"#];
+            let seen = end(Operation::Chat, family, &error, Ending::Broken);
+            assert_eq!((seen.state, seen.proof()), (State::Failed, Proof::Unknown), "{family}");
+        }
     }
 
     #[test]
