@@ -4,6 +4,7 @@
    supplementary characters, number of surrogates and counts by class. */
 #define PY_SSIZE_T_CLEAN
 #include <Python.h>
+#include "json_codec.h"
 
 static PyObject *count(PyObject *Py_UNUSED(module), PyObject *args)
 {
@@ -55,14 +56,37 @@ static PyObject *count(PyObject *Py_UNUSED(module), PyObject *args)
 
 static PyMethodDef methods[] = {
     {"count_v1", count, METH_VARARGS, NULL},
+    {"decode_v1", forgebench_json_decode, METH_O, NULL},
+    {"encode_v1", forgebench_json_encode, METH_O, NULL},
     {NULL, NULL, 0, NULL},
 };
+
+static int traverse(PyObject *module, visitproc visit, void *arg)
+{
+    PyObject **keys = PyModule_GetState(module);
+    for (int i = 0; keys != NULL && i < KEY_SLOTS; i++) Py_VISIT(keys[i]);
+    return 0;
+}
+
+static int clear(PyObject *module)
+{
+    PyObject **keys = PyModule_GetState(module);
+    for (int i = 0; keys != NULL && i < KEY_SLOTS; i++) Py_CLEAR(keys[i]);
+    return 0;
+}
+
+static void release(void *module) { clear(module); }
+
 static PyModuleDef_Slot slots[] = {{0, NULL}};
 static struct PyModuleDef module = {
     PyModuleDef_HEAD_INIT,
     .m_name = "forgebench_gateway_accel",
+    .m_size = KEY_SLOTS * sizeof(PyObject *), /* zeroed by the interpreter */
     .m_methods = methods,
     .m_slots = slots,
+    .m_traverse = traverse,
+    .m_clear = clear,
+    .m_free = release,
 };
 
 PyMODINIT_FUNC PyInit_forgebench_gateway_accel(void)

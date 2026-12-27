@@ -4,7 +4,9 @@ import json
 import unittest
 
 from forgebench_gateway.gateway_core.tokens import render_json
-from forgebench_gateway.prompt_sizing import has_cache_control, prompt_bound, token_sizes, usage_from_messages
+from forgebench_gateway.prompt_sizing import (
+    claude_media_sizes, has_cache_control, prompt_bound, token_sizes, usage_from_messages,
+)
 
 
 class HistoryTest(unittest.TestCase):
@@ -80,3 +82,18 @@ class RenderedJsonTest(unittest.TestCase):
             with self.subTest(messages=messages, extra=extra):
                 self.assertEqual(prompt_bound(messages, extra).cache_writes, expected)
                 self.assertEqual(has_cache_control(messages, extra), expected)
+
+    def test_media_is_found_at_every_level(self):
+        image = {"type": "image", "source": {}}
+        text = {"type": "text", "text": "hi"}
+        for content, images in [
+            ("hi", 0), ([text], 0), ([image, text], 1), ([text, image], 1), (image, 1),
+            ([{"type": "tool_result", "content": [text, image]}], 1),
+            ([{"type": "tool_result", "content": image}], 1),
+            ([{"type": "tool_result", "content": [{"type": "tool_result", "content": [image]}]}, image], 2),
+            ([{"type": ["image"], "content": [image]}], 1),
+            ([{"type": "tool_use", "input": {"content": [image]}}], 0),
+        ]:
+            with self.subTest(content=content):
+                messages = [{"role": "user", "content": content}]
+                self.assertEqual(claude_media_sizes(token_sizes([]), {}, messages)[2].images, images)

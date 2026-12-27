@@ -4,7 +4,7 @@ import copy
 import unittest
 
 from forgebench_gateway.providers.direct_chat import chat_request
-from forgebench_gateway.providers.openai_chat import HandBack, _message, _strip_key
+from forgebench_gateway.providers.openai_chat import HandBack, _message, _strip_key, replay_message
 
 
 def build(messages, **extra):
@@ -58,6 +58,22 @@ class ChatRequestTest(unittest.TestCase):
             self.assertEqual(build(user, tools=marked)["tools"], tools({"type": "object", "properties": {"a": {}}}))
             with self.assertRaises(HandBack):
                 build(user, tools=tools({"anyOf": []}))
+
+    def test_a_replay_leaves_out_only_sdk_copies_and_unset_fields(self):
+        call = {"id": "a", "type": "function", "function": {"name": "f", "arguments": "{}"}}
+        plain = {"role": "assistant", "content": None, "tool_calls": [call]}
+        self.assertEqual(replay_message(plain), plain)
+        parsed = {**call, "function": {**call["function"], "parsed_arguments": {}}}
+        for extra in (
+            {"tool_calls": [call, {**call, "index": 1}]}, {"tool_calls": [call, parsed]},
+            {"parsed": 1}, {"refusal": None}, {"annotations": []},
+        ):
+            with self.subTest(extra=extra):
+                sent = replay_message({**plain, **extra})
+                self.assertEqual(sent, {**plain, "tool_calls": [call] * len(extra.get("tool_calls", [call]))})
+        self.assertNotIn("tool_calls", replay_message({**plain, "tool_calls": None}))
+        for odd in ("ab", [1], [{"function": "parsed_arguments"}], [{"index": 1}]):
+            self.assertEqual(replay_message({**plain, "tool_calls": odd})["tool_calls"], odd)
 
 
 if __name__ == "__main__":

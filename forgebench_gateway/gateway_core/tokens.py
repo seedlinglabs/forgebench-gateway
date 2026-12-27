@@ -11,7 +11,7 @@ from typing import Any
 
 # Script-specific rates fitted to o200k_base prose samples after accounting
 # for Latin text. Use the highest measured non-emoji rate for unknown scripts.
-_ASCII_CHARS_PER_TOKEN = 4.5
+ASCII_CHARS_PER_TOKEN = 4.5
 _Ranges = tuple[tuple[int, int], ...]
 _LATIN_RANGES = ((0x0080, 0x024F), (0x1E00, 0x1EFF))
 _SCRIPT_RANGES: tuple[tuple[_Ranges, float], ...] = (
@@ -91,8 +91,8 @@ TEXT_COUNTER_BACKEND = "native" if _native_count is not None else "python"
 def _tokens_from_counts(length: int, counts: list[int]) -> int:
     """Add the terms of ``_count_scripts`` in the same order, so that they round the same way."""
     latin, *others = counts
-    total = (length - sum(counts)) / _ASCII_CHARS_PER_TOKEN
-    total += latin / _ASCII_CHARS_PER_TOKEN
+    total = (length - sum(counts)) / ASCII_CHARS_PER_TOKEN
+    total += latin / ASCII_CHARS_PER_TOKEN
     for n, rate in zip(others, _CLASS_RATES, strict=True):
         total += n * rate
     return max(1, math.ceil(total))
@@ -106,7 +106,7 @@ def estimate_tokens(text: str, *, cache: "NonAsciiCache | None" = None) -> int:
     if not text:
         return 0
     if text.isascii():
-        return max(1, math.ceil(len(text) / _ASCII_CHARS_PER_TOKEN))
+        return max(1, math.ceil(len(text) / ASCII_CHARS_PER_TOKEN))
     if _native_count is not None:
         _, _, _, *counts = _native_count(text)
         return _tokens_from_counts(len(text), counts)
@@ -128,7 +128,7 @@ def estimate_tokens_and_bytes(
     """Return the estimate and strict UTF-8 pricing ceiling in one encoding pass."""
     if text.isascii():
         length = len(text)
-        return math.ceil(length / _ASCII_CHARS_PER_TOKEN), length
+        return math.ceil(length / ASCII_CHARS_PER_TOKEN), length
     if _native_count is not None:
         size, _, surrogates, *counts = _native_count(text)
         if not surrogates:  # encode() below rejects them
@@ -249,7 +249,7 @@ def _estimate_nonascii(length: int, encoded: bytes, cache: NonAsciiCache | None 
 def _count_scripts(length: int, symbols: bytes) -> int:
     text = symbols.decode("utf-8", "surrogatepass")
     n_nonascii = len(text)
-    total = (length - n_nonascii) / _ASCII_CHARS_PER_TOKEN
+    total = (length - n_nonascii) / ASCII_CHARS_PER_TOKEN
     if n_nonascii >= 32:
         # Code and logs often contain only punctuation and symbols after
         # stripping ASCII. One scan can rule out every class except emoji.
@@ -263,14 +263,14 @@ def _count_scripts(length: int, symbols: bytes) -> int:
         # match. Keep Latin and ASCII divisions separate to preserve rounding.
         if first.start() == 0:
             if _LATIN_RUN.fullmatch(text):
-                return max(1, math.ceil(total + n_nonascii / _ASCII_CHARS_PER_TOKEN))
+                return max(1, math.ceil(total + n_nonascii / ASCII_CHARS_PER_TOKEN))
             for run, rate in _SCRIPT_RUNS:
                 if run.fullmatch(text):
                     return max(1, math.ceil(total + n_nonascii * rate))
 
     left = n_nonascii
     latin = len(_LATIN_EXT.findall(text))
-    total += latin / _ASCII_CHARS_PER_TOKEN
+    total += latin / ASCII_CHARS_PER_TOKEN
     left -= latin
     for pat, rate in _TOKENS_PER_CHAR:
         # Script classes are disjoint. Once all characters are accounted

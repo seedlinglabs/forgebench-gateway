@@ -269,6 +269,10 @@ def _user_part(part: Any) -> dict[str, Any]:
 _SDK_NULLS = frozenset({"refusal", "annotations", "audio", "function_call", "tool_calls"})
 
 
+# replay_message may drop these. It also cleans tool_calls.
+_REPLAY_FIELDS = (_SDK_NULLS | {"parsed", "provider_specific_fields"}) - {"tool_calls"}
+
+
 def _replay_call(call: Any, position: int) -> Any:
     if not isinstance(call, dict):
         return call
@@ -289,6 +293,17 @@ def replay_message(message: dict[str, Any], *, direct_openai: bool = False) -> d
     """Reuse an SDK assistant reply without sending its parsed copies or unset fields."""
     if message.get("role") != "assistant":
         return message
+    if _REPLAY_FIELDS.isdisjoint(message):
+        calls = message.get("tool_calls", [])
+        if type(calls) is list:
+            for call in calls:
+                if (
+                    type(call) is not dict or "index" in call
+                    or type(function := call.get("function")) is not dict or "parsed_arguments" in function
+                ):
+                    break
+            else:
+                return message
     sent = {
         k: v for k, v in message.items()
         if k != "parsed" and not (k in _SDK_NULLS and v is None) and not (k == "annotations" and v == [])
@@ -771,13 +786,13 @@ class OpenAIChatSender:
         return headers
 
     async def send_chat(
-        self, payload: dict[str, Any], family: Family, upstream: dict[str, Any], key: str, *, timeout: float,
-        verify_wire_json: bool = False,
+        self, payload: dict[str, Any], family: Family, upstream: dict[str, Any] | Dispatch, key: str,
+        *, timeout: float, verify_wire_json: bool = False,
     ) -> GatewayCompletion:
         metrics = self._metrics()
 
         model, secrets = payload["model"], (key,)
-        content = _encode(upstream)
+        content = upstream.content if isinstance(upstream, Dispatch) else _encode(upstream)
         if metrics is not None:
             metrics.gateway_inflight_inc()
         try:

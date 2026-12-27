@@ -7,6 +7,7 @@ call. Keep credentials and request headers out of both callbacks.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
@@ -33,6 +34,7 @@ from .usage import anthropic_usage
 
 if TYPE_CHECKING:
     from .anthropic_messages import AnthropicMessagesSender
+    from .dispatch import Dispatch
     from .openai_chat import Family, OpenAIChatSender
 
 
@@ -562,6 +564,55 @@ async def execute(call: Call, admit: Admit, send: Callable[[], Awaitable]):
     return result
 
 
+# Encoding a smaller body takes less time than arranging to do it early.
+_EARLY_BYTES = 32_768
+
+
+class _Early:
+    """Compose a large request while its reservation is in flight.
+
+    Nothing here sends. Only ``take`` hands over the result, and callers use it
+    after admission, so a refused reservation just discards the bytes.
+    """
+
+    __slots__ = ("_compose", "_dispatch", "_handle", "_loop")
+
+    def __init__(self, compose: Callable[[], Dispatch]):
+        self._compose = compose
+        self._dispatch: Dispatch | None = None
+        self._loop = asyncio.get_running_loop()
+        # Let the reservation leave first. It may be written on the next pass of
+        # the loop, so start one pass later.
+        self._handle = self._loop.call_soon(self._next_pass)
+
+    def _next_pass(self) -> None:
+        self._handle = self._loop.call_soon(self._run)
+
+    def _run(self) -> None:
+        try:
+            self._dispatch = self._compose()
+        except Exception:  # noqa: BLE001 - take() repeats it, so the error still follows admission
+            pass
+
+    def cancel(self) -> None:
+        self._handle.cancel()
+        self._dispatch = None
+
+    def take(self) -> Dispatch:
+        dispatch = self._dispatch
+        self.cancel()
+        return self._compose() if dispatch is None else dispatch
+
+
+async def _execute_early(call: Call, admit: Admit, compose: Callable[[], Dispatch], send):
+    """``execute`` with ``send`` given the dispatch that ``compose`` returns."""
+    early = _Early(compose)
+    try:
+        return await execute(call, admit, lambda: send(early.take()))
+    finally:
+        early.cancel()
+
+
 async def chat(
     adapter: OpenAIChatSender,
     payload: dict,
@@ -577,6 +628,11 @@ async def chat(
     if admit is None:
         return await send(payload, family, upstream, key, timeout=timeout)
     call = Call.from_request(CHAT, payload["model"], family.name, stream, upstream)
+    if call.prompt_bound.text >= _EARLY_BYTES:
+        return await _execute_early(
+            call, admit, lambda: adapter.compose(family, upstream),
+            lambda dispatch: send(payload, family, dispatch, key, timeout=timeout),
+        )
     return await execute(
         call, admit, lambda: send(payload, family, upstream, key, timeout=timeout)
     )
@@ -688,6 +744,13 @@ async def messages(
     if admit is None:
         return await send()
     call = Call.from_request(path, model, "anthropic", stream, upstream)
+    if call.prompt_bound.text >= _EARLY_BYTES:
+        return await _execute_early(
+            call, admit, lambda: adapter.compose(path, upstream, client_headers=client_headers),
+            lambda dispatch: adapter.send_dispatch(
+                dispatch, path, stream=stream, model=model, key=key, timeout=timeout, credential=credential,
+            ),
+        )
     return await execute(call, admit, send)
 
 
