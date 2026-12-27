@@ -83,8 +83,11 @@ def shared_stores(data: dict, *, environ: Mapping[str, str] | None = None) -> di
                 raise ValueError(f"Invalid {field} for shared idempotency")
             options[key] = value
     pool = primary(budget_only=minutes is None and replay is None and concurrency is None, environ=environ)
-    if os.environ.get("BENCH_PIPE"):  # experiment only
-        from .valkey_pipeline import PipelinedScripts
+    if data.get("valkey_pipeline", False):
+        try:
+            from .valkey_pipeline import PipelinedScripts
+        except ImportError:
+            raise ValueError("Install requirements-valkey.txt for valkey_pipeline") from None
 
         pool = PipelinedScripts(pool)
     kwargs = {"_owned_valkey_client": pool}
@@ -180,7 +183,7 @@ def configure(
         text_prices, embedding_prices, _attempt_id, speech_prices=speech_prices,
     )
     kwargs = dict(client_admit=admit, client_unit_admit=units)
-    if allowances or os.environ.get("BENCH_ALLOWANCE") == "1":
+    if allowances:
         kwargs.update(_buffered_allowances(connection, stores, kwargs, text_prices, embedding_prices))
     if readers:
         kwargs["self_usage"] = read
@@ -188,7 +191,7 @@ def configure(
 
 
 def _buffered_allowances(connection, stores, exact, text_prices, embedding_prices):
-    """Experimental: admit buffered text and embeddings from in-memory allowances."""
+    """Admit buffered text and embeddings from in-memory allowances."""
     from .valkey_allowance import AllowanceBudget, OwnedClient
 
     local = {client: AllowanceBudget(store) for client, store in stores.items()}

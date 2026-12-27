@@ -1,2 +1,4 @@
 # Optional shared spend primary for standalone file policies
 redis==5.2.1
+# Faster replies for the client above. Required by "valkey_pipeline": true.
+hiredis==3.1.0

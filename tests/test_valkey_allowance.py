@@ -6,6 +6,7 @@ import logging
 import math
 import os
 import random
+import sys
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
@@ -950,16 +951,24 @@ class PolicyTest(unittest.IsolatedAsyncioTestCase):
                 path.chmod(0o600)
                 return load_policy(path, environ=environ)
 
-            with mock.patch.dict(os.environ):
-                os.environ.pop("BENCH_ALLOWANCE", None)
+            with mock.patch.dict(os.environ, BENCH_ALLOWANCE="1", BENCH_PIPE="1"):  # Old experiment switches.
                 for fields, enabled in (({}, False), ({"valkey_budget_allowances": False}, False),
                                         ({"valkey_budget_allowances": True}, True)):
                     client = load(valkey_budget_namespace="n", **fields)["_owned_valkey_client"]
                     self.assertEqual(isinstance(client, OwnedClient), enabled)
                     async with client:
                         pass
-                os.environ["BENCH_ALLOWANCE"] = "1"
-                self.assertIsInstance(load(valkey_budget_namespace="n")["_owned_valkey_client"], OwnedClient)
+                for fields, enabled in (({}, False), ({"valkey_pipeline": False}, False), ({"valkey_pipeline": True}, True)):
+                    client = load(valkey_budget_namespace="n", **fields)["_owned_valkey_client"]
+                    self.assertEqual(type(client).__name__ == "PipelinedScripts", enabled)
+                    async with client:
+                        pass
+                with mock.patch.dict(sys.modules, {f"{valkey_budget.__package__}.valkey_pipeline": None}):
+                    with self.assertRaisesRegex(ValueError, "requirements-valkey"):
+                        load(valkey_budget_namespace="n", valkey_pipeline=True)
+            for value, extra in ((True, {"budget_db": str(root / "spend.db")}), (1, {"valkey_budget_namespace": "n"})):
+                with self.assertRaisesRegex(ConfigurationError, "valkey_pipeline"):
+                    load(valkey_pipeline=value, **extra)
             for fields in ({"valkey_budget_allowances": True},
                            {"valkey_budget_allowances": 1, "valkey_budget_namespace": "n"}):
                 with self.assertRaisesRegex(ConfigurationError, "valkey_budget_allowances"):

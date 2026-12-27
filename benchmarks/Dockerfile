@@ -24,7 +24,7 @@ WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 GOMAXPROCS=2
 COPY requirements-standalone.txt requirements-transport.txt requirements-valkey.txt ./
 RUN python -m pip install --no-cache-dir --only-binary=:all: \
-    -r requirements-standalone.txt -r requirements-transport.txt -r requirements-valkey.txt uvloop==0.24.0 httptools==0.9.0 hiredis==3.1.0
+    -r requirements-standalone.txt -r requirements-transport.txt -r requirements-valkey.txt uvloop==0.24.0 httptools==0.9.0
 COPY --from=valkey /usr/local/bin/valkey-server /usr/local/bin/
 RUN valkey-server --version
 COPY --from=tools /out/ /usr/local/bin/

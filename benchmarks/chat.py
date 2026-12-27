@@ -17,6 +17,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 MODEL = "gpt-4o-mini"
+POLICY_OPTIONS = "valkey_budget_allowances", "valkey_pipeline"
 
 
 def require_loopback():
@@ -224,7 +225,12 @@ def measure(args, cpus, mock_cpus):
     }
     if args.policy == "budget":
         report["appendfsync"] = args.appendfsync or "off"
+        report["policy_options"] = sorted(chosen(args))
     return report
+
+
+def chosen(args):
+    return {field: True for field in POLICY_OPTIONS if getattr(args, field)}
 
 
 def check_traffic(report):
@@ -258,7 +264,13 @@ def main():
         choices=["off", "everysec", "always"],
         help="Valkey append-only log policy for --policy budget (default: off).",
     )
+    for field in POLICY_OPTIONS:
+        parser.add_argument(
+            "--" + field.replace("_", "-"), action="store_true", help=f'Set "{field}": true for --policy budget.',
+        )
     args = parser.parse_args()
+    if any(getattr(args, field) for field in POLICY_OPTIONS) and args.policy != "budget":
+        parser.error("Valkey client options require --policy budget.")
     if args.appendfsync and args.policy != "budget":
         parser.error("--appendfsync requires --policy budget.")
     if min(args.rate, args.duration, args.workers) <= 0:
@@ -343,7 +355,7 @@ def run(args, cpus, ledger, report):
             stack.enter_context(valkey(command, cpus[-3:-2]))
         if args.policy in {"key", "budget"}:
             root = stack.enter_context(TemporaryDirectory())
-            policy.configure(Path(root), MODEL, os.environ["BENCH_TOKEN"], shared)
+            policy.configure(Path(root), MODEL, os.environ["BENCH_TOKEN"], shared, **chosen(args))
         else:
             os.environ["FORGEBENCH_GATEWAY_TOKEN"] = os.environ["BENCH_TOKEN"]
         # In every matched run, reserve the second mock CPU for Valkey alone.

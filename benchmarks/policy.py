@@ -76,7 +76,7 @@ def check_storage(info, expected):
                 raise SystemExit(f"Valkey reported {field}={info[field]}.")
 
 
-def configure(root: Path, model: str, token: str, shared: bool):
+def configure(root: Path, model: str, token: str, shared: bool, **options):
     registry = root / "keys.db"
     access = ClientAccess(
         "demo", frozenset({model}), frozenset({"/v1/chat/completions"})
@@ -97,6 +97,7 @@ def configure(root: Path, model: str, token: str, shared: bool):
             client_teams={"demo": "team"},
             team_budgets={"team": LIMITS},
             model_prices={"openai": {model: {"text": price}}},
+            **options,
         )
     path = root / "policy.json"
     path.write_text(json.dumps(policy))
@@ -105,6 +106,18 @@ def configure(root: Path, model: str, token: str, shared: bool):
 
 
 async def balances():
+    """Read the committed totals. Idle allowances return within seconds of the last call."""
+    for _ in range(20):
+        day, snapshots = await _snapshots()
+        if not any(s.held for s in snapshots):
+            break
+        await asyncio.sleep(0.5)
+    if len(snapshots) != 4 or any(s.held for s in snapshots):
+        raise SystemExit("Expected four budget balances with no pending holds.")
+    return day, [s.committed for s in snapshots]
+
+
+async def _snapshots():
     day = today()
     scopes = ("client:demo", "team:team")
     async with primary() as client:
@@ -114,10 +127,7 @@ async def balances():
             daily=dict.fromkeys(scopes, LIMITS["daily"]),
             monthly=dict.fromkeys(scopes, LIMITS["monthly"]),
         )
-        snapshots = await ledger.for_day(day).snapshots()
-    if len(snapshots) != 4 or any(s.held for s in snapshots):
-        raise SystemExit("Expected four budget balances with no pending holds.")
-    return day, [s.committed for s in snapshots]
+        return day, await ledger.for_day(day).snapshots()
 
 
 def reconcile(before, calls: int, input_tokens: int):
