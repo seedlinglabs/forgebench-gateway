@@ -355,3 +355,7 @@ When a provider answers 2xx but the gateway rejects the reply, the provider has 
 ## Added ruling request (28 December): size limit for buffered replies
 
 Native refuses a buffered provider reply above 256 MiB; Python has no limit, so one reply can exhaust the server's memory. Recommendation: keep the limit and make it configurable.
+
+## Added ruling request (28 December): two operator commands for batches
+
+`ledger reconcile` for batches gains `abandon`, which refunds a submission that never reached the provider, and `deletes`, which resolves deletions whose answer was lost. Python has neither. `abandon` believes the operator, so a wrong statement releases money. Recommendation: keep both, and require the operator to name the batch and confirm that the provider has no record of it.
