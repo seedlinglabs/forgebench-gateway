@@ -93,6 +93,66 @@ async fn bad_certificates_are_refused_before_anything_is_sent() {
     assert_unsent(result, "ConnectError: Certificate is for another host");
 }
 
+/// Sessions outlive certificates. This server can resume a session that began with a good
+/// certificate. It must still show a good one on each new connection, in both TLS versions.
+#[tokio::test]
+async fn every_connection_checks_the_certificate() {
+    use tokio_rustls::rustls::HandshakeKind;
+    let ca = Ca::new("known");
+    for old in [false, true] {
+        let make = |ca: &Ca, names: &[&str]| if old { ca.tls12(names) } else { ca.server(names) };
+        let good = make(&ca, &["localhost"]);
+        // The same sessions behind another certificate, as after an expiry or a takeover.
+        let swap = |other: &ServerConfig| {
+            let mut config = other.clone();
+            config.session_storage = good.session_storage.clone();
+            config.ticketer = good.ticketer.clone();
+            Arc::new(config)
+        };
+        let expired = if old {
+            swap(&make(&ca, &["example.com"]))
+        } else {
+            swap(&ca.dated(&["localhost"], 2020, 2021))
+        };
+        let unknown = swap(&make(&Ca::new("other"), &["localhost"]));
+        let configs = [good.clone(), good.clone(), expired, unknown, good.clone()];
+        let kinds = Arc::new(Mutex::new(vec![]));
+        let seen = kinds.clone();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("https://localhost:{}/", listener.local_addr().unwrap().port());
+        tokio::spawn(async move {
+            for config in configs {
+                let (tcp, _) = listener.accept().await.unwrap();
+                let Ok(mut s) = tokio_rustls::TlsAcceptor::from(config).accept(tcp).await else {
+                    continue;
+                };
+                seen.lock().unwrap().push(s.get_ref().1.handshake_kind());
+                if read_request(&mut s).await.is_some() {
+                    let reply =
+                        "HTTP/1.1 200 X\r\nconnection: close\r\ncontent-length: 2\r\n\r\n{}";
+                    s.write_all(reply.as_bytes()).await.unwrap();
+                    s.shutdown().await.unwrap();
+                }
+            }
+        });
+        let client = client(&ca.pem);
+        let mut results = vec![];
+        for _ in 0..5 {
+            results.push(fetch(&client, &url).await.map_err(|e| (e.proof, e.message)));
+        }
+        let ok: Vec<_> = results.iter().map(Result::is_ok).collect();
+        assert_eq!(ok, [true, true, false, false, true], "TLS 1.2 {old}: {results:?}");
+        for refused in &results[2..4] {
+            assert_eq!(refused.as_ref().unwrap_err().0, Proof::Unsent);
+        }
+        let kinds = kinds.lock().unwrap();
+        let full = |k: &Option<HandshakeKind>| {
+            matches!(k, Some(HandshakeKind::Full | HandshakeKind::FullWithHelloRetryRequest))
+        };
+        assert!(kinds.iter().all(full), "{kinds:?}");
+    }
+}
+
 #[tokio::test]
 async fn a_server_without_tls_gets_no_request() {
     let seen = Arc::new(Mutex::new(Vec::new()));

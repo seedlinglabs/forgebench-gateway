@@ -3,118 +3,18 @@
 
 mod common;
 
+use common::cut::{Cut, End, NEVER, Wire, no_resumption, relay, request_began};
 use common::{Ca, KEY, client, client_with, cx, outbound, read_request, stream_cx, target};
-use gw_http_client::{Client, Proxies, read_all};
+use gw_http_client::{Client, Method, ObjectRequest, Proxies, read_all};
 use gw_types::{AttemptCx, ErrorKind, GatewayError, Proof, ProviderClient, Sent};
-use socket2::SockRef;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::Poll;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::rustls::ServerConfig;
-use tokio_rustls::rustls::server::NoServerSessionStorage;
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum End {
-    Fin,
-    Rst,
-    /// Close only the direction to the client and keep reading, to learn all it wrote.
-    Half,
-}
-
-#[derive(Clone, Copy, Debug)]
-struct Cut {
-    /// Bytes accepted from the client before the cut.
-    up: usize,
-    /// Bytes given to the client before the cut.
-    down: usize,
-    end: End,
-}
-
-/// Forward between the client and an in-memory server. Returns what the client wrote.
-async fn relay(client: TcpStream, server: DuplexStream, cut: Cut) -> (Vec<u8>, usize) {
-    let (mut client_r, mut client_w) = client.into_split();
-    let (mut server_r, mut server_w) = tokio::io::split(server);
-    let (mut seen, mut given) = (Vec::new(), 0);
-    let (mut a, mut b) = (vec![0; 4096], vec![0; 4096]);
-    let mut open = true;
-    while seen.len() < cut.up && given < cut.down {
-        let (up, down) = ((cut.up - seen.len()).min(4096), (cut.down - given).min(4096));
-        tokio::select! {
-            n = client_r.read(&mut a[..up]) => match n {
-                Ok(n @ 1..) => {
-                    seen.extend_from_slice(&a[..n]);
-                    let _ = server_w.write_all(&a[..n]).await;
-                }
-                _ => return (seen, given), // The client left first.
-            },
-            n = server_r.read(&mut b[..down]), if open => match n {
-                Ok(n @ 1..) => {
-                    if client_w.write_all(&b[..n]).await.is_err() {
-                        break;
-                    }
-                    given += n;
-                }
-                _ => {
-                    open = false;
-                    let _ = client_w.shutdown().await;
-                }
-            },
-        }
-    }
-    match cut.end {
-        End::Half => {
-            let _ = client_w.shutdown().await;
-            let _ =
-                tokio::time::timeout(Duration::from_secs(5), client_r.read_to_end(&mut seen)).await;
-        }
-        End::Fin => {}
-        End::Rst => {
-            let client = client_r.reunite(client_w).unwrap();
-            let _ = SockRef::from(&client).set_linger(Some(Duration::ZERO));
-        }
-    }
-    (seen, given)
-}
-
-/// Whether a byte of the request itself is in what the client wrote.
-#[derive(Clone, Copy, PartialEq)]
-enum Wire {
-    Plain,
-    Tls12,
-    Tls13,
-    /// TLS 1.3 that resumes earlier sessions, so the handshakes differ in length.
-    Resumed,
-    /// TLS 1.3 after a CONNECT request.
-    Tunnel,
-}
-
-fn request_began(wire: Wire, mut seen: &[u8]) -> bool {
-    if wire == Wire::Plain {
-        return !seen.is_empty();
-    }
-    if wire == Wire::Tunnel {
-        let Some(at) = seen.windows(4).position(|w| w == b"\r\n\r\n") else { return false };
-        seen = &seen[at + 4..];
-    }
-    // In TLS 1.3 the first encrypted record finishes the handshake.
-    let mut handshake = usize::from(wire != Wire::Tls12);
-    while seen.len() >= 5 {
-        if seen[0] == 23 {
-            if handshake == 0 {
-                return true;
-            }
-            handshake -= 1;
-        }
-        let end = 5 + usize::from(u16::from_be_bytes([seen[3], seen[4]]));
-        seen = seen.get(end..).unwrap_or(&[]);
-    }
-    // The first byte of a record header is also a byte that was accepted.
-    handshake == 0 && seen.first() == Some(&23)
-}
 
 struct Lab {
     listener: TcpListener,
@@ -124,6 +24,8 @@ struct Lab {
     client: Client,
     url: String,
     body: bytes::Bytes,
+    /// Sends through `Client::object` instead.
+    object: Option<Method>,
 }
 
 struct Report {
@@ -147,7 +49,7 @@ impl Lab {
             Wire::Plain => None,
             Wire::Tls12 => Some(no_resumption(ca.tls12(&["localhost"]))),
             Wire::Tls13 | Wire::Tunnel => Some(no_resumption(ca.server(&["localhost"]))),
-            Wire::Resumed => Some(ca.server(&["localhost"])),
+            Wire::Tickets => Some(ca.server(&["localhost"])),
         };
         let client = client_with(&ca.pem, |o| {
             if wire == Wire::Tunnel {
@@ -165,6 +67,7 @@ impl Lab {
             client,
             url: format!("{scheme}://{host}:{port}/v1/x"),
             body: BODY.into(),
+            object: None,
         }
     }
 
@@ -175,15 +78,32 @@ impl Lab {
             let (tcp, _) = self.listener.accept().await.unwrap();
             tcp.set_nodelay(true).unwrap();
             let (near, far) = tokio::io::duplex(1 << 16);
-            let server = serve(far, self.tls.clone(), self.wire, self.reply, served.clone());
+            // A request without a body ends with its head.
+            let last = if self.body.is_empty() { "\r\n\r\n" } else { BODY };
+            let server = serve(far, self.tls.clone(), self.wire, self.reply, last, served.clone());
             let server = tokio::spawn(server);
             let seen = relay(tcp, near, cut).await;
             server.abort();
             seen
         };
         let send = async {
-            let mut reply =
-                self.client.send(outbound(&self.url, self.body.clone()), &target(KEY), &cx).await?;
+            let (out, target) = (outbound(&self.url, self.body.clone()), target(KEY));
+            let mut reply = match self.object {
+                None => self.client.send(out, &target, &cx).await?,
+                Some(method) => {
+                    let half = self.body.len() / 2;
+                    let request = ObjectRequest {
+                        method,
+                        url: out.url,
+                        headers: out.headers,
+                        auth: out.auth,
+                        body: vec![self.body.slice(..half), self.body.slice(half..)],
+                        max_reply: 100,
+                        direct: false,
+                    };
+                    self.client.object(request, &target, &cx).await?
+                }
+            };
             read_all(&mut *reply.body, 1 << 20).await.map(|b| b.to_vec())
         };
         let (result, (seen, given)) = tokio::join!(send, network);
@@ -201,26 +121,19 @@ impl Lab {
     }
 }
 
-/// Every handshake then has the same length, give or take a signature byte.
-fn no_resumption(config: Arc<ServerConfig>) -> Arc<ServerConfig> {
-    let mut config = (*config).clone();
-    config.send_tls13_tickets = 0;
-    config.session_storage = Arc::new(NoServerSessionStorage {});
-    Arc::new(config)
-}
-
 async fn serve(
     mut raw: DuplexStream,
     tls: Option<Arc<ServerConfig>>,
     wire: Wire,
     reply: &'static [u8],
+    last: &'static str,
     served: Arc<Mutex<usize>>,
 ) {
     if wire == Wire::Tunnel {
         if read_request(&mut raw).await.is_none() {
             return;
         }
-        raw.write_all(b"HTTP/1.1 200 Connection established\r\n\r\n").await.unwrap();
+        let _ = raw.write_all(b"HTTP/1.1 200 Connection established\r\n\r\n").await;
     }
     let mut stream: common::Stream = match tls {
         None => Box::new(raw),
@@ -230,7 +143,7 @@ async fn serve(
         },
     };
     let mut request = Vec::new();
-    while !request.ends_with(BODY.as_bytes()) {
+    while !request.ends_with(last.as_bytes()) {
         let mut byte = [0; 512];
         match stream.read(&mut byte).await {
             Ok(n @ 1..) => request.extend_from_slice(&byte[..n]),
@@ -265,8 +178,6 @@ fn check(cut: Cut, r: &Report, body: &[u8]) {
     }
 }
 
-const NEVER: usize = usize::MAX;
-
 /// Every offset in both directions, with every kind of cut.
 async fn every_offset(
     wire: Wire,
@@ -274,7 +185,11 @@ async fn every_offset(
     body: &'static [u8],
     stream: bool,
 ) -> usize {
-    let lab = Lab::new(wire, reply).await;
+    every_offset_of(Lab::new(wire, reply).await, body, stream).await
+}
+
+async fn every_offset_of(lab: Lab, body: &'static [u8], stream: bool) -> usize {
+    let wire = lab.wire;
     // The first handshake teaches the client which key exchange to offer, so later ones are
     // shorter. Signatures vary by a few bytes.
     let (mut up, mut down) = (0, 0);
@@ -323,9 +238,26 @@ async fn plain_chunked_stream() {
     every_offset(Wire::Plain, CHUNKED, b"{\"a\":1}", true).await;
 }
 
+/// The same promises for requests about stored objects.
 #[tokio::test(flavor = "multi_thread")]
-async fn resumed_chunked_stream() {
-    every_offset(Wire::Resumed, CHUNKED, b"{\"a\":1}", true).await;
+async fn plain_get_and_multipart_post() {
+    for (object, body) in [(Method::Get, ""), (Method::Post, BODY)] {
+        let mut lab = Lab::new(Wire::Plain, CHUNKED).await;
+        (lab.object, lab.body) = (Some(object), body.into());
+        every_offset_of(lab, b"{\"a\":1}", true).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tls13_delete() {
+    let mut lab = Lab::new(Wire::Tls13, LENGTH).await;
+    (lab.object, lab.body) = (Some(Method::Delete), "".into());
+    every_offset_of(lab, b"{\"a\":1}", false).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ticketed_chunked_stream() {
+    every_offset(Wire::Tickets, CHUNKED, b"{\"a\":1}", true).await;
 }
 
 /// Without a length, only the TLS close tells a whole reply from a cut one.
@@ -344,6 +276,57 @@ async fn tls12_length() {
 #[tokio::test(flavor = "multi_thread")]
 async fn tunnel_length() {
     every_offset(Wire::Tunnel, LENGTH, b"{\"a\":1}", false).await;
+}
+
+/// The provider refuses, and the connection breaks at every byte of that refusal. A byte of the
+/// request has left, so the hold stays, whatever else is known. The status is reported if the
+/// refusal is whole, and for a stream or a stored object as soon as its head has arrived. An
+/// explanation that is too long isn't awaited at all.
+#[tokio::test(flavor = "multi_thread")]
+async fn resets_inside_an_error_reply() {
+    const REFUSED: &[u8] = b"HTTP/1.1 500 No\r\ncontent-length: 25\r\nconnection: close\r\n\r\n{\"error\":{\"message\":\"m\"}}";
+    const LONG: &[u8] = b"HTTP/1.1 500 No\r\ncontent-length: 70000\r\n\r\nxxxxxxxxxx";
+    for wire in [Wire::Plain, Wire::Tls13] {
+        for (reply, stream, object) in [
+            (REFUSED, false, None),
+            (REFUSED, true, None),
+            (REFUSED, false, Some(Method::Post)),
+            (LONG, false, None),
+        ] {
+            let mut lab = Lab::new(wire, reply).await;
+            lab.object = object;
+            let head = reply.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+            let early = stream || object.is_some() || reply == LONG;
+            let needed = if early { head } else { reply.len() };
+            lab.run(Cut { up: NEVER, down: NEVER, end: End::Fin }, stream).await;
+            let whole = lab.run(Cut { up: NEVER, down: NEVER, end: End::Fin }, stream).await;
+            assert_eq!(whole.result.unwrap_err().status, Some(500));
+            let (mut known, mut lost) = (0, 0);
+            for end in [End::Rst, End::Fin, End::Half] {
+                for down in 1..=whole.given + 4 {
+                    let cut = Cut { up: NEVER, down, end };
+                    let r = lab.run(cut, stream).await;
+                    let e = r.result.unwrap_err();
+                    let what = format!("{cut:?} stream {stream} {object:?} {e:?}");
+                    assert!(
+                        r.cx.sent() == Sent::Maybe || !(r.began || r.served > 0),
+                        "FALSE PROOF: {what}"
+                    );
+                    let sent = r.cx.sent() == Sent::Maybe;
+                    assert_eq!((e.sent, e.proof == Proof::Unsent), (r.cx.sent(), !sent), "{what}");
+                    let status = (e.kind == ErrorKind::Provider).then_some(500);
+                    assert_eq!(e.status, status, "{what}");
+                    if wire == Wire::Plain {
+                        // A reset may overtake nothing: what arrived before it still counts.
+                        assert_eq!(status.is_some(), down >= needed, "{what}");
+                    }
+                    *(if status.is_some() { &mut known } else { &mut lost }) += 1;
+                }
+            }
+            println!("refusals: status known {known}, not known {lost}");
+            assert!(known > 0 && lost > 0);
+        }
+    }
 }
 
 /// Uploads that don't fit into the socket buffers, cut while the client is still writing. Small

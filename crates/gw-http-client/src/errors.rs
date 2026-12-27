@@ -23,6 +23,7 @@ pub(crate) enum Kind {
     ReadError,
     ReadTimeout,
     DecodingError,
+    ReplyTooLarge,
     /// The deadline of the whole call.
     TimeoutError,
 }
@@ -40,6 +41,10 @@ impl Fail {
 
     pub fn deadline() -> Self {
         Self::new(Kind::TimeoutError, "")
+    }
+
+    pub fn too_large() -> Self {
+        Self::new(Kind::ReplyTooLarge, "Longer than this request allows")
     }
 
     fn text<'a>(&self, secrets: impl IntoIterator<Item = &'a str>) -> String {

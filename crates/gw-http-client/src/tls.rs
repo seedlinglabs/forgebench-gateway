@@ -1,6 +1,7 @@
 //! Which certificates are trusted. There is no way to turn verification off.
 
 use gw_types::ConfigError;
+use rustls::client::Resumption;
 use rustls::pki_types::CertificateDer;
 use rustls::pki_types::pem::PemObject;
 use rustls::{ClientConfig, RootCertStore};
@@ -72,8 +73,13 @@ impl Trust {
         Ok(())
     }
 
-    /// TLS 1.2 and 1.3 with full verification of chain, dates and name. No early data, because
-    /// it can be replayed.
+    /// TLS 1.2 and 1.3 with full verification of chain, dates and name on every connection.
+    ///
+    /// No resumption: rustls doesn't check the certificate again when it resumes. A server that
+    /// can resume an earlier session, which was fully checked, would be accepted without a new
+    /// look at its certificate, even if that has expired or changed since. A stranger can't
+    /// resume, so on a fresh connection its certificate was always refused. No early data
+    /// either, because it can be replayed.
     pub(crate) fn config(self) -> Result<Arc<ClientConfig>, ConfigError> {
         let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         let mut config = ClientConfig::builder_with_provider(provider)
@@ -81,6 +87,7 @@ impl Trust {
             .map_err(|_| ConfigError("TLS is unavailable".into()))?
             .with_root_certificates(self.0)
             .with_no_client_auth();
+        config.resumption = Resumption::disabled();
         config.alpn_protocols = vec![b"http/1.1".to_vec()];
         Ok(Arc::new(config))
     }

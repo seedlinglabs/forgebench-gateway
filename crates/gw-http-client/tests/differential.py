@@ -2,7 +2,7 @@
 
 PYTHONPATH=/p/src python tests/differential.py /target/debug/examples/probe [cases]
 """
-import asyncio, base64, gzip, json, os, random, re, subprocess, sys, threading, zlib
+import asyncio, base64, gzip, json, os, random, socket, struct, re, subprocess, sys, threading, zlib
 from collections import Counter
 
 import httpx
@@ -150,10 +150,12 @@ REPLIES = {
     "same lengths": b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Length: 2\r\n\r\n{}", "length and chunked": CH[:-2] + b"Content-Length: 9\r\n\r\n2\r\n{}\r\n0\r\n\r\n", "interim": b"HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 103 Early\r\nA: b\r\n\r\n" + cl(b"200 OK", b"{}"),
     "429": cl(b"429 Slow\r\nRetry-After: 3", err), "gzip error": cl(b"400 No\r\nContent-Encoding: gzip", gzip.compress(err)), "br error": cl(b"400 No\r\nContent-Encoding: br", b"x"), "cut gzip error": cl(b"400 No\r\nContent-Encoding: gzip", packed[:-3]),
     "error with extra": cl(b"400 No\r\nContent-Encoding: gzip", packed + b"x"), "large error": cl(b"500 No", b"x" * 70000), "bomb": cl(b"500 No\r\nContent-Encoding: gzip", gzip.compress(b" " * 10 ** 6)), "edge error": cl(b"500 No", b"x" * 65536),
-    "cut error": b"HTTP/1.1 500 No\r\nContent-Length: 99\r\n\r\npart", "redirect": cl(b"307 Go\r\nLocation: http://127.0.0.2/", b""), "304": b"HTTP/1.1 304 Same\r\n\r\n", "slow": None, "slow body": (b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n{}", None),
+    "cut error": b"HTTP/1.1 500 No\r\nContent-Length: 99\r\n\r\npart", "redirect": cl(b"307 Go\r\nLocation: http://127.0.0.2/", b""), "304": b"HTTP/1.1 304 Same\r\n\r\n", "reset": (b"", "reset"), "reset in head": (b"HTTP/1.1 500 No\r\nConte", "reset"), "reset after error head": (b"HTTP/1.1 500 No\r\nContent-Length: 99\r\n\r\n", "reset"),
+    "reset in error": (b"HTTP/1.1 500 No\r\nContent-Length: 99\r\n\r\npart", "reset"), "reset after error": (cl(b"429 Slow\r\nConnection: close\r\nRetry-After: 3", err), "reset"), "reset in large error": (b"HTTP/1.1 500 No\r\nContent-Length: 70000\r\n\r\nxx", "reset"),
+    "reset in reply": (b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n{}", "reset"), "slow": None, "slow body": (b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n{}", None),
 }
 # (message difference only) Python's text comes from h11, ssl or the operating system.
-KNOWN = {"bad gzip", "bad chunk", "cut chunk", "cut after chunk", "cut", "cut head", "nothing", "invalid", "two lengths", "cut error", "slow body"}
+KNOWN = {"bad gzip", "bad chunk", "cut chunk", "cut after chunk", "cut", "cut head", "nothing", "invalid", "two lengths", "cut error", "slow body", "reset", "reset in head", "reset after error head", "reset in error", "reset in reply"}
 seen = []
 async def serve(reader, writer):
     try:
@@ -162,6 +164,9 @@ async def serve(reader, writer):
         drop = (b"user-agent", b"connection", b"accept-encoding")
         seen.append((path, sorted(l.lower() for l in head[:-4].split(b"\r\n") if not l.lower().startswith(drop)), body))
         reply = REPLIES[path[1:].replace("%20", " ")]
+        if isinstance(reply, tuple) and reply[1] == "reset":
+            writer.write(reply[0]); await writer.drain(); await asyncio.sleep(.05)
+            writer.get_extra_info("socket").setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0)); return
         if isinstance(reply, tuple): writer.write(reply[0]); await writer.drain(); reply = None
         if reply is None: await asyncio.sleep(3)
         else: writer.write(reply); await writer.drain()

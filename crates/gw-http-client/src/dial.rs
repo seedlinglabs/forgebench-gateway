@@ -194,12 +194,20 @@ async fn tcp(
                     let _ = stream.set_nodelay(true);
                     return Ok(stream);
                 }
-                Some(Ok(Err(e))) => last = failed(e.kind().to_string()),
+                Some(Ok(Err(e))) => last = failed(connect_reason(&e)),
                 Some(Err(_)) => last = failed("Connection attempt ended"),
                 None => return Err(last),
             },
             () = tokio::time::sleep(STAGGER), if !waiting.is_empty() => {}
         }
+    }
+}
+
+/// `ErrorKind` has no name for the one cause that an operator can fix.
+fn connect_reason(error: &io::Error) -> String {
+    match error.raw_os_error() {
+        Some(23 | 24) => "too many open files".into(), // ENFILE and EMFILE
+        _ => error.kind().to_string(),
     }
 }
 

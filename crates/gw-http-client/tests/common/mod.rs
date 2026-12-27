@@ -1,6 +1,8 @@
 //! Certificates, scripted servers and requests for the tests.
 #![allow(dead_code)]
 
+pub mod cut;
+
 use bytes::Bytes;
 use gw_http_client::{Client, Options, Trust};
 use gw_types::{AttemptCx, AuthStyle, Body, Destination, Family, Outbound, Secret, Target};
@@ -112,7 +114,17 @@ impl Server {
         let accepted = Arc::new(AtomicUsize::new(0));
         let (count, handler) = (accepted.clone(), Arc::new(handler));
         let task = tokio::spawn(async move {
-            while let Ok((tcp, _)) = listener.accept().await {
+            loop {
+                // Ending here would close the listener and reset everyone who waits. A test
+                // that runs out of descriptors must say so.
+                let tcp = match listener.accept().await {
+                    Ok((tcp, _)) => tcp,
+                    Err(e) => {
+                        eprintln!("the test server can't accept: {e}");
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                        continue;
+                    }
+                };
                 let n = count.fetch_add(1, Ordering::SeqCst);
                 let (tls, handler) = (tls.clone(), handler.clone());
                 tokio::spawn(async move {

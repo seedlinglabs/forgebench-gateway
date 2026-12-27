@@ -108,6 +108,8 @@ pub(crate) struct Body {
     pub idle_until: Option<Instant>,
     pub started: bool,
     pub failed: Option<Fail>,
+    /// Bytes that may still come, if the request had a limit.
+    pub left: Option<u64>,
     pub secrets: Vec<Secret>,
 }
 
@@ -148,7 +150,12 @@ impl ProviderBody for Body {
         Box::pin(async {
             let result = match &self.failed {
                 Some(fail) => Err(fail.clone()), // Once broken, always broken.
-                None => self.step().await,
+                None => self.step().await.and_then(|next| {
+                    if let (Some(left), Some(chunk)) = (&mut self.left, &next) {
+                        *left = left.checked_sub(chunk.len() as u64).ok_or_else(Fail::too_large)?;
+                    }
+                    Ok(next)
+                }),
             };
             result.inspect(|next| self.started |= next.is_some()).map_err(|fail| {
                 self.framed.conn = None;

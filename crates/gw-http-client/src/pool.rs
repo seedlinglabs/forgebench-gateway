@@ -97,6 +97,8 @@ impl Pool {
         loop {
             let mut state = lock(&origin.state);
             let stale = expired(&mut state.idle, self.limits.keep_alive);
+            // The newest first. The provider closes the oldest first, perhaps just as a request
+            // is written to it, and that request can't be sent again.
             let found = state.idle.iter().rposition(|i| i.secret == lease.secret);
             let found = found.and_then(|at| state.idle.remove(at));
             // Idle connections of other credentials also count towards the limit.
