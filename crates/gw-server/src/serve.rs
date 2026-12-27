@@ -17,6 +17,8 @@ pub struct Options {
     pub threads: usize,
     /// `--python-socket`: the Python gateway's private Unix socket.
     pub python: Option<PathBuf>,
+    /// `--python-only`: serve nothing here but health routes. The way back.
+    pub python_only: bool,
     /// `--tls-cert` and `--tls-key`. Without them the server speaks plain HTTP.
     pub tls: Option<(PathBuf, Option<PathBuf>)>,
     /// `--max-body-bytes`
@@ -32,6 +34,7 @@ impl Default for Options {
             listen: SocketAddr::from(([127, 0, 0, 1], 8000)),
             threads: std::thread::available_parallelism().map_or(1, usize::from),
             python: None,
+            python_only: false,
             tls: None,
             max_body: MAX_BODY,
             log: None,
@@ -39,26 +42,26 @@ impl Default for Options {
     }
 }
 
-const USAGE: &str = "usage: forgebench-gateway serve [--listen ADDRESS:PORT] [--threads N]
-       [--python-socket PATH] [--tls-cert FILE [--tls-key FILE]] [--max-body-bytes N]
-       [--log-file PATH] [--check]";
+/// What `serve` takes.
+pub const USAGE: &str = "usage: forgebench-gateway serve [--listen ADDRESS:PORT] [--threads N]
+       [--python-socket PATH [--python-only]] [--tls-cert FILE [--tls-key FILE]] [--max-body-bytes N]
+       [--log-file PATH]";
 
 impl Options {
-    /// Read the arguments after `serve`. The flag says whether `--check` was among them. An error
-    /// never repeats an argument, because it could be a credential.
-    pub fn parse(args: impl IntoIterator<Item = String>) -> Result<(Self, bool), String> {
-        let (mut options, mut check) = (Self::default(), false);
+    /// Read the arguments after `serve`. An error never repeats an argument, because it could be a credential.
+    pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Self, String> {
+        let mut options = Self::default();
         let (mut cert, mut key) = (None, None);
         let mut args = args.into_iter();
         while let Some(name) = args.next() {
             let mut value = || args.next().ok_or(USAGE);
             match name.as_str() {
-                "--check" => check = true,
                 "--listen" => options.listen = value()?.parse().map_err(|_| USAGE)?,
                 "--threads" => {
                     let threads = value()?.parse().ok().filter(|n| (1..=1024).contains(n));
                     options.threads = threads.ok_or(USAGE)?;
                 }
+                "--python-only" => options.python_only = true,
                 "--python-socket" => options.python = Some(value()?.into()),
                 "--tls-cert" => cert = Some(PathBuf::from(value()?)),
                 "--tls-key" => key = Some(PathBuf::from(value()?)),
@@ -71,7 +74,7 @@ impl Options {
             return Err(USAGE.to_owned());
         }
         options.tls = cert.map(|cert| (cert, key));
-        Ok((options, check))
+        Ok(options)
     }
 }
 
@@ -135,13 +138,6 @@ pub fn run(config: Config, options: &Options, extras: Extras) -> Result<(), Stri
     done
 }
 
-/// Open every store and stop again.
-pub fn check(config: Config, options: &Options) -> Result<(), String> {
-    let runtime = tokio::runtime::Runtime::new().map_err(|error| error.to_string())?;
-    let extras = Extras { python: options.python.clone(), ..Extras::default() };
-    runtime.block_on(async { build(config, extras).map(drop) }).map_err(|error| error.0)
-}
-
 async fn serve(config: Config, options: &Options, extras: Extras) -> Result<(), String> {
     let log = extras.log.clone();
     for line in &config.notices {
@@ -161,12 +157,28 @@ async fn serve(config: Config, options: &Options, extras: Extras) -> Result<(), 
         http.tls =
             Some(loaded.map_err(|error| format!("Unable to load the certificate: {error}"))?);
     }
-    let extras = Extras { python: options.python.clone(), max_body: options.max_body, ..extras };
+    let extras = Extras {
+        python: options.python.clone(),
+        python_only: options.python_only,
+        max_body: options.max_body,
+        ..extras
+    };
     let app = build(config, extras).map_err(|error| error.0)?;
     let stop = stop_on_signals().map_err(|error| error.to_string())?;
     let server =
         Server::bind(options.listen, http).map_err(|error| format!("Unable to listen: {error}"))?;
     log(&format!("Serving on {}", server.address()));
+    if let Some(socket) = options.python.clone() {
+        // A load balancer must not send anyone here before both halves can answer.
+        let ready = server.readiness();
+        ready.set(false);
+        tokio::spawn(async move {
+            while tokio::net::UnixStream::connect(&socket).await.is_err() {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            ready.set(true);
+        });
+    }
     server.serve(Arc::new(app.clone()), stop).await;
     // The server has waited for its requests already. What is left are settlements.
     if !app.shutdown(Duration::from_secs(1), gw_attempts::Attempts::DRAIN).await {

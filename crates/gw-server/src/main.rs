@@ -1,42 +1,63 @@
-//! `forgebench-gateway serve`. The operator commands are in `gw-cli`, which joins this binary later.
+//! `forgebench-gateway`: `serve` from this crate, and the operator commands of `gw-cli`.
 
 #![forbid(unsafe_code)]
 
 use gw_server::Extras;
-use gw_server::serve::{Options, check, durable_log, run};
+use gw_server::serve::{Options, USAGE, durable_log, run};
+use std::ffi::OsString;
 use std::process::ExitCode;
 
 #[global_allocator]
 static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 fn main() -> ExitCode {
-    let mut args = std::env::args_os().skip(1).map(|arg| arg.into_string().unwrap_or_default());
-    let result = match args.next().as_deref() {
-        None => start(Vec::new()),
-        Some("serve") => start(args.collect()),
-        #[cfg(feature = "lab")]
-        Some("lab") => gw_server::lab::run(args.next().as_deref()),
-        #[cfg(feature = "lab")]
-        Some(path) if path.ends_with(".json") => gw_server::lab::run(Some(path)),
-        Some(_) => Err("usage: forgebench-gateway serve [OPTIONS]".to_owned()),
+    #[cfg(feature = "lab")]
+    if let Some(done) = lab() {
+        return done;
+    }
+    ExitCode::from(gw_cli::run_process(&gw_cli::Host { serve: Some(serve), demo: None }))
+}
+
+/// `lab CONFIG.json`, or just the file, as the other gates of the lab take it.
+#[cfg(feature = "lab")]
+fn lab() -> Option<ExitCode> {
+    let args: Vec<_> = std::env::args_os().skip(1).filter_map(|a| a.into_string().ok()).collect();
+    let path = match &args[..] {
+        [name, rest @ ..] if name == "lab" => rest.first().map(String::as_str),
+        [path] if path.ends_with(".json") => Some(path.as_str()),
+        _ => return None,
     };
+    Some(ExitCode::from(finish(gw_server::lab::run(path))))
+}
+
+fn finish(result: Result<(), String>) -> u8 {
     match result {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(()) => 0,
         Err(text) => {
             eprintln!("Gateway not started: {text}");
-            ExitCode::FAILURE
+            1
         }
     }
 }
 
-fn start(args: Vec<String>) -> Result<(), String> {
-    let (options, only_check) = Options::parse(args)?;
-    let config = gw_policy_config::load_process().map_err(|error| error.0)?;
-    if only_check {
-        check(config, &options)?;
-        println!("Gateway configuration loaded.");
-        return Ok(());
+fn serve(args: &[OsString]) -> u8 {
+    if matches!(args, [only] if only == "--help" || only == "-h") {
+        println!("{USAGE}");
+        return 0;
     }
+    let args = args.iter().map(|arg| arg.to_str().unwrap_or_default().to_owned());
+    let options = match Options::parse(args) {
+        Ok(options) => options,
+        Err(usage) => {
+            eprintln!("{usage}");
+            return 2;
+        }
+    };
+    finish(start(&options))
+}
+
+fn start(options: &Options) -> Result<(), String> {
+    let config = gw_policy_config::load_process().map_err(|error| error.0)?;
     let log = durable_log(options.log.as_deref())?;
-    run(config, &options, Extras { log, ..Extras::default() })
+    run(config, options, Extras { log, ..Extras::default() })
 }

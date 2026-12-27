@@ -36,6 +36,12 @@ struct Lab {
     namespace: String,
     #[serde(default)]
     allowance: bool,
+    /// The gateway's own settings, if a test has prepared them. Keys, prices and limits above are
+    /// then not used.
+    env: Option<HashMap<String, String>>,
+    python_socket: Option<PathBuf>,
+    #[serde(default)]
+    python_only: bool,
 }
 
 fn four() -> usize {
@@ -143,7 +149,8 @@ pub fn run(path: Option<&str>) -> Result<(), String> {
     result
 }
 
-fn start(lab: &Lab, root: &Path, path: &str) -> Result<(), String> {
+/// Write the key database and the policy. Returns the settings that name them.
+fn settings(lab: &Lab, root: &Path) -> Result<HashMap<String, String>, String> {
     let (keys, policy) = (root.join("keys.db"), root.join("policy.json"));
     grants(&keys, &lab.keys)?;
     let mut price = lab.price.clone();
@@ -171,19 +178,29 @@ fn start(lab: &Lab, root: &Path, path: &str) -> Result<(), String> {
     write(&policy, &file.to_string())?;
     let models: BTreeMap<_, _> =
         lab.models.iter().map(|(a, m)| (a, format!("{}/{}", m.family, m.model))).collect();
-    let env = HashMap::from([
+    let env = [
         ("FORGEBENCH_GATEWAY_POLICY", policy.to_string_lossy().into_owned()),
         ("FORGEBENCH_GATEWAY_BUDGET_URL", format!("redis://{}/0", lab.valkey)),
         ("FORGEBENCH_GATEWAY_MODELS", json!(models).to_string()),
         ("OPENAI_API_KEY", lab.provider_key.clone()),
         ("ANTHROPIC_API_KEY", lab.provider_key.clone()),
         ("FORGEBENCH_GATEWAY_MAX_ATTEMPTS", "1".to_owned()),
-    ]);
+    ];
+    Ok(env.into_iter().map(|(name, value)| (name.to_owned(), value)).collect())
+}
+
+fn start(lab: &Lab, root: &Path, path: &str) -> Result<(), String> {
+    let env = match &lab.env {
+        Some(env) => env.clone(),
+        None => settings(lab, root)?,
+    };
     let config = gw_policy_config::load(&|name| env.get(name).cloned()).map_err(|error| error.0)?;
     let options = Options {
         listen: lab.listen.parse().map_err(|_| "listen must be IP:PORT")?,
         threads: lab.workers.clamp(1, 64),
         max_body: 16 << 20,
+        python: lab.python_socket.clone(),
+        python_only: lab.python_only,
         ..Options::default()
     };
     // Plain HTTP needs no certificates, and the benchmark image has none.

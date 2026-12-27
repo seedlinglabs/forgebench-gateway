@@ -126,7 +126,7 @@ pub(crate) fn has_query(req: &HttpRequest) -> bool {
 }
 
 /// The format of refusals. Python looks at the path and at one header.
-fn dialect(req: &HttpRequest, route: &str) -> Dialect {
+pub(crate) fn dialect(req: &HttpRequest, route: &str) -> Dialect {
     if google::route(&req.method, route).is_some() {
         return Dialect::Google;
     }
@@ -251,7 +251,7 @@ impl Shared {
     ) -> Result<(), Stop> {
         if let Some((path, op)) = operation(route) {
             if req.method != "POST" {
-                return self.wrong_method("POST");
+                return self.wrong_method("POST", dialect(req, route));
             }
             let unversioned = route.starts_with("/v1/") && !req.path.starts_with("/v1/");
             let caller = self.authenticate(req, Accept::Usual, path).await?;
@@ -277,9 +277,9 @@ impl Shared {
         self.local(req, route, out).await
     }
 
-    pub(crate) fn wrong_method(&self, allowed: &str) -> Result<(), Stop> {
+    pub(crate) fn wrong_method(&self, allowed: &str, dialect: Dialect) -> Result<(), Stop> {
         let error = GatewayError::local(ErrorKind::Request, 405, "Method Not Allowed");
-        let mut page = render(&error, Dialect::OpenAi);
+        let mut page = render(&error, dialect);
         page.headers.push(("allow", allowed.to_owned()));
         Err(Stop::Say(page))
     }

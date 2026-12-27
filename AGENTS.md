@@ -11,3 +11,5 @@
 - JSON types: gw-json will own them and gw-types will re-export them, so import them as `gw_types::...`. Crates that return `GatewayError` copy gw-types' `clippy.toml`.
 - Several agents share one scratch folder: use file names that start with your package ID.
 - Never edit your crate's src to test a deliberate bug: other agents build against it at the same moment. Run mutation tests on a private copy outside native/crates.
+- Any test that starts a gateway runs with `--network none`. `rollruns/crates.sh` has no network either. Fetch new dependencies first with `cargo fetch`.
+- Compare with the Python in `wt-rc5` (PYTHONPATH=/p/wt-rc5). `/app` in the image is older.

@@ -2,7 +2,7 @@
 //! quotes and metrics. The answers come from `gw-discovery`. Here they get their caller, slot and
 //! minute.
 
-use crate::app::{Shared, Stop, bad_body, has_query, operation};
+use crate::app::{Shared, Stop, bad_body, dialect, has_query, operation};
 use crate::auth::Accept;
 use crate::build::balances;
 use gw_discovery::{Discovery, Estimate, Query};
@@ -61,7 +61,7 @@ impl Shared {
     ) -> Result<(), Stop> {
         if let Some(alias) = route.strip_prefix("/v1/models/").filter(|alias| !alias.is_empty()) {
             if req.method != "GET" {
-                return self.wrong_method("GET");
+                return self.wrong_method("GET", dialect(req, route));
             }
             let caller = self.authenticate(req, Accept::Usual, MODELS).await?;
             let anthropic = req.header_values("anthropic-version").next().is_some();
@@ -74,7 +74,7 @@ impl Shared {
             return Err(self.elsewhere(req, route));
         };
         if req.method != method {
-            return self.wrong_method(method);
+            return self.wrong_method(method, dialect(req, route));
         }
         let query = Query::parse(req.query.as_deref());
         if route == "/metrics" {

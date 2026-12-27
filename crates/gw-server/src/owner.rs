@@ -28,66 +28,66 @@ use Served::{All, No};
 pub const TABLE: &[(&str, Operation, Served)] = &[
     ("openai", Chat, All),
     ("anthropic", Messages, All),
-    ("anthropic", CountTokens, No),
-    ("anthropic", Chat, No),
-    ("anthropic_compatible", Messages, No),
-    ("azure", Chat, No),
-    ("azure", Embeddings, No),
-    ("azure", Responses, No),
-    ("azureai", Chat, No),
-    ("bedrock", Chat, No),
-    ("bedrock_mantle", Responses, No),
-    ("cohere", Chat, No),
-    ("cohere", Embeddings, No),
-    ("cohere", Rerank, No),
-    ("deepgram", Transcriptions, No),
-    ("deepinfra", Embeddings, No),
-    ("deepseek", Chat, No),
-    ("elevenlabs", Speech, No),
-    ("fireworks_ai", Embeddings, No),
-    ("fireworks_ai", Rerank, No),
-    ("gemini", Chat, No),
-    ("gemini", Embeddings, No),
-    ("groq", Chat, No),
-    ("groq", Transcriptions, No),
-    ("jina_ai", Embeddings, No),
-    ("jina_ai", Rerank, No),
-    ("minimax", Chat, No),
-    ("mistral", Chat, No),
-    ("mistral", Embeddings, No),
-    ("mistral", Moderations, No),
-    ("mistral", Ocr, No),
-    ("mistral", Transcriptions, No),
-    ("moonshot", Chat, No),
-    ("nvidia", Chat, No),
-    ("openai", Compact, No),
-    ("openai", Embeddings, No),
-    ("openai", ImageEdits, No),
-    ("openai", ImageGenerations, No),
-    ("openai", InputTokens, No),
-    ("openai", Moderations, No),
-    ("openai", Responses, No),
-    ("openai", Speech, No),
-    ("openai", Transcriptions, No),
-    ("openai", Translations, No),
-    ("openai_compatible", Chat, No),
-    ("openai_compatible_embeddings", Embeddings, No),
-    ("openai_compatible_responses", Responses, No),
-    ("openrouter", Chat, No),
-    ("openrouter", Embeddings, No),
-    ("openrouter", Responses, No),
-    ("sarvam", Chat, No),
-    ("together_ai", Chat, No),
-    ("together_ai", Embeddings, No),
-    ("vertex", Chat, No),
-    ("vertex", Embeddings, No),
-    ("vertex_express", Chat, No),
-    ("voyage", Embeddings, No),
-    ("voyage", Rerank, No),
-    ("vultr", Chat, No),
-    ("xai", Chat, No),
-    ("xai", Responses, No),
-    ("zai", Chat, No),
+    ("anthropic", CountTokens, All),
+    ("anthropic", Chat, All),
+    ("anthropic_compatible", Messages, No), // invalid streams are refused later than in Python (6 cases)
+    ("azure", Chat, All),
+    ("azure", Embeddings, All),
+    ("azure", Responses, All),
+    ("azureai", Chat, All),
+    ("bedrock", Chat, No), // a damaged frame after good ones (1 case)
+    ("bedrock_mantle", Responses, All),
+    ("cohere", Chat, No), // the recorded state of a closed stream (7 cases)
+    ("cohere", Embeddings, All),
+    ("cohere", Rerank, All),
+    ("deepgram", Transcriptions, All),
+    ("deepinfra", Embeddings, All),
+    ("deepseek", Chat, All),
+    ("elevenlabs", Speech, All),
+    ("fireworks_ai", Embeddings, All),
+    ("fireworks_ai", Rerank, All),
+    ("gemini", Chat, All),
+    ("gemini", Embeddings, All),
+    ("groq", Chat, All),
+    ("groq", Transcriptions, All),
+    ("jina_ai", Embeddings, All),
+    ("jina_ai", Rerank, All),
+    ("minimax", Chat, All),
+    ("mistral", Chat, All),
+    ("mistral", Embeddings, All),
+    ("mistral", Moderations, All),
+    ("mistral", Ocr, All),
+    ("mistral", Transcriptions, All),
+    ("moonshot", Chat, All),
+    ("nvidia", Chat, All),
+    ("openai", Compact, All),
+    ("openai", Embeddings, All),
+    ("openai", ImageEdits, All),
+    ("openai", ImageGenerations, All),
+    ("openai", InputTokens, All),
+    ("openai", Moderations, All),
+    ("openai", Responses, All),
+    ("openai", Speech, All),
+    ("openai", Transcriptions, All),
+    ("openai", Translations, All),
+    ("openai_compatible", Chat, All),
+    ("openai_compatible_embeddings", Embeddings, All),
+    ("openai_compatible_responses", Responses, No), // invalid streams (2 cases)
+    ("openrouter", Chat, All),
+    ("openrouter", Embeddings, All),
+    ("openrouter", Responses, All),
+    ("sarvam", Chat, All),
+    ("together_ai", Chat, All),
+    ("together_ai", Embeddings, All),
+    ("vertex", Chat, All),
+    ("vertex", Embeddings, All),
+    ("vertex_express", Chat, All),
+    ("voyage", Embeddings, All),
+    ("voyage", Rerank, All),
+    ("vultr", Chat, All),
+    ("xai", Chat, All),
+    ("xai", Responses, All),
+    ("zai", Chat, All),
 ];
 
 /// Features that cut across providers.
@@ -109,11 +109,11 @@ pub struct Features {
 
 /// What this build serves.
 pub const FEATURES: Features = Features {
-    pools: false,
-    tool_rules: false,
-    messages_via_chat: false,
-    google: false,
-    replay: false,
+    pools: true,
+    tool_rules: true,
+    messages_via_chat: true,
+    google: true,
+    replay: true,
     // The runner can't tell a cache what the provider's headers said. See INTERFACE_NOTES.md.
     caches: false,
 };
@@ -142,7 +142,7 @@ struct Alias {
     python: Option<&'static str>,
 }
 
-const REASONS: [&str; 12] = [
+const REASONS: [&str; 13] = [
     "caches",
     "google",
     "idempotency",
@@ -154,6 +154,7 @@ const REASONS: [&str; 12] = [
     "pool_shared",
     "route",
     "stream",
+    "switched_off",
     "tool_rules",
 ];
 
@@ -167,7 +168,9 @@ fn served(family: &str, op: Operation) -> Served {
 impl Ownership {
     /// `attached`: a Python gateway stands behind this one. Without it, everything is native and
     /// what this build can't do is refused.
-    pub fn new(config: &Config, attached: bool) -> Self {
+    ///
+    /// `off` turns every row off: the way back to Python without another build.
+    pub fn new(config: &Config, attached: bool, off: bool) -> Self {
         let mut aliases = HashMap::new();
         for (name, route) in &config.routes {
             let family = route.destinations().first().map_or("", |target| target.family.0);
@@ -202,7 +205,9 @@ impl Ownership {
                     || TABLE.iter().any(|(f, _, s)| *f == alias.family && *s != All)
             });
         let caches = config.caches.chat.is_some() || config.caches.embedding.is_some();
-        let whole = if in_memory && split {
+        let whole = if off {
+            Some("switched_off")
+        } else if in_memory && split {
             Some("memory_limits_shared")
         } else if caches && !FEATURES.caches {
             Some("caches")

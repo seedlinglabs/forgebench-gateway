@@ -19,8 +19,9 @@ use gw_store_sqlite as sqlite;
 use gw_store_valkey_limits as limits;
 use gw_store_valkey_money as money;
 use gw_types::{
-    BudgetStore, Cap, Clock, ConfigError, KeyStore, MinuteStore, ProviderClient, ReplayStore,
-    SlotStore, SystemClock, Target,
+    BudgetStore, Call, Cap, Charge, Clock, ConfigError, ErrorKind, GatewayError, KeyStore,
+    MinuteStore, Outcome, Price, ProviderClient, ReplayStore, SlotStore, SystemClock, Target,
+    Units,
 };
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -30,6 +31,8 @@ use std::sync::Arc;
 pub struct Extras {
     /// The Python gateway's private socket, if one serves what this build doesn't.
     pub python: Option<PathBuf>,
+    /// Send every request there, as if no row of [`crate::owner::TABLE`] were on.
+    pub python_only: bool,
     /// Longest request body in bytes. More is a 413.
     pub max_body: u64,
     /// Where lines for the operator go.
@@ -53,6 +56,7 @@ impl Default for Extras {
     fn default() -> Self {
         Self {
             python: None,
+            python_only: false,
             max_body: MAX_BODY,
             log: Arc::new(|line| eprintln!("{line}")),
             clock: Arc::new(SystemClock::new()),
@@ -78,7 +82,8 @@ fn text(error: limits::ConfigError) -> ConfigError {
 /// A store that can't be opened, or a setting that this build can't honour. The text names the
 /// setting and never its value.
 pub fn build(config: Config, extras: Extras) -> Result<App, ConfigError> {
-    let Extras { python, max_body, log, clock, client, keys, on_settled, budget } = extras;
+    let Extras { python, python_only, max_body, log, clock, client, keys, on_settled, budget } =
+        extras;
     let bridge = match python {
         Some(socket) => {
             let bridge = Bridge::new(socket, Some(max_body));
@@ -86,7 +91,10 @@ pub fn build(config: Config, extras: Extras) -> Result<App, ConfigError> {
         }
         None => None,
     };
-    let owner = Ownership::new(&config, bridge.is_some());
+    let owner = Ownership::new(&config, bridge.is_some(), python_only);
+    if python_only && bridge.is_none() {
+        return refuse("--python-only needs --python-socket");
+    }
     let keys = match &config.auth.source {
         KeySource::SharedToken(token) => Keys::Shared(token.clone()),
         KeySource::Sqlite(path) => {
@@ -270,6 +278,22 @@ fn book(budget: &BudgetConfig) -> rules::PriceBook {
     }
 }
 
+/// The price book, with refusals in the shape that Python gives them: a request without a usable
+/// output limit is an adapter's 400, which shows only its message.
+struct Quoted(rules::PriceBook);
+
+impl Price for Quoted {
+    fn estimate(&self, call: &Call) -> Result<Units, GatewayError> {
+        self.0.estimate(call).map_err(|error| match error.status {
+            Some(400) => GatewayError { kind: ErrorKind::Unsupported, ..error },
+            _ => error,
+        })
+    }
+    fn charge(&self, call: &Call, outcome: &Outcome) -> Charge {
+        self.0.charge(call, outcome)
+    }
+}
+
 /// The caps of each client that may spend, its own before its team's.
 fn caps(budget: &BudgetConfig) -> HashMap<String, Arc<[Cap]>> {
     let cap = |scope: String, caps: &gw_policy_config::Caps| Cap {
@@ -328,7 +352,7 @@ fn open_budget(
         store,
         buffered,
         caps,
-        price: Arc::new(book(budget)),
+        price: Arc::new(Quoted(book(budget))),
         unsettled: Unsettled::default(),
         early_notes,
     })

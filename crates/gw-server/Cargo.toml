@@ -16,6 +16,7 @@ lab = ["dep:rusqlite", "dep:serde", "dep:serde_json"]
 bytes = "1"
 gw-attempts = { path = "../gw-attempts" }
 gw-bridges = { path = "../gw-bridges" }
+gw-cli = { path = "../gw-cli" }
 gw-discovery = { path = "../gw-discovery" }
 gw-http-client = { path = "../gw-http-client" }
 gw-http-server = { path = "../gw-http-server" }

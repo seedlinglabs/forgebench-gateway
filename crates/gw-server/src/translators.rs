@@ -54,7 +54,8 @@ impl Translator for Ruled {
         {
             return unsupported("Search requires unbudgeted standalone chat");
         }
-        if !target.replicas.is_empty() && !(self.family.0 == "azure" && chat) {
+        let ordered = self.family.0 == "azure" && chat;
+        if !ordered && !target.replicas.is_empty() {
             return unsupported("Ordered replicas require Azure chat");
         }
         let limited = self.rules.limited.contains(&*req.alias);
@@ -155,7 +156,11 @@ pub(crate) fn registry(clock: &Arc<dyn Clock>, rules: &Rules) -> Registry {
     }
     debug_assert!(fresh, "two crates serve the same pair");
     let (plain, mut ruled) = (Arc::new(plain), Registry::new());
-    for (family, op) in plain.pairs() {
+    let mut families: Vec<Family> = plain.pairs().into_iter().map(|(family, _)| family).collect();
+    families.dedup();
+    // Also the pairs that nobody serves, so that they are refused in Python's words and order.
+    let every = families.iter().flat_map(|f| Operation::ALL.map(|op| (*f, op)));
+    for (family, op) in every {
         let translator = Ruled { plain: plain.clone(), family, op, rules: rules.clone() };
         let _ = ruled.insert(family, op, Box::new(translator));
     }
@@ -163,10 +168,11 @@ pub(crate) fn registry(clock: &Arc<dyn Clock>, rules: &Rules) -> Registry {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
     use crate::owner::TABLE;
-    use gw_types::SystemClock;
+    use gw_types::{Destination, JsonText, SystemClock};
 
     #[test]
     fn the_registry_holds_exactly_the_table() {
@@ -174,6 +180,34 @@ mod tests {
         let rules = Rules { metered: true, limited: Arc::default(), max_audio_seconds: 1 };
         let mut wanted: Vec<_> = TABLE.iter().map(|(f, op, _)| (Family(f), *op)).collect();
         wanted.sort_unstable();
-        assert_eq!(registry(&clock, &rules).pairs(), wanted);
+        let all = registry(&clock, &rules);
+        let served = |(family, op): &(Family, Operation)| {
+            let refusal = "Unsupported provider operation";
+            let text = JsonText::client(Bytes::from_static(b"{}")).unwrap();
+            let request = ApiRequest {
+                op: *op,
+                alias: "a".into(),
+                stream: false,
+                text,
+                upload: None,
+                headers: Vec::new(),
+            };
+            let target = Target {
+                family: *family,
+                model: String::new(),
+                key: Secret::new("k"),
+                destination: Destination::Azure { resource: "r".into(), api_version: None },
+                timeout: std::time::Duration::from_secs(1),
+                replicas: Vec::new(),
+            };
+            let ruled = all.get(*family, *op).unwrap();
+            // A translator that exists may refuse this target in the same words.
+            ruled.supports("gpt-4o-mini")
+                || ruled.prepare(&request, &target).is_ok_and(|_| true)
+                || TABLE.iter().any(|(f, o, _)| f == &family.0 && o == op)
+                || ruled.prepare(&request, &target).unwrap_err().message != refusal
+        };
+        let found: Vec<_> = all.pairs().into_iter().filter(served).collect();
+        assert_eq!(found, wanted);
     }
 }
