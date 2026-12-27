@@ -351,3 +351,7 @@ When a provider answers 2xx but the gateway rejects the reply, the provider has 
 
 - **Tool permission checks on Messages and buffered Chat.** The second reader showed that Python forwards unknown members of a reply, so a blocked tool call could hide in an unusual field or in a differently spelled `Name`. A normal provider doesn't send this; a compromised or custom endpoint could. The native version now forwards only known members on aliases with tool rules. Recommendation: do the same in Python. Cost: new provider fields disappear on those aliases until they are listed.
 - **Cache writes on flat text prices.** Python and native bill them at the plain input rate, although INTERFACES.md called such prices unusable. Anthropic charges more for cache writes, so spend can be under-counted. Recommendation: document it now, and require cache prices for Claude in a later policy version.
+
+## Added ruling request (28 December): size limit for buffered replies
+
+Native refuses a buffered provider reply above 256 MiB; Python has no limit, so one reply can exhaust the server's memory. Recommendation: keep the limit and make it configurable.
