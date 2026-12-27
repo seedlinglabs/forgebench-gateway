@@ -10,7 +10,6 @@ publish = false
 [dependencies]
 bytes = "1"
 gw-policy-rules = { path = "../gw-policy-rules" }
-gw-prov-responses = { path = "../gw-prov-responses" }
 gw-prov-units = { path = "../gw-prov-units" }
 gw-store-local = { path = "../gw-store-local" }
 gw-store-sqlite = { path = "../gw-store-sqlite" }
@@ -27,6 +26,7 @@ gw-prov-cloud = { path = "../gw-prov-cloud" }
 gw-prov-gemini = { path = "../gw-prov-gemini" }
 gw-prov-messages = { path = "../gw-prov-messages" }
 gw-prov-openai = { path = "../gw-prov-openai" }
+gw-prov-responses = { path = "../gw-prov-responses" }
 gw-store-valkey-limits = { path = "../gw-store-valkey-limits" }
 rusqlite = { version = "0.37", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }

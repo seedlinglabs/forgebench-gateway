@@ -11,10 +11,21 @@ use tokio::sync::{oneshot, watch};
 /// and amounts, never prompts, names of clients or credentials.
 pub type Log = Arc<dyn Fn(&str) + Send + Sync>;
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Stop {
+    No,
+    /// Stop waiting for providers. Settlements try again at once.
+    Soon,
+    /// Settlements give up too.
+    Now,
+}
+
 struct Inner {
     running: AtomicUsize,
+    /// Of these, settlements that may outlive their request.
+    settling: AtomicUsize,
     changed: watch::Sender<()>,
-    stop: watch::Sender<bool>,
+    stop: watch::Sender<Stop>,
     runtime: Option<Handle>,
 }
 
@@ -35,8 +46,9 @@ impl Tasks {
     pub fn new() -> Self {
         Self(Arc::new(Inner {
             running: AtomicUsize::new(0),
+            settling: AtomicUsize::new(0),
             changed: watch::channel(()).0,
-            stop: watch::channel(false).0,
+            stop: watch::channel(Stop::No).0,
             runtime: Handle::try_current().ok(),
         }))
     }
@@ -75,31 +87,73 @@ impl Tasks {
         receive.await.ok()
     }
 
-    /// Resolves once waiting for providers has to stop.
-    pub async fn stopped(&self) {
+    /// The same as [`spawn`](Self::spawn), for a settlement that may outlive its request.
+    pub fn spawn_settlement(&self, work: impl Future<Output = ()> + Send + 'static) {
+        struct Settling(Tasks);
+        impl Drop for Settling {
+            fn drop(&mut self) {
+                self.0.0.settling.fetch_sub(1, SeqCst);
+                self.0.0.changed.send_replace(());
+            }
+        }
+        self.0.settling.fetch_add(1, SeqCst);
+        let settling = Settling(self.clone());
+        self.spawn(async move {
+            let _settling = settling;
+            work.await;
+        });
+    }
+
+    async fn reached(&self, stage: Stop) {
         let mut stop = self.0.stop.subscribe();
-        if stop.wait_for(|stop| *stop).await.is_err() {
+        if stop.wait_for(|stop| *stop >= stage).await.is_err() {
             std::future::pending::<()>().await;
         }
     }
 
-    pub fn stop(&self) {
-        self.0.stop.send_replace(true);
+    /// Resolves once waiting for providers has to stop.
+    pub async fn stopped(&self) {
+        self.reached(Stop::Soon).await;
     }
 
-    pub fn is_stopped(&self) -> bool {
-        *self.0.stop.borrow()
+    /// Resolves once even settlements have to stop.
+    pub async fn ended(&self) {
+        self.reached(Stop::Now).await;
+    }
+
+    pub fn stop(&self) {
+        self.0
+            .stop
+            .send_if_modified(|stop| std::mem::replace(stop, Stop::Soon.max(*stop)) < Stop::Soon);
+    }
+
+    pub fn end(&self) {
+        self.0.stop.send_replace(Stop::Now);
     }
 
     pub fn running(&self) -> usize {
         self.0.running.load(SeqCst)
     }
 
-    /// False if some still run after `limit`.
+    /// Settlements that still run.
+    pub fn settling(&self) -> usize {
+        self.0.settling.load(SeqCst)
+    }
+
+    /// Wait until no more than settlements are left. False if `limit` passed first.
+    pub async fn quiet(&self, limit: Duration) -> bool {
+        self.wait(limit, || self.running() <= self.settling()).await
+    }
+
+    /// Wait until nothing is left. False if `limit` passed first.
     pub async fn idle(&self, limit: Duration) -> bool {
+        self.wait(limit, || self.running() == 0).await
+    }
+
+    async fn wait(&self, limit: Duration, done: impl Fn() -> bool) -> bool {
         let mut changed = self.0.changed.subscribe();
         let wait = async {
-            while self.running() > 0 {
+            while !done() {
                 if changed.changed().await.is_err() {
                     return;
                 }

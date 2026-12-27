@@ -404,3 +404,37 @@ fn a_hold_that_nobody_receives_goes_back() {
         assert_eq!(world.attempts.counts().abandoned, 2);
     });
 }
+
+/// Even a caller that wrongly claims "unsent" can't release a hold that may have been billed.
+#[test]
+fn the_client_has_the_last_word_on_unsent() {
+    for sent in [false, true] {
+        paused(async {
+            let world = world(false, Last::Clean, Unsettled::Withhold);
+            let call = Call {
+                op: Operation::Chat,
+                alias: "m".into(),
+                family: Family("openai"),
+                upstream_model: "gpt-4o-mini".into(),
+                stream: false,
+                prompt_tokens: 5,
+                completion_tokens: 5,
+                bound: PromptBound::default(),
+                requested_output: None,
+                full_input: None,
+                units: None,
+            };
+            let mut rates = gw_store_local::RateHeaders::default();
+            let admitter = world.attempts.admitter();
+            let mut held = admitter.admit(&support::caller("a"), &call, &mut rates).await.unwrap();
+            let cx = Arc::new(AttemptCx::new(tokio::time::Instant::now()));
+            held.attach(cx.clone());
+            if sent {
+                cx.mark_sent();
+            }
+            let outcome = Outcome { state: State::Failed, status: None, proof: Proof::Unsent };
+            held.finish(outcome).await.unwrap();
+            assert_eq!(world.ledger.rows()[0].1, (!sent).then_some(0));
+        });
+    }
+}

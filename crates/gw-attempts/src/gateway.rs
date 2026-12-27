@@ -8,7 +8,6 @@ use crate::proof::{
     complete_if_billed, counted_tokens, outcome_of_error, proof_of_broken_contract, replica_failed,
 };
 use crate::reply::{Keep, Page, Raw, Shape, cost_header, unpriced};
-use crate::shims;
 use crate::stores::MinuteLimits;
 use crate::tasks::{Log, Tasks};
 use crate::watch::Watched;
@@ -16,10 +15,10 @@ use bytes::Bytes;
 use gw_policy_rules::{DeploymentGroup, Lease, PoolRefusal};
 use gw_store_local::{RateHeaders, rate_tokens};
 use gw_types::{
-    ApiRequest, AttemptCx, BoxFuture, Caller, ClaimAnswer, ClaimEnd, Clock, Dialect, ErrorKind,
-    GatewayError, Operation, Outbound, Outcome, Prepared, Proof, ProviderBody, ProviderClient,
-    ProviderReply, Registry, ReplayStore, ResponseWriter, Sent, SlotStore, State, StoreError,
-    StoredReply, Target, Translator,
+    ApiRequest, AttemptCx, Body, BoxFuture, Caller, ClaimAnswer, ClaimEnd, Clock, Dialect,
+    ErrorKind, GatewayError, Operation, Outbound, Outcome, Prepared, Proof, ProviderBody,
+    ProviderClient, ProviderReply, Registry, ReplayStore, ReplyHead, ResponseWriter, Sent,
+    SlotStore, State, StoreError, StoredReply, Target, Translator,
 };
 use std::sync::Arc;
 use std::time::Duration;
@@ -93,7 +92,7 @@ pub struct Idempotency {
     pub recheck: Option<Recheck>,
 }
 
-/// An answer that needs no provider.
+/// What a cache says about one request.
 pub enum LocalAnswer {
     /// Give this JSON body to the client.
     Hit {
@@ -102,18 +101,48 @@ pub enum LocalAnswer {
         /// Tokens that count against the minute limit.
         delivered: u64,
     },
-    /// Send. The same cache then gets [`LocalReplies::done`].
+    /// Send. The same cache then gets [`LocalReplies::done`], and a 200 says `miss`.
     Miss,
+    /// Send. This request isn't cached after all, so its reply has no cache headers.
+    Bypass,
+}
+
+/// The request as the provider would get it. An adapter can rename or drop fields, so a cache
+/// has to look at this one too.
+#[derive(Clone, Copy)]
+pub struct Upstream<'a> {
+    /// The translated body.
+    pub body: &'a Bytes,
+    /// The provider's name for the model.
+    pub model: &'a str,
+}
+
+/// A settled reply that a cache may keep.
+#[derive(Clone, Copy)]
+pub struct Filled<'a> {
+    /// The provider's status and headers. They can forbid reuse.
+    pub head: &'a ReplyHead,
+    /// The provider's own body, for example to see which model answered.
+    pub raw: &'a Bytes,
+    /// The body the client gets.
+    pub body: &'a Bytes,
+    /// The provider's name for the model that was asked.
+    pub model: &'a str,
 }
 
 /// A chat or embedding cache, already bound to this request's key.
 pub trait LocalReplies: Send + Sync {
-    /// Look up, and wait for another request's fill if the policy says so. Called after
-    /// admission, because a hit is still subject to every limit.
-    fn acquire(&self, deadline: Instant) -> BoxFuture<'_, Result<LocalAnswer, GatewayError>>;
-    /// The provider's reply after settlement, or `None` if there is nothing to store. Called
-    /// once after every miss, unless the gateway is stopped.
-    fn done(&self, reply: Option<&Bytes>);
+    /// Look up, and wait for another request's fill if the policy says so. Called once, after
+    /// admission, because a hit is still subject to every limit. If it fails, or nobody waits
+    /// any more, the call costs nothing and counts no tokens.
+    fn acquire<'a>(
+        &'a self,
+        upstream: Upstream<'a>,
+        deadline: Instant,
+    ) -> BoxFuture<'a, Result<LocalAnswer, GatewayError>>;
+    /// The provider's reply, only after it was settled, or `None` if there is nothing to store.
+    /// Called once after every [`LocalAnswer::Miss`].
+    fn done(&self, reply: Option<Filled<'_>>);
 }
 
 /// One checked and authorised request.
@@ -207,6 +236,9 @@ enum Answer {
 }
 
 impl Attempts {
+    /// How long a shutdown waits for late settlements.
+    pub const DRAIN: Duration = Duration::from_secs(5);
+
     /// Call this inside the runtime.
     pub fn new(settings: Settings, mut parts: Parts) -> Self {
         let tasks = Tasks::new();
@@ -267,17 +299,22 @@ impl Attempts {
         }
     }
 
-    /// Stop. Requests get `grace` to end by themselves. Then waiting for providers stops, what
-    /// is known is settled and the rest stays pending. False if something still ran after
-    /// another `limit`; the log names its attempts when the runtime ends.
+    /// Stop. Requests get `grace` to end by themselves. Then waiting for providers stops, what is
+    /// known is settled, and late settlements get `limit`,
+    /// for which [`Attempts::DRAIN`] is the approved value. What is left is named in the log with its spend. False if there was any.
     ///
     /// Stop accepting connections first, and close the budget store afterwards.
     pub async fn shutdown(&self, grace: Duration, limit: Duration) -> bool {
-        if self.0.tasks.idle(grace).await {
+        let tasks = &self.0.tasks;
+        tasks.quiet(grace).await;
+        tasks.stop();
+        if tasks.idle(limit).await {
             return true;
         }
-        self.0.tasks.stop();
-        self.0.tasks.idle(limit).await
+        tasks.end();
+        // Only for the lines in the log.
+        tasks.idle(Duration::from_millis(100)).await;
+        false
     }
 
     /// Requests, streams and settlements that still run.
@@ -534,21 +571,28 @@ impl Core {
         let started = Instant::now();
         let deadline = started + timeout;
         let mut cx = AttemptCx::new(deadline);
+        let mut fill = Fill(None);
         if let Some(cache) = &job.cache {
             // A miss may have waited for another request, inside the same time limit.
-            match self.or_stop(cache.acquire(deadline)).await {
-                Ok(LocalAnswer::Miss) => {}
+            let body = out.body.to_bytes();
+            let upstream = Upstream { body: &body, model: &call.upstream_model };
+            let replayed = |state, status, delivered| Outcome {
+                state,
+                status,
+                proof: Proof::LocalReplay { delivered },
+            };
+            match self.or_stop(cache.acquire(upstream, deadline)).await {
+                Ok(LocalAnswer::Bypass) => {}
+                Ok(LocalAnswer::Miss) => fill = Fill(Some(&**cache)),
                 Ok(LocalAnswer::Hit { body, delivered }) => {
-                    let outcome = Outcome {
-                        state: State::Complete,
-                        status: Some(200),
-                        proof: Proof::LocalReplay { delivered },
-                    };
+                    let outcome = replayed(State::Complete, Some(200), delivered);
                     held.finish(outcome).await.map_err(Failure::local)?;
-                    return Ok(Answer::Page(cached(body, "hit")));
+                    let mut page = Page::success(200, "application/json", body);
+                    page.cached("hit");
+                    return Ok(Answer::Page(page));
                 }
                 Err(error) => {
-                    let outcome = outcome_of_error(&call, &cx, &error);
+                    let outcome = replayed(State::Failed, error.status, 0);
                     held.finish(outcome).await.map_err(Failure::local)?;
                     return Err(Failure::local(error));
                 }
@@ -557,7 +601,7 @@ impl Core {
         cx.stream_idle = call.stream.then_some(idle);
         cx.max_connects = if single { 1 } else { self.settings.max_attempts.clamp(1, 3) };
         cx.allow_recover = !single;
-        cx.secrets = shims::secrets(target, call.op);
+        cx.secrets = translator.secrets(target);
         let replicas = usize::from(cx.max_connects).min(1 + target.replicas.len()) - 1;
         if !target.replicas.is_empty() {
             cx.max_connects = 1;
@@ -565,11 +609,10 @@ impl Core {
         let cx = Arc::new(cx);
         held.attach(cx.clone());
         sends.add(cx.clone());
-        let mut fill = Fill(job.cache.as_deref());
 
         let sent = self.transmit(job, translator, out, target, replicas, &cx).await;
-        let reply = match sent {
-            Ok(reply) => reply,
+        let (reply, sent) = match sent {
+            Ok(accepted) => accepted,
             Err(error) => {
                 let outcome = outcome_of_error(&call, &cx, &error);
                 held.finish(outcome).await.map_err(Failure::local)?;
@@ -578,6 +621,8 @@ impl Core {
         };
         let family = target.family;
         if call.stream {
+            // Errors of an open body are fixed texts of the client, so the request isn't kept.
+            drop(sent);
             let tools = declares_tools(&job.request);
             let (stage, watch) = Watched::new(reader.stream(&reply.head), &call, tools);
             let stage = job.shape.stream(Box::new(stage));
@@ -596,7 +641,8 @@ impl Core {
             });
         }
         let ProviderReply { head, body } = reply;
-        let read = self.read(body, &cx).await.map_err(|error| (error, Source::Client));
+        let read = self.read(body, &cx).await;
+        let read = read.map_err(|error| (clean(translator, error, &sent), Source::Client));
         let done = read.and_then(|raw| {
             let reply = reader.buffered(&head, raw.clone());
             match reply {
@@ -638,18 +684,18 @@ impl Core {
         {
             lease.observe(elapsed.as_secs_f64());
         }
-        let mut page = match &job.cache {
-            Some(_) => cached(shown, "miss"),
-            None => Page::success(reply.status, reply.mime, shown),
-        };
-        page.status = reply.status;
+        let mut page = Page::success(reply.status, reply.mime, shown);
+        if fill.0.is_some() && reply.status == 200 {
+            page.cached("miss");
+        }
         if let Some(units) = self.settings.cost_header {
-            let raw = Raw { family, body: &raw };
-            if let Some(cost) = cost_header(&call, &settled, sends.admitted(), &raw, units) {
+            let wire = Raw { family, body: &raw };
+            if let Some(cost) = cost_header(&call, &settled, sends.admitted(), &wire, units) {
                 page.headers.push(("x-litellm-response-cost".to_owned(), cost));
             }
         }
-        fill.done(&reply.body);
+        let model = &*call.upstream_model;
+        fill.done(Filled { head: &head, raw: &raw, body: &reply.body, model });
         Ok(Answer::Page(page))
     }
 
@@ -663,34 +709,26 @@ impl Core {
         target: &Target,
         replicas: usize,
         cx: &AttemptCx,
-    ) -> Result<ProviderReply, GatewayError> {
+    ) -> Result<(ProviderReply, Body), GatewayError> {
         let mut others = target.replicas.iter().take(replicas);
         let (mut target, mut next, mut tried) = (target, out, 0_u32);
         let mut recovered = false;
         loop {
             // Bodies are shared, so a copy costs nothing.
-            let quotes = shims::may_quote(target.family, job.request.op);
-            let copy = (quotes || (cx.allow_recover && !recovered)).then(|| next.clone());
+            let sent = next.clone();
             let result = self.or_stop(self.parts.client.send(next, target, cx)).await;
             let error = match result {
-                Ok(reply) => return Ok(reply),
+                Ok(reply) => return Ok((reply, sent.body)),
                 Err(error) => error,
             };
-            let error = match &copy {
-                Some(sent) if quotes && error.kind == ErrorKind::Provider => {
-                    let sent = sent.body.to_bytes();
-                    shims::withhold(target.family, job.request.op, error, &sent)
-                }
-                _ => error,
-            };
+            let error = clean(translator, error, &sent.body);
             if error.kind == ErrorKind::Provider
                 && cx.allow_recover
                 && !recovered
-                && let Some(copy) = copy
-                && let Some(body) = translator.recover(&error, &copy.body.to_bytes())
+                && let Some(body) = translator.recover(&error, &sent.body.to_bytes())
             {
                 recovered = true;
-                next = Outbound { body: gw_types::Body::Owned(body), ..copy };
+                next = Outbound { body: Body::Owned(body), ..sent };
                 continue;
             }
             let unsent = error.sent == Sent::No && cx.sent() == Sent::No;
@@ -749,10 +787,19 @@ impl Core {
     }
 }
 
+/// Every error that was made outside the translator passes here before anyone sees it.
+fn clean(translator: &dyn Translator, error: GatewayError, sent: &Body) -> GatewayError {
+    // Only a provider's own text can quote the request.
+    match error.kind {
+        ErrorKind::Provider => translator.withhold(error, &sent.to_bytes()),
+        _ => translator.withhold(error, &[]),
+    }
+}
+
 /// Tells a cache how its miss ended, whatever happens.
 struct Fill<'a>(Option<&'a dyn LocalReplies>);
 impl Fill<'_> {
-    fn done(&mut self, reply: &Bytes) {
+    fn done(&mut self, reply: Filled<'_>) {
         if let Some(cache) = self.0.take() {
             cache.done(Some(reply));
         }
@@ -764,13 +811,6 @@ impl Drop for Fill<'_> {
             cache.done(None);
         }
     }
-}
-
-fn cached(body: Bytes, status: &str) -> Page {
-    let mut page = Page::success(200, "application/json", body);
-    page.headers.push(("x-forgebench-cache".to_owned(), status.to_owned()));
-    page.headers.push(("cache-control".to_owned(), "private, no-store".to_owned()));
-    page
 }
 
 fn declares_tools(request: &ApiRequest) -> bool {

@@ -409,6 +409,21 @@ fn recorded_cases_settle_alike() {
     let mut new: Vec<_> = report.findings.iter().map(|f| f.case.clone()).collect();
     new.dedup();
     new.retain(|id| !known.contains(&&**id));
+    // Ruling 9.4 and 9.5. rulings.toml names the generated cases, not the harvested ones.
+    let mut ruled = 0;
+    new.retain(|id| {
+        let case = cases.iter().find(|case| case.id == *id).unwrap();
+        let unopened = |r: &Reply| matches!(r, Reply::Fail(kind) if kind.starts_with("connect"));
+        let free = case.replies().iter().all(unopened)
+            && report.findings.iter().filter(|f| f.case == *id).all(|f| {
+                let (part, actual) = (&*f.difference.part, &*f.difference.actual);
+                (part.ends_with("outcome.proof") && actual == "unsent")
+                    || (part.ends_with("charged") && actual == "0")
+            });
+        ruled += usize::from(free);
+        !free
+    });
+    println!("{ruled} more by the ruling on connections");
     for finding in &report.findings {
         let part = &finding.difference.part;
         if ["charged", "held", "outcome.proof", "attempts", "provider.count"]

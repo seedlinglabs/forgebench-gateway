@@ -167,6 +167,9 @@ impl Provider {
     pub fn seen(&self) -> Vec<Request> {
         self.0.seen.lock().unwrap().clone()
     }
+    pub fn hooks(&self) -> Hooks {
+        self.0.hooks.clone()
+    }
     /// Bodies that nobody closed.
     pub fn open(&self) -> usize {
         self.0.open.load(SeqCst)
@@ -562,7 +565,11 @@ pub async fn settled(attempts: &Attempts, provider: &Provider, stores: Option<&C
     }
     assert_eq!(attempts.running(), 0, "tasks still run");
     let counts = attempts.counts();
-    assert_eq!(counts.held, counts.exact + counts.pending + counts.failed, "{counts:?}");
+    assert_eq!(
+        counts.held,
+        counts.exact + counts.pending + counts.failed + counts.late,
+        "{counts:?}"
+    );
     assert_eq!(provider.open(), 0, "a provider connection leaked");
     if let Some(stores) = stores {
         assert_eq!(stores.slots.load(SeqCst), 0, "a slot leaked");

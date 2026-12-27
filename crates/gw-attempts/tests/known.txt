@@ -1,13 +1,10 @@
-# Cases that differ, by cause. Only the first two groups change a ledger row.
+# Cases that differ, by cause. Only the first group changes a ledger row. Cases that
+# differ by ruling 9.4 and 9.5 alone (a connection that never opened is free) are recognised by
+# the test.
 
 # A counter above 64 bits. Python charges it, gw-wire keeps the hold (its README).
 anthropic/chat/reply/usage-huge-count
 anthropic/messages/reply/usage-huge-count
-
-# Ruling 9.4 and 9.5: a connection that never opened costs nothing. rulings.toml doesn't list
-# the cases that were harvested from the hosted tests.
-anthropic_compatible/messages/hosted/customer-messages-one-send-even-on-thinking-signature-error.1
-openai_compatible_responses/responses/hosted/customer-responses-stream-requires-sse-and-never-retries.5
 
 # Good events in front of a bad one are kept, so that the result doesn't depend on the network
 # (READMEs of P16, P20 and P21). The client sees them instead of a plain 502. Same money.
@@ -24,3 +21,20 @@ openai_compatible_responses/responses/stream/bad-utf8
 # Signed Gemini history is converted by the application (P14), before the translator.
 anthropic/chat/history/specific-fields
 azure/chat/history/specific-fields
+mistral/chat/history/specific-fields
+openai/chat/history/specific-fields
+
+# The harvested script has one reply. Both sides send the second body that one refusal allows, and
+# the recorder answered Python's second send with an error of its own.
+anthropic/messages/hosted/standalone-deployment-state-single-attempt-messages-never-retry-an-upstream-reje.1
+anthropic/messages/hosted/standalone-retries-client-can-only-turn-retries-off.5
+
+# An error reply whose body broke off, and a number no JSON can hold: the recorded state or status
+# differs, the ledger row doesn't. The first is the provider client's part, which the test fakes.
+openai/chat/hosted/standalone-error-metadata-only-a-reply-lost-after-acceptance-discourages-sdk-ret.2
+openai/chat/hosted/standalone-error-metadata-only-a-reply-lost-after-acceptance-discourages-sdk-ret.4
+openai/chat/hosted/standalone-error-metadata-rejected-provider-success-discourages-sdk-retries.4
+
+# The last event has no blank line. Python prints it compactly, P21 with spaces.
+openai/responses/hosted/provider-responses-stream.1
+openai/responses/hosted/provider-responses-stream.2

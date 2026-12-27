@@ -1,5 +1,6 @@
 //! Minutes, then the budget, then the minute charge. And the one object that holds all three.
 
+use crate::late;
 use crate::proof::{outcome_of_abandoned, settled_outcome};
 use crate::stores::{Ledger, MinuteLimits};
 use crate::tasks::{Log, Tasks};
@@ -19,30 +20,18 @@ use std::time::Duration;
 /// client's first byte. The note is repeated at settlement if it is missing.
 const NOTE_LIMIT: Duration = Duration::from_millis(100);
 
-/// **The policy for a store that fails to settle after the provider has answered.**
+/// **The policy for a store that doesn't settle after the provider has answered.**
 ///
-/// The hold stays pending in both cases, so no money is freed. The owner's ruling (work in
-/// `wt-sqlite-settle`) chooses the value that the application passes in [`Budget::unsettled`].
+/// The hold stays whole in both cases, so no limit can be passed.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Unsettled {
-    /// Python today: the client gets 503 instead of the reply, and a stream is cut.
+    /// The approved rule. The client gets its reply, without a cost header, and the settlement
+    /// goes on in the background. See `late.rs`.
     #[default]
-    Withhold,
-    /// The client gets its reply, without a cost header. The same settlement is tried again in
-    /// the background. A ledger accepts a repeat of it, so it can't charge twice.
     DeliverAndRetry,
+    /// The rule before 28 December: 503 instead of the reply, or a cut stream.
+    Withhold,
 }
-
-/// Waits between background settlements, about a minute in all.
-const RETRIES: [Duration; 7] = [
-    Duration::from_millis(250),
-    Duration::from_millis(500),
-    Duration::from_secs(1),
-    Duration::from_secs(4),
-    Duration::from_secs(10),
-    Duration::from_secs(20),
-    Duration::from_secs(25),
-];
 
 /// The money side of admission.
 #[derive(Clone)]
@@ -62,13 +51,14 @@ pub struct Budget {
     pub early_notes: bool,
 }
 
-/// How many holds were made and how each ended. The three ways to end add up to `held`.
+/// How many holds were made and how each ended. The four ways to end add up to `held`.
 #[derive(Default, Debug)]
 pub struct Counters {
     held: AtomicU64,
     exact: AtomicU64,
     pending: AtomicU64,
     failed: AtomicU64,
+    late: AtomicU64,
     abandoned: AtomicU64,
 }
 
@@ -81,8 +71,10 @@ pub struct Counts {
     pub exact: u64,
     /// Left pending, because the usage is unknown.
     pub pending: u64,
-    /// The store could not record the end. Pending until reconciled.
+    /// The store refused the end. Pending until reconciled.
     pub failed: u64,
+    /// Still settling when the reply went out. The background settlement isn't counted again.
+    pub late: u64,
     /// Of `held`: ended by a disconnect, a panic or a shutdown, not by the request itself.
     pub abandoned: u64,
 }
@@ -95,6 +87,7 @@ impl Counters {
             exact: self.exact.load(SeqCst),
             pending: self.pending.load(SeqCst),
             failed: self.failed.load(SeqCst),
+            late: self.late.load(SeqCst),
             abandoned: self.abandoned.load(SeqCst),
         }
     }
@@ -316,29 +309,6 @@ impl Shared {
     }
 }
 
-impl Shared {
-    fn retry(self: &Arc<Self>, store: Arc<dyn Ledger>, hold: Hold, actual: Units) {
-        let shared = self.clone();
-        self.tasks.spawn(async move {
-            for wait in RETRIES {
-                tokio::select! {
-                    () = tokio::time::sleep(wait) => {}
-                    () = shared.tasks.stopped() => {} // One last try before the end.
-                }
-                match store.settle(&hold, actual).await {
-                    Ok(()) => return,
-                    Err(StoreError::Unavailable) if !shared.tasks.is_stopped() => {}
-                    Err(_) => break,
-                }
-            }
-            (shared.log)(&format!(
-                "Budget settlement of {actual} failed. Reconcile attempt {}",
-                hold.attempt.0
-            ));
-        });
-    }
-}
-
 /// One hold in one ledger. It can only be settled by giving it up.
 struct Money {
     store: Arc<dyn Ledger>,
@@ -352,7 +322,7 @@ impl Money {
         call: &Call,
         outcome: Outcome,
         note: Option<(&'static str, String)>,
-    ) -> Result<Option<Units>, StoreError> {
+    ) -> Result<Ended, StoreError> {
         let charge = match (outcome.proof, &shared.budget) {
             (Proof::Unsent, _) => Charge::Exact(Units::ZERO),
             (Proof::Unknown, _) | (_, None) => Charge::Pending,
@@ -361,20 +331,15 @@ impl Money {
         let Self { store, hold } = self;
         match charge {
             Charge::Exact(actual) => {
-                let Err(error) = store.settle(&hold, actual).await else {
-                    return Ok(Some(actual));
-                };
-                // Every other error is a certain refusal, and would be the same next time.
                 let policy = shared.budget.as_ref().map(|budget| budget.unsettled);
-                if error == StoreError::Unavailable && policy == Some(Unsettled::DeliverAndRetry) {
-                    shared.retry(store, hold, actual);
-                    return Ok(None);
+                if policy == Some(Unsettled::Withhold) {
+                    store.settle(&hold, actual).await.inspect_err(|_| {
+                        late::reconcile(&shared.log, &hold, actual, "refused");
+                    })?;
+                    return Ok(Ended::Exact(actual));
                 }
-                (shared.log)(&format!(
-                    "Budget settlement of {actual} failed. Reconcile attempt {}",
-                    hold.attempt.0
-                ));
-                Err(error)
+                let settled = late::settle(&shared.tasks, &shared.log, store, hold, actual).await?;
+                Ok(if settled { Ended::Exact(actual) } else { Ended::Late })
             }
             Charge::Pending => {
                 if let Some((provider, id)) = note {
@@ -385,10 +350,17 @@ impl Money {
                         hold.attempt.0, hold.estimate
                     ));
                 }
-                Ok(None)
+                Ok(Ended::Pending)
             }
         }
     }
+}
+
+/// How the ledger's part of a settlement went.
+enum Ended {
+    Exact(Units),
+    Pending,
+    Late,
 }
 
 /// Everything one admitted send holds.
@@ -415,33 +387,37 @@ impl Open {
         let attempt = self.money.as_ref().map(|money| money.hold.attempt.0.clone());
         self.settling = true;
         let mut watch = Unfinished(Some((shared.clone(), attempt.unwrap_or_default())));
-        let mut minutes = Ok(());
         if let (Some(store), Some(receipt)) = (&shared.minutes, self.receipt.take())
             && let Some(actual) = actual_tokens(&call, &outcome.proof).or(counted)
+            && store.settle(&receipt, actual).await.is_err()
         {
-            minutes = store.settle(&receipt, actual).await;
+            // The provider has answered. Its minute keeps the estimate, the client its reply.
+            (shared.log)(
+                "Cannot correct a token charge. Its estimate counts until the minute ends",
+            );
         }
         let note = cx.filter(|_| !self.noted).and_then(|cx| {
             cx.evidence.request_id().map(|(provider, id)| (provider, id.to_owned()))
         });
-        let charged = match self.money.take() {
-            Some(money) => money.settle(&shared, &call, outcome, note).await,
+        let ended = match self.money.take() {
+            Some(money) => money.settle(&shared, &call, outcome, note).await.map(Some),
             None => Ok(None),
         };
-        let ended = match (&charged, shared.budget.is_some()) {
-            (Err(_), _) => &shared.counters.failed,
-            (Ok(None), true) => &shared.counters.pending,
-            _ => &shared.counters.exact,
-        };
         watch.0 = None;
-        ended.fetch_add(1, SeqCst);
+        let (counter, charged) = match &ended {
+            Err(_) => (&shared.counters.failed, None),
+            Ok(Some(Ended::Pending)) => (&shared.counters.pending, None),
+            Ok(Some(Ended::Late)) => (&shared.counters.late, None),
+            Ok(Some(Ended::Exact(actual))) => (&shared.counters.exact, Some(*actual)),
+            Ok(None) => (&shared.counters.exact, None),
+        };
+        counter.fetch_add(1, SeqCst);
         if let Some(report) = &shared.on_settled {
-            report(&call, &outcome, charged.as_ref().ok().copied().flatten());
+            report(&call, &outcome, charged);
         }
-        match (charged, minutes) {
-            (Err(_), _) => Err(settlement_failed("Gateway budget unavailable")),
-            (_, Err(_)) => Err(settlement_failed("Gateway rate limit unavailable")),
-            (Ok(charged), Ok(())) => Ok(Settled { charged, outcome }),
+        match ended {
+            Err(_) => Err(settlement_failed("Gateway budget unavailable")),
+            Ok(_) => Ok(Settled { charged, outcome }),
         }
     }
 }
@@ -476,7 +452,7 @@ impl Drop for Unfinished {
 /// The end of one hold.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Settled {
-    /// `None` if the hold stays pending, or if there is no budget.
+    /// `None` if the hold stays pending, if it settles late, or if there is no budget.
     pub charged: Option<Units>,
     /// What was settled, after the last checks.
     pub outcome: Outcome,

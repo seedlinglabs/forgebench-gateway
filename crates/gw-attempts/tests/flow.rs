@@ -171,43 +171,84 @@ fn a_stored_reply_is_shown_again_unless_the_policy_changed() {
     });
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Says {
+    Hit,
+    Miss,
+    Bypass,
+    TooLate,
+}
 struct Cache {
-    hit: bool,
-    done: Mutex<Vec<bool>>,
+    says: Says,
+    done: Mutex<Vec<Option<String>>>,
 }
 impl LocalReplies for Cache {
-    fn acquire(&self, _: tokio::time::Instant) -> BoxFuture<'_, Result<LocalAnswer, GatewayError>> {
-        let hit = LocalAnswer::Hit { body: REPLY.into(), delivered: 18 };
-        let answer = if self.hit { hit } else { LocalAnswer::Miss };
-        Box::pin(async move { Ok(answer) })
+    fn acquire<'a>(
+        &'a self,
+        upstream: Upstream<'a>,
+        _: tokio::time::Instant,
+    ) -> BoxFuture<'a, Result<LocalAnswer, GatewayError>> {
+        // The provider's model, not the alias.
+        assert_eq!(upstream.model, "gpt-4o-mini");
+        assert!(upstream.body.windows(11).any(|w| w == b"gpt-4o-mini"));
+        let answer = match self.says {
+            Says::Hit => Ok(LocalAnswer::Hit { body: REPLY.into(), delivered: 18 }),
+            Says::Miss => Ok(LocalAnswer::Miss),
+            Says::Bypass => Ok(LocalAnswer::Bypass),
+            Says::TooLate => Err(GatewayError {
+                status: Some(504),
+                sent: Sent::No,
+                ..GatewayError::transport("Chat cache wait exceeded the request timeout")
+            }),
+        };
+        Box::pin(async move { answer })
     }
-    fn done(&self, reply: Option<&Bytes>) {
-        self.done.lock().unwrap().push(reply.is_some());
+    fn done(&self, reply: Option<Filled<'_>>) {
+        let seen = reply.map(|reply| {
+            assert_eq!((reply.raw, reply.model), (&Bytes::from(REPLY), "gpt-4o-mini"));
+            reply.head.header("cache-control").unwrap_or_default().to_owned()
+        });
+        self.done.lock().unwrap().push(seen);
     }
 }
 
 #[test]
-fn a_cache_hit_is_admitted_and_costs_nothing() {
-    for (hit, act, charged, done) in [
-        (true, Act::json(500, ""), Some(0), vec![]),
-        (false, Act::json(200, REPLY), Some(138), vec![true]),
-        (false, Act::json(500, "{}"), None, vec![false]),
+fn a_cache_is_asked_after_admission_and_filled_after_settlement() {
+    let fine = || {
+        let mut act = Act::json(200, REPLY);
+        if let Act::Answer { headers, .. } = &mut act {
+            headers.push(("cache-control".into(), "no-store".into()));
+        }
+        act
+    };
+    let stored = vec![Some("no-store".to_owned())];
+    for (says, act, settle_fails, status, charged, done, header, minute) in [
+        (Says::Hit, fine(), false, 200, Some(0), vec![], Some("hit"), Some("settle 18")),
+        (Says::Miss, fine(), false, 200, Some(138), stored, Some("miss"), Some("settle 18")),
+        (Says::Miss, Act::json(500, "{}"), false, 500, None, vec![None], None, None),
+        (Says::Miss, fine(), true, 503, None, vec![None], None, Some("settle 18")),
+        (Says::Bypass, fine(), false, 200, Some(138), vec![], None, Some("settle 18")),
+        // Waiting for another request costs nothing and counts nothing.
+        (Says::TooLate, fine(), false, 504, Some(0), vec![], None, Some("settle 0")),
     ] {
         paused(async {
             let provider = Provider::new(vec![act], Hooks::default());
             let ledger = Model::new(NOW, Hooks::default());
+            ledger.settle_fails.store(settle_fails, SeqCst);
+            let minutes = Arc::new(Minutes::default());
             let mut parts = support::parts(&provider);
+            parts.minutes = Some(minutes.clone());
             parts.budget = Some(budget(&ledger, "gpt-4o-mini"));
             let attempts = Attempts::new(support::settings(), parts);
-            let cache = Arc::new(Cache { hit, done: Mutex::default() });
+            let cache = Arc::new(Cache { says, done: Mutex::default() });
             let got = serve(&attempts, Job { cache: Some(cache.clone()), ..chat(false) }).await;
-            assert_eq!(ledger.rows()[0].1, charged);
-            assert_eq!(*cache.done.lock().unwrap(), done);
-            assert_eq!(provider.seen().len(), usize::from(!hit));
-            if charged.is_some() {
-                let want = if hit { "hit" } else { "miss" };
-                assert_eq!(got.header("x-forgebench-cache"), Some(want));
-            }
+            assert_eq!((got.status, ledger.rows()[0].1), (Some(status), charged), "{says:?}");
+            assert_eq!(*cache.done.lock().unwrap(), done, "{says:?}");
+            assert_eq!(got.header("x-forgebench-cache"), header, "{says:?}");
+            let sends = usize::from(matches!(says, Says::Miss | Says::Bypass));
+            assert_eq!(provider.seen().len(), sends);
+            let log = minutes.log.lock().unwrap().clone();
+            assert_eq!(log.get(2).map(String::as_str), minute, "{says:?} {log:?}");
             support::settled(&attempts, &provider, None).await;
         });
     }
@@ -572,6 +613,42 @@ fn the_buffered_view_serves_buffered_text_only() {
             serve(&attempts, chat(stream)).await;
             support::settled(&attempts, &provider, None).await;
             assert_eq!((view.load(SeqCst), exact.load(SeqCst)), (own, shared));
+        });
+    }
+}
+
+/// After the final report, a lost connection keeps an Azure Responses hold and a client that
+/// leaves is charged (`execution.py`, `_ObservedStream.__anext__`). Azure writes no error event
+/// into the stream, so only the kind of ending can tell the two apart.
+#[test]
+fn how_a_stream_ends_decides_for_azure_responses() {
+    let events = [
+        "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"r\",\"object\":\"response\",\"status\":\"in_progress\",\"model\":\"d\",\"output\":[]}}\n\n",
+        "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"r\",\"object\":\"response\",\"status\":\"completed\",\"model\":\"d\",\"output\":[],\"usage\":{\"input_tokens\":11,\"output_tokens\":7,\"total_tokens\":18,\"input_tokens_details\":{\"cached_tokens\":0},\"output_tokens_details\":{\"reasoning_tokens\":0}}}}\n\n",
+    ];
+    for (last, charged) in [(Last::Cut, None), (Last::Hang, Some(138)), (Last::Clean, Some(138))] {
+        paused(async {
+            let hooks = Hooks::default();
+            let provider = Provider::new(vec![Act::events(&events, last)], hooks.clone());
+            let ledger = Model::new(NOW, Hooks::default());
+            let mut parts = support::parts(&provider);
+            let price = support::prices(&[("azure", "gpt-4.1")]);
+            parts.budget = Some(Budget { price, ..budget(&ledger, "x") });
+            let attempts = Attempts::new(support::settings(), parts);
+            let mut target = support::target("azure", "gpt-4.1");
+            target.destination =
+                Destination::Azure { resource: "resource".into(), api_version: Some("v1".into()) };
+            let body =
+                r#"{"model":"m","stream":true,"store":false,"max_output_tokens":50,"input":"hi"}"#;
+            let mut job = job(Operation::Responses, body);
+            job.route = Route::Direct(Arc::new(target));
+            let mut writer = Writer::new(hooks);
+            let got = writer.got.clone();
+            attempts.serve(job, &mut writer).await;
+            let got = got.lock().unwrap().clone();
+            assert_eq!(got.status, Some(200), "{}", got.text());
+            assert_eq!(ledger.rows()[0].1, charged);
+            support::settled(&attempts, &provider, None).await;
         });
     }
 }

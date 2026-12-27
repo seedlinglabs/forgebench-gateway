@@ -55,7 +55,9 @@ pub struct Model {
     pub trouble: Arc<Mutex<Trouble>>,
     /// Fail only settlements.
     pub settle_fails: Arc<AtomicBool>,
-    pub reserve_fails: Arc<AtomicBool>,
+    pub settle_refuses: Arc<AtomicBool>,
+    /// Trouble and delay of settlements alone.
+    settling: Arc<Mutex<(Trouble, std::time::Duration)>>,
     pub hooks: Hooks,
     next: Arc<AtomicU64>,
 }
@@ -81,10 +83,19 @@ impl Model {
             confirmed: Arc::default(),
             trouble: Arc::new(Mutex::new(Trouble::None)),
             settle_fails: Arc::default(),
-            reserve_fails: Arc::default(),
+            settle_refuses: Arc::default(),
+            settling: Arc::new(Mutex::new((Trouble::None, std::time::Duration::ZERO))),
             hooks,
             next: Arc::default(),
         }
+    }
+
+    pub fn settle_trouble(&self, trouble: Trouble) {
+        self.settling.lock().unwrap().0 = trouble;
+    }
+
+    pub fn settle_delay(&self, delay: std::time::Duration) {
+        self.settling.lock().unwrap().1 = delay;
     }
 
     pub fn now(&self) -> i64 {
@@ -92,12 +103,19 @@ impl Model {
     }
 
     fn run(&self, op: &str, hold: &Hold, actual: Option<u128>) -> Result<bool, StoreError> {
-        let trouble = *self.trouble.lock().unwrap();
-        let blocked = match op {
-            "reserve" => self.reserve_fails.load(SeqCst),
-            _ => self.settle_fails.load(SeqCst),
-        };
-        if trouble == Trouble::Down || blocked {
+        let mut trouble = *self.trouble.lock().unwrap();
+        if op == "settle" {
+            if trouble == Trouble::None {
+                trouble = self.settling.lock().unwrap().0;
+            }
+            if self.settle_refuses.load(SeqCst) {
+                return Err(StoreError::Conflict);
+            }
+            if self.settle_fails.load(SeqCst) {
+                return Err(StoreError::Unavailable);
+            }
+        }
+        if trouble == Trouble::Down {
             return Err(StoreError::Unavailable);
         }
         let mut tables = self.tables.lock().unwrap();
@@ -222,6 +240,8 @@ impl BudgetStore for Model {
     ) -> BoxFuture<'a, Result<(), StoreError>> {
         Box::pin(async move {
             self.hooks.at(Point::Settle).await;
+            let delay = self.settling.lock().unwrap().1;
+            tokio::time::sleep(delay).await;
             self.run("settle", hold, Some(actual.0)).map(drop)
         })
     }

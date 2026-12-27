@@ -69,6 +69,13 @@ impl Page {
         Self { status, mime: mime.to_owned(), headers: Vec::new(), body, keep }
     }
 
+    /// Say where the reply came from, and keep other caches away from it.
+    pub fn cached(&mut self, status: &str) {
+        let header = |name: &str, value: &str| (name.to_owned(), value.to_owned());
+        self.headers.push(header("x-forgebench-cache", status));
+        self.headers.push(header("cache-control", "private, no-store"));
+    }
+
     pub fn error(error: GatewayError, shape: &dyn Shape, dialect: Dialect, done: bool) -> Self {
         let error = shape.refine(error);
         let page = shape.page(&error, dialect);

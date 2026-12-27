@@ -142,11 +142,13 @@ async fn run(seed: u64, start: i64, reply_lost: bool) -> Vec<serde_json::Value> 
         buffered: None,
         caps,
         price: support::prices(&[("openai", "gpt-4o-mini")]),
-        unsettled: Unsettled::Withhold,
+        unsettled: Unsettled::default(),
         early_notes: false,
     });
     let attempts = Attempts::new(support::settings(), parts);
     let target = Arc::new(support::target("openai", "gpt-4o-mini"));
+
+    let truths: Arc<Mutex<BTreeMap<String, Option<u128>>>> = Arc::default();
 
     // The store fails three times. `epoch` moves at every change.
     let epoch = Arc::new(AtomicU64::new(0));
@@ -167,7 +169,7 @@ async fn run(seed: u64, start: i64, reply_lost: bool) -> Vec<serde_json::Value> 
     let mut clients = Vec::new();
     for client in 0..CLIENTS {
         let (attempts, ledger, target) = (attempts.clone(), ledger.clone(), target.clone());
-        let (plans, epoch) = (plans.clone(), epoch.clone());
+        let (plans, epoch, truths) = (plans.clone(), epoch.clone(), truths.clone());
         let mut random =
             Random(seed.wrapping_add(client as u64 * 7919).wrapping_mul(0x2545_F491_4F6C_DD1D) | 1);
         clients.push(tokio::spawn(async move {
@@ -222,7 +224,10 @@ async fn run(seed: u64, start: i64, reply_lost: bool) -> Vec<serde_json::Value> 
                 assert!(now.len() <= rows + 1, "two holds for one call");
                 if now.len() > rows {
                     // Calls of one client follow each other, so the new row belongs to this one.
-                    let actual = now.last().unwrap().1;
+                    let (id, actual) = now.last().unwrap().clone();
+                    // Without a head, the reservation's reply was lost and nothing was sent.
+                    let sent = status != Some(503);
+                    truths.lock().unwrap().insert(id, if sent { plan.truth() } else { None });
                     if calm {
                         assert_eq!(actual, plan.truth(), "{plan:?}");
                     } else {
@@ -241,6 +246,12 @@ async fn run(seed: u64, start: i64, reply_lost: bool) -> Vec<serde_json::Value> 
     }
     trouble.await.unwrap();
     support::settled(&attempts, &provider, None).await;
+
+    // However long the store was away, every known spend has reached the ledger.
+    let truths = truths.lock().unwrap();
+    for (id, entry) in &ledger.tables.lock().unwrap().attempts {
+        assert_eq!(entry.actual, truths[id], "{id}");
+    }
 
     // Nothing was sent without a hold that the store had confirmed.
     assert_eq!(provider.seen().len() as u64, ledger.confirmed.load(SeqCst));

@@ -20,8 +20,9 @@ for name in [n for n in os.environ if n.startswith(("FORGEBENCH_", "GATEWAY_")) 
 import httpx
 
 from forgebench_gateway import standalone_concurrency, standalone_minute_limits
-from forgebench_gateway.gateway_core import sqlite_budget, sqlite_idempotency, sqlite_rate_limit, valkey_budget
+from forgebench_gateway.gateway_core import settlement, sqlite_budget, sqlite_idempotency, sqlite_rate_limit, valkey_budget
 from forgebench_gateway.gateway_core.client_keys import ClientAccess
+from forgebench_gateway.gateway_core.budget import BudgetConflict
 from forgebench_gateway.gateway_core.errors import GatewayError, LimitExceeded
 from forgebench_gateway.gateway_core.policy import load_policy
 from forgebench_gateway.gateway_core.sqlite_client_keys import SQLiteClientKeys
@@ -46,7 +47,9 @@ trouble = Trouble()
 
 def down():
     # What each store raises when its database or server is away.
-    return sqlite3.OperationalError("database is locked")
+    error = sqlite3.OperationalError("database is locked")
+    error.sqlite_errorcode = sqlite3.SQLITE_BUSY
+    return error
 
 
 def patch(owner, method, before, after, error=down):
@@ -56,6 +59,10 @@ def patch(owner, method, before, after, error=down):
         settles_nothing = method == "settle" and args[-1] is None
         if trouble.name == before and not settles_nothing:
             raise error()
+        if trouble.name == "settle-slow" and method == "settle" and not settles_nothing:
+            await asyncio.sleep(4)
+        if trouble.name == "settle-refused" and method == "settle" and not settles_nothing:
+            raise BudgetConflict
         result = await original(self, *args, **kwargs)
         if trouble.name == after and not settles_nothing:
             raise error()
@@ -65,7 +72,7 @@ def patch(owner, method, before, after, error=down):
 
 
 def unavailable():
-    return GatewayError(503, "Gateway budget unavailable")
+    return settlement.BudgetUnavailable(503, "Gateway budget unavailable")
 
 
 patch(sqlite_budget.SQLiteBudgetGroup, "reserve", "reserve-down", "reserve-lost")
@@ -80,7 +87,7 @@ commit = sqlite_rate_limit.SQLiteMinutes._commit
 def minute_transaction(self, work, *args):
     if (trouble.name == "minute-hold" and getattr(work, "__name__", "") == "_reserve") or (
         trouble.name == "minute-commit" and getattr(work, "__name__", "") == "_commit"
-    ):
+    ) or (trouble.name == "minute-settle" and getattr(work, "__name__", "") == "_replace"):
         raise GatewayError(503, "Gateway rate limit unavailable")
     return transaction(self, work, *args)
 
@@ -114,7 +121,7 @@ class Ledger:
     def __init__(self, root, url):
         self.path, self.url, self.known = root / "spend.db", url, set()
 
-    async def rows(self):
+    async def rows(self, *, peek=False):
         """Attempts since the last call: [held, charged or None, note or None]."""
         if self.url is None:
             db = sqlite3.connect(self.path)
@@ -141,7 +148,8 @@ class Ledger:
                         notes[field[2:].decode().removeprefix("a:")] = value.decode()
             await client.aclose()
         new = [row for row in found if row[0] not in self.known]
-        self.known.update(row[0] for row in new)
+        if not peek:
+            self.known.update(row[0] for row in new)
         return [[int(held), None if actual is None else int(actual), notes.get(a)] for a, held, actual in new]
 
 
@@ -211,9 +219,15 @@ async def main():
                 if scenario["gone_first"]:
                     left.set()
                 status, whole = await ask(app, scenario, left, number)
+                before = await ledger.rows(peek=True)
                 trouble.name = None
+                waiting = settlement._waiting()
+                waiting.nudge.set()
+                while waiting.tasks:
+                    await asyncio.sleep(0.01)
+                waiting.nudge.clear()
                 rows = await ledger.rows()
-                results.append({"rows": rows, "status": status, "whole": whole, "sends": current["sends"]})
+                results.append({"before": before, "rows": rows, "status": status, "whole": whole, "sends": current["sends"]})
         print(json.dumps(results))
 
 

@@ -15,20 +15,21 @@ mod admission;
 mod gateway;
 mod guards;
 mod hints;
+mod late;
 mod live;
 mod proof;
 mod reply;
-mod shims;
 mod stores;
 mod tasks;
 mod watch;
 
 pub use admission::{Admitter, Budget, Counters, Counts, Held, OnSettled, Settled, Unsettled};
 pub use gateway::{
-    Attempts, Idempotency, Job, LocalAnswer, LocalReplies, Parts, Recheck, Route, Served, Settings,
+    Attempts, Filled, Idempotency, Job, LocalAnswer, LocalReplies, Parts, Recheck, Route, Served,
+    Settings, Upstream,
 };
 pub use hints::ClientHints;
 pub use proof::{outcome_of_abandoned, outcome_of_error};
 pub use reply::{Plain, Shape, fingerprint};
-pub use stores::{Ledger, MinuteLimits};
+pub use stores::{Ledger, MinuteLimits, SettleFailure};
 pub use tasks::Log;

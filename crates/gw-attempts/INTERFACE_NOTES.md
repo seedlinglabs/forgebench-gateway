@@ -10,71 +10,39 @@
 | `Budget`, `Unsettled`, `Route`, `Idempotency`, `ClientHints::read`, `fingerprint` | Stable |
 | `Shape`, `Plain` | Stable. For the benchmark, a `Shape` whose `stream` applies `HideUsage` is enough for Chat, and `Plain` for Messages |
 | `Admitter::admit`, `Held` | Stable |
-| `LocalReplies`, `LocalAnswer`, `Job::cache` | **Will change** for P25. Leave `cache: None` |
-| `Ledger`, `MinuteLimits` | Temporary. They are implemented for the SQLite, Valkey and in-memory stores, and move into the traits of `gw-types` |
+| `LocalReplies`, `LocalAnswer`, `Upstream`, `Filled`, `Job::cache` | Ready for P25: provider headers, raw reply, prepared request and `Bypass` |
+| `Ledger`, `MinuteLimits`, `SettleFailure` | Temporary. `gw-types.patch` moves them into `gw-types` |
+
+**One change is needed in P14:** `gw-server/src/build.rs` passes `Unsettled::Withhold`. The owner has decided, so it has to be `Unsettled::default()`. Pass `Attempts::DRAIN` as the second argument of `shutdown`, and give `Settings::log` a place that survives a crash: it carries the spend of late settlements.
 
 Pass P04's client as `Arc<dyn ProviderClient>` and `gw_http_client::retry_delay` as `Settings::retry_delay`. For allowances, give `Budget::buffered` the view from `ValkeyBudgets::buffered()`. `tests/flow.rs` has a complete `Job` in a few lines.
 
-## Changes to gw-types, ready to apply
+## gw-types.patch
 
-After them, `src/stores.rs` and `src/shims.rs` can go, and nothing else in this crate changes.
+Apply with `patch -p1` in `native/`. It only adds methods with defaults, one enum and comments. Tried on a copy of all crates: `gw-types`, `gw-stored-responses` and this crate without `src/stores.rs` compile.
 
-```rust
-// store.rs
-pub trait MinuteStore {
-    /// Hold and commit in one write, for a call that no budget has to accept.
-    /// `StoreError::Missing` is a 403 here and from `hold`, and a 503 from `commit`.
-    fn charge<'a>(&'a self, client: &'a str, alias: &'a str, tokens: u64)
-        -> BoxFuture<'a, Result<MinuteAnswer, StoreError>>;
-    // as before
-}
-pub trait BudgetStore {
-    /// The usage is unknown and this gateway won't settle the hold. Never changes a balance.
-    /// `note_request` includes it: callers use one or the other.
-    fn leave_pending<'a>(&'a self, _hold: &'a Hold) -> BoxFuture<'a, Result<(), StoreError>> {
-        Box::pin(std::future::ready(Ok(())))
-    }
-    // as before
-}
-pub enum StoreError {
-    /// Certainly not written. The same call can be repeated.
-    Busy,
-    // as before
-}
+**Do all three steps together.** While both versions of a method exist, calls to it are ambiguous and don't compile.
 
-/// Something that has to be given back. Dropping it calls `lost` once.
-#[must_use]
-pub struct Owned<T: Send + 'static> { inner: Option<(T, Box<dyn FnOnce(T) + Send>)> }
-impl<T: Send> Owned<T> {
-    pub fn new(value: T, lost: impl FnOnce(T) + Send + 'static) -> Self;
-    pub fn get(&self) -> Option<&T>;
-    pub fn take(self) -> Option<T>;   // the only way to keep it from being lost
-}
-pub type SlotTicket = Owned<String>;
-pub type Claim = Owned<ClaimParts>;   // key, owner, fingerprint
+1. Move three overrides from `src/stores.rs` into the stores. **Without the first, a SQLite ledger with a changed cap is retried for ever and not refused.**
+   - `SqliteBudget`: `try_settle`, with `SettleError::Refused(e)` to `SettleFailure::Refused(e)` and the rest to `Retry`.
+   - `ValkeyBudgets`: `leave_pending`.
+   - `MemoryMinutes` and `SqliteMinutes`: `charge`. `ValkeyMinutes`: `charge` is its `admit`.
+2. Here: delete `src/stores.rs`, and use `dyn BudgetStore` and `dyn MinuteStore`.
+3. In `gw-server` (`answers.rs`, `app.rs`, `build.rs`, `valkey.rs`): the same two names, and move the `charge` of its Valkey wrapper into its `impl MinuteStore`.
 
-// translate.rs
-pub trait Translator {
-    /// Clean an error of the provider client before anyone sees it. `sent` is the refused body.
-    fn withhold(&self, error: GatewayError, _sent: &[u8]) -> GatewayError { error }
-    // as before
-}
-pub struct Prepared {
-    /// Everything to mask in errors, the key included.
-    pub secrets: Vec<Secret>,
-    // as before
-}
-```
+Not in the patch, because this crate doesn't need them:
 
-- **`Owned`:** the store gives `lost` a closure that releases a slot, or ends a claim as `Uncertain`. Until then `src/guards.rs` wraps both as soon as they arrive.
-- **`Reservation`:** already safe for the caller. It can't see the send, so dropping it can only leave money pending. `Held` can do better. Stored responses and batches (P26, P28) should use `Attempts::admitter().admit(..)` and `Held`.
-- **`StoreError::Busy`:** when it exists, add it beside `Unavailable` in `Money::settle` and `Shared::retry` (`admission.rs`).
+- `StoreError::Busy`. `try_settle` says the same and more.
+- A flag on `BufferedReply` that forbids the cost header. The header is computed here from the provider's own body, and only if the policy turns it on. A flag would save that second parse.
+- Drop guards in `SlotTicket` and `Claim`. They would break every store. `src/guards.rs` wraps both as soon as they arrive.
+- `rollback` on `MinuteStore`. A committed minute whose call wasn't sent stays charged until it ends.
 
 ## Corrections to INTERFACES.md
 
 1. Section 6, stream order: translator, **reply contract, usage observer**, tool check, hiding, conversion. `Watched` in `src/watch.rs` does this.
 2. Section 6, disconnect: usage that was verified before is charged.
-3. A lost body arrives from P04 as `ReplyRejected`, but translators write their error event only for `Transport`. This crate converts it in `live.rs`. The trait should say which one `failure` gets.
+3. A lost body arrives from P04 as `ReplyRejected`, but translators write their error event only for `Transport`. This crate converts it in `live.rs`. The patch says so in the trait.
+4. A **buffered** reply that breaks the contract is charged if its usage is verified, as in Python. Only streams discard it. P15's reader returns this error without the usage, so `proof.rs` reads it again.
 
 ## For P14
 
@@ -89,6 +57,7 @@ pub struct Prepared {
 
 1. **`plan`, `grant` and `conclude`** of the hybrid front aren't here. P03 leaves them to P13. They matter only if the bridge has to finish a call that native reserved.
 2. Tool calls that appear after a stream was released aren't counted. Python has a metric for them.
-3. `MinuteStore::rollback` is never used. A minute that was committed for a call which then wasn't sent stays charged until it ends.
-4. The real HTTP client wasn't used in these tests. The fake one copies its proofs and texts.
-5. `Shape` with the tool checks and the bridges of P16 and P22 was compiled against nothing here. The 53 `checked-stream` cases of the corpus are skipped.
+3. The real HTTP client wasn't used in these tests. The fake one copies its proofs and texts.
+4. `Shape` with the tool checks and the bridges of P16 and P22 was compiled against nothing here. The 53 `checked-stream` cases of the corpus are skipped.
+5. A retry after the one refusal that `recover` knows is covered by one hold. If the refused 400 had reported usage, that part would not be charged. Python has the same gap (P16's review).
+6. Errors while an open **stream** body is read don't pass `withhold`, because keeping the request for that would hold its memory. The client's texts for these are fixed and never quote the provider.

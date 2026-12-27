@@ -46,6 +46,8 @@ struct Scenario {
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 struct Result_ {
+    /// The same rows when the client had its answer, before the store recovered.
+    before: Vec<(u64, Option<u64>, Option<String>)>,
     /// Held, charged, request ID.
     rows: Vec<(u64, Option<u64>, Option<String>)>,
     status: Option<u16>,
@@ -130,14 +132,32 @@ fn scenarios() -> Vec<Scenario> {
                 "reserve-down",
                 "reserve-lost",
                 "minute-commit",
+                "minute-settle",
                 "settle-down",
                 "settle-lost",
+                "settle-refused",
             ] {
                 add(trouble.into(), &|s| s.trouble = Some(trouble));
                 // The same trouble when the provider's answer leaves the usage unknown.
                 add(format!("{trouble}+cut"), &|s| {
                     (s.trouble, s.last) = (Some(trouble), "cut");
                     s.chunks.truncate(2);
+                });
+            }
+            add("settle-slow".into(), &|s| s.trouble = Some("settle-slow"));
+            add("settle-slow+400".into(), &|s| {
+                (s.trouble, s.status) = (Some("settle-slow"), 400);
+                s.headers[0].1 = "application/json".into();
+                s.chunks = vec![r#"{"error":{"message":"no"}}"#.into()];
+            });
+            add("settle-down+connect".into(), &|s| {
+                (s.trouble, s.fail) = (Some("settle-down"), Some("connect"));
+            });
+            if stream {
+                add("settle-down+gone".into(), &|s| {
+                    (s.trouble, s.last) = (Some("settle-down"), "hang");
+                    let last = s.chunks.len() - 1;
+                    s.chunks.truncate(last);
                 });
             }
             for fail in ["connect", "write", "read"] {
@@ -255,6 +275,12 @@ impl BudgetStore for Troubled<dyn Ledger> {
             if self.is("settle-down") {
                 return Err(StoreError::Unavailable);
             }
+            if self.is("settle-refused") {
+                return Err(StoreError::Conflict);
+            }
+            if self.is("settle-slow") {
+                tokio::time::sleep(Duration::from_secs(4)).await;
+            }
             let done = self.inner.settle(hold, actual).await;
             if self.is("settle-lost") { Err(StoreError::Unavailable) } else { done }
         })
@@ -308,6 +334,9 @@ impl MinuteStore for Troubled<SqliteMinutes> {
         receipt: &'a MinuteReceipt,
         actual: u64,
     ) -> BoxFuture<'a, Result<(), StoreError>> {
+        if self.is("minute-settle") {
+            return Box::pin(async { Err(StoreError::Unavailable) });
+        }
         self.inner.settle(receipt, actual)
     }
 }
@@ -452,6 +481,7 @@ fn python(store: &str, url: Option<&str>, all: &[Scenario]) -> Vec<Result_> {
     let mut child = Command::new("python3")
         .arg(script)
         .arg(store)
+        .env("PYTHONPATH", std::env::var("P13_PYTHON").unwrap_or_else(|_| "/p/wt-rc5".into()))
         .args(url)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -514,7 +544,7 @@ async fn native(all: &[Scenario], store: Arc<dyn Ledger>, rows: Rows, root: &Pat
                 ("openai", "gpt-4o-mini"),
                 ("anthropic", "claude-sonnet-4-5"),
             ]),
-            unsettled: Unsettled::Withhold,
+            unsettled: Unsettled::default(),
             early_notes: false,
         });
         let attempts = Attempts::new(support::settings(), parts);
@@ -555,17 +585,23 @@ async fn native(all: &[Scenario], store: Arc<dyn Ledger>, rows: Rows, root: &Pat
         let mut writer = Writer::new(hooks);
         let got = writer.got.clone();
         attempts.serve(job, &mut writer).await;
-        assert!(
-            attempts.shutdown(Duration::from_secs(5), Duration::ZERO).await,
-            "{}",
-            scenario.name
-        );
+        // What the ledger holds while the client already has its answer.
+        let row = |(_, held, actual, note)| (held, actual, note);
+        let fresh = |known: &HashSet<String>, all: Vec<Row>| {
+            all.into_iter().filter(|row| !known.contains(&row.0)).collect::<Vec<_>>()
+        };
+        while attempts.running() > attempts.counts().late as usize {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let before = fresh(&known, rows.read().await).into_iter().map(row).collect();
         *now.lock().unwrap() = None;
+        assert!(attempts.shutdown(Duration::ZERO, Attempts::DRAIN).await, "{}", scenario.name);
         support::settled(&attempts, &provider, Some(&slots)).await;
         let new: Vec<_> =
             rows.read().await.into_iter().filter(|row| known.insert(row.0.clone())).collect();
         let got = got.lock().unwrap();
         results.push(Result_ {
+            before,
             rows: new.into_iter().map(|(_, held, actual, note)| (held, actual, note)).collect(),
             status: got.status,
             whole: got.whole,
@@ -584,10 +620,15 @@ fn compare(all: &[Scenario], python: &[Result_], native: &[Result_]) {
         if scenario.fail == Some("connect") {
             assert_eq!((expected.rows.len(), expected.rows[0].1), (1, None), "{}", scenario.name);
             (expected.rows[0].1, expected.rows[0].2) = (Some(0), None);
+            // The release itself waits if the store is away.
+            let waits = scenario.trouble.is_some();
+            expected.before = vec![(249, (!waits).then_some(0), None)];
+            expected.before[0].0 = expected.rows[0].0;
             ruled += 1;
         }
         let fine = |r: &Result_| r.whole && r.status == Some(200);
         let same = expected.rows == native.rows
+            && expected.before == native.before
             && expected.sends == native.sends
             && fine(&expected) == fine(native);
         if !same {
@@ -604,6 +645,17 @@ fn compare(all: &[Scenario], python: &[Result_], native: &[Result_]) {
         native.iter().filter(|r| r.rows.is_empty()).count()
     );
     assert_eq!(wrong, 0, "{wrong} differ");
+
+    // A paid reply arrives although its settlement waits, and then settles.
+    for name in ["settle-down", "settle-slow", "settle-lost"] {
+        for route in ["chat/buffered", "chat/stream", "messages/buffered", "messages/stream"] {
+            let at = all.iter().position(|s| s.name == format!("{route}/{name}")).unwrap();
+            let lost = name == "settle-lost";
+            assert!(native[at].whole && native[at].status == Some(200), "{route}/{name}");
+            assert_eq!(native[at].before[0].1.is_some(), lost, "{route}/{name}");
+            assert!(native[at].rows[0].1 > Some(0), "{route}/{name}");
+        }
+    }
 
     // The coordinator's three rules, by name. `python` was compared above, so both agree.
     let charged = |name: &str| {
