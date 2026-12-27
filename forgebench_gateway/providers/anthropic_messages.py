@@ -190,6 +190,12 @@ class AnthropicMessagesSender:
         headers = _headers(client_headers, messages_body=upstream if path == PATH_MESSAGES else None)
         return Dispatch(f"{self.base_url}{path}", tuple(headers.items()), _encode(upstream), upstream.get("model"))
 
+    def compose_encoded(
+        self, path: str, content: bytes, model: str | None, *, client_headers: Mapping[str, str],
+    ) -> Dispatch:
+        """Only for a body with no feature that needs a beta header."""
+        return Dispatch(f"{self.base_url}{path}", tuple(_headers(client_headers).items()), content, model)
+
     async def send_messages(
         self, path: str, upstream: Mapping[str, Any], *, stream: bool, model: str, key: str,
         client_headers: Mapping[str, str], timeout: float, credential: str | None = None,

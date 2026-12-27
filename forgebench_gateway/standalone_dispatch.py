@@ -32,6 +32,7 @@ from .providers import (
 from .providers.deployment_config import DeploymentGroup
 from .providers.gemini import routes as gemini
 from .providers.openai_chat import HandBack, UnknownChatModel
+from .providers.prepared_request import PreparedRequest
 from .providers.request_json import strict_json
 from .standalone_attempt import AttemptPolicy, ProviderAttempt
 from .standalone_http import refusal_body
@@ -67,7 +68,7 @@ class ProviderDispatch:
     cache_scope: bytes = field(default_factory=partial(os.urandom, 32), init=False, repr=False)
 
     async def __call__(
-        self, request: Request, access: ClientAccess | None, target: native.Target, body: dict,
+        self, request: Request, access: ClientAccess | None, target: native.Target, body: dict | PreparedRequest,
         offered: frozenset[str] | None = None, *, via_chat: bool = False,
     ) -> Response:
         # The client's slot covers the whole request. The attempt leases one replica
@@ -89,6 +90,8 @@ class ProviderDispatch:
             options = {"chat_execute": _translated_chat} if via_chat else {}
 
             def send(replica):
+                if isinstance(body, PreparedRequest):
+                    return native.invoke_prepared(replica, body, headers, token_hook)
                 return native.invoke(replica, operation, body, headers, token_hook, unit_hook, **options)
 
             cache_key = reuse = None
@@ -150,8 +153,7 @@ class ProviderDispatch:
                         RecursionError, OverflowError):
                     return CompletedRefusal(refusal_body(request, 502, "Upstream response could not be converted"))
             if path == execution.CHAT and isinstance(result, GatewayStream):
-                options = body.get("stream_options")
-                if not isinstance(options, dict) or options.get("include_usage") is not True:
+                if not _wants_usage(body):
                     result.chunks = hide_chat_usage(result.chunks)
             response = render(result, attempt)
             if isinstance(response, ProviderStreamResponse):
@@ -198,6 +200,13 @@ class ProviderDispatch:
         return cache.key(
             self.cache_scope, request.state.credential_digest, access.client_id, await request.body()
         )
+
+
+def _wants_usage(body: dict | PreparedRequest) -> bool:
+    if isinstance(body, PreparedRequest):
+        return body.wants_usage
+    options = body.get("stream_options")
+    return isinstance(options, dict) and options.get("include_usage") is True
 
 
 def _check_tools(

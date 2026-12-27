@@ -51,6 +51,7 @@ from .providers import (
 from .providers.deployment_config import DeploymentConfig
 from .providers.gemini import routes as gemini
 from .providers.gemini.replay import portable_history
+from .providers.prepared_request import RequestEngine
 from .providers.request_json import request_decoder, strict_json
 from .providers.resource_request import (
     require_first_send,
@@ -570,6 +571,26 @@ def create_app(
             }
             return JSONResponse({"budgets": budgets}, headers={"Cache-Control": "no-store"})
 
+    engine = None
+    engine_name = environ.get("FORGEBENCH_GATEWAY_REQUEST_ENGINE", "python")
+    if engine_name not in ("python", "native"):
+        raise ConfigurationError("FORGEBENCH_GATEWAY_REQUEST_ENGINE must be python or native")
+    if engine_name == "native":
+        # Leave out every alias whose settings inspect or translate the body.
+        candidates = RequestEngine({
+            alias: target for alias, target in targets.items()
+            if alias not in pools and alias not in tool_rules and alias not in chat_policy.messages_via_chat
+        }, decode)
+        # These apply to the whole app. Some of them could share a prepared request,
+        # but each reads the parsed body or changes how a request is admitted.
+        if not (
+            idempotency_store is not None or chat_cache is not None or embedding_cache is not None
+            or stored_responses is not None or managed_batches is not None
+            or admission.has_minutes or admission.units_only
+            or client_concurrency_dir is not None or concurrency_store is not None
+        ):
+            engine = candidates
+
     acquire_slots = concurrency.acquire
     reserve_minutes = None if minutes is None else minutes.reserve
 
@@ -652,6 +673,7 @@ def create_app(
                 raise HTTPException(
                     400, "Compaction does not support retries. An earlier attempt may have been charged",
                 ) from exc
+        prepared = None
         try:
             if path == PATH_RESPONSES_INPUT_TOKENS:
                 body = responses.decode_input_tokens_json(await request.body())
@@ -667,12 +689,22 @@ def create_app(
 
                     body = decode_object(await request.body())
                 else:
-                    body = decode(await request.body())
+                    raw = await request.body()
+                    if engine is not None:
+                        prepared = engine.prepare(path, raw)
+                    body = decode(raw) if prepared is None else prepared
         except (ValueError, RecursionError) as exc:
             raise HTTPException(400, "Expected JSON") from exc
         # A stalled upload can outlive the grant checked at the headers.
         if recheck_after_upload and await authenticate(request) != access:
             raise HTTPException(403, "Gateway grant changed during upload")
+        if prepared is not None:
+            # The engine accepts only fields that the checks below would leave alone.
+            alias = prepared.call.model
+            if not policy.model_allowed(access, alias):
+                raise discovery.ModelNotConfigured()
+            record_granted_alias(request.scope, alias)
+            return await dispatch_request(request, access, targets[alias], prepared, None, via_chat=False)
         if path in gemini.POST:
             body = gemini.translate(request, body, path)
         if not isinstance(body, dict) or not isinstance(body.get("model"), str):
