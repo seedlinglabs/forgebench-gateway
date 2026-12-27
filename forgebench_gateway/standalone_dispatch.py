@@ -220,7 +220,7 @@ def _check_tools(
         if operation == PATH_COUNT_TOKENS:
             result.json_body = checked_messages.count_reply(result.json_body)
         elif result.chunks is None:
-            checked_messages.check_reply(result.json_body, offered)
+            result.json_body = checked_messages.check_reply(result.json_body, offered)
         else:
             result.chunks = checked_messages.check_stream(result.chunks, offered)
     elif isinstance(result, GatewayStream):
