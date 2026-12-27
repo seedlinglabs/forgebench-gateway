@@ -1,0 +1,48 @@
+# gw-prov-messages
+
+Anthropic Messages in its own format, for Anthropic (`anthropic`) and for operator-run servers (`anthropic_compatible`), and the tool permission checks on Messages and Chat replies.
+
+`register` adds three pairs to a `Registry`. The rest are functions that the pipeline calls:
+
+| Step | Function |
+| --- | --- |
+| Before the idempotency claim | `require_customer_messages`, `require_plain_messages` |
+| Tool check on a Messages request | `request_tools` |
+| Tool check on a reply | `check_messages_reply`, `check_count_reply`, `check_chat_reply`, `check_customer_chat_reply` |
+| Tool check on a stream | `check_messages_stream`, `check_chat_stream` |
+| Pools with `max_input_tokens` | `deployment_input_tokens` |
+
+The crate documentation says how to drive a stream. That order matters for the outcome.
+
+## How it works
+
+- **Requests are always spliced.** The provider gets the client's bytes with another model name. This holds for attachments too. Only the retry without old thinking blocks builds a new body, and it copies what stays as it is.
+- **Streams from Anthropic pass through.** Only events up to `message_start` are looked at, to put the alias back.
+- **A check owns the way to the client.** The stage before it writes into a private buffer. Only events that passed are written out, from the check's own reading of them.
+- As in Python, a Messages event that passes keeps members the check doesn't know. A Chat event keeps only known ones.
+
+## Differences from Python
+
+| Case | Python | Here |
+| --- | --- | --- |
+| Token counter or output limit above 64 bits | Exact | Counter: the hold stays pending. Limit: saturated |
+| Compatible server sends good events and a bad one in one chunk | Drops the good ones. Before the first byte that is a 502 | Sends the good ones, then the error event. The result no longer depends on chunks |
+| Blocked reply that also holds NaN or half a surrogate pair | "Tool response not permitted" | "Upstream response could not be encoded as JSON". Both are 502 |
+| Checked stream lost before its first event | 200 with an error event | 502 |
+| Buffered Chat reply with a repeated member, on an alias with a tool list | Last value counts | Blocked |
+| Reply nested deeper than 512 levels | Accepted | 502 |
+
+## Dependencies
+
+`bytes`, `memchr`, and the gateway's own `gw-types`, `gw-wire`, `gw-size` and `gw-policy-rules`. Tests add `gw-golden` and `serde_json`. `src/unprintable.rs` is a copy of the generated table in `gw-policy-rules`, which doesn't export it.
+
+## Tests
+
+```sh
+cargo test                              # unit tests, recorded cases, marked blocked calls
+P16_SKIPPED=1 cargo test --test golden -- --nocapture       # lists the skipped cases
+cargo build --release --examples
+export PYTHONPATH=/p/src
+python3 tests/py/differential.py /target/release/examples/oracle SEED COUNT    # add -v for the inputs
+python3 tests/py/bench.py /tmp/b && /target/release/examples/bench /tmp/b
+```
