@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 from binascii import hexlify
@@ -22,8 +23,10 @@ from .body_memory import ROOM, BodyRefused, Room
 from .gateway_core.results import PATH_COUNT_TOKENS, PATH_MESSAGES, PATH_RESPONSES_COMPACT
 from .providers import cost_estimate, token_counter
 from .providers.request_json import strict_json
-from .providers.transport import provider_answered
+from .providers.transport import ProviderAnswer, provider_answer
 
+
+logger = logging.getLogger(f"{__package__}.standalone")
 
 _MESSAGES_PATHS = frozenset((PATH_MESSAGES, PATH_COUNT_TOKENS))
 # The outermost wrapper sees the path before UnversionedRoutes rewrites it.
@@ -115,7 +118,7 @@ def _with_request_ids(app: ASGIApp, *, litellm_correlation: bool, direct: bool =
             scope[_GRANTED_ALIAS] = _GrantedAlias()
         scope[DIRECT_SEND] = send if direct else None
         scope[ROOM] = room = Room()
-        provider_answered.set(answered := [])
+        provider_answer.set(answer := ProviderAnswer())
 
         def send_with_request_id(message: Message) -> Awaitable[None]:
             if message["type"] == "http.response.start":
@@ -132,14 +135,21 @@ def _with_request_ids(app: ASGIApp, *, litellm_correlation: bool, direct: bool =
                     headers.append((b"x-litellm-call-id", request_id))
                     if len(alias) <= 512 and alias.isascii() and alias.isprintable() and alias == alias.strip():
                         headers.append((b"x-litellm-model-group", alias.encode("ascii")))
-                if (
-                    (answered and message["status"] >= 500 or path in _COMPACT_PATHS and message["status"] >= 400)
-                    and not any(name == b"x-should-retry" for name, _ in headers)
-                ):
+                if (status := message["status"]) >= 400:
                     # The provider may have billed an answer that failed here, whatever the reason.
                     # Compaction refuses marked retries. Without this, an SDK would retry anyway
                     # and report that refusal instead of the original failure.
-                    headers.append((b"x-should-retry", b"false"))
+                    if (
+                        (answer.billable and status >= 500 or answer.refuses_retry or path in _COMPACT_PATHS)
+                        and not any(name == b"x-should-retry" for name, _ in headers)
+                    ):
+                        headers.append((b"x-should-retry", b"false"))
+                    if (upstream_id := answer.request_id) is not None:
+                        headers.append((b"x-upstream-request-id", upstream_id.encode("ascii")))
+                        logger.warning(
+                            "Request %s failed with HTTP %d. The provider's request ID is %s",
+                            request_id.decode("ascii"), status, upstream_id,
+                        )
                 message["headers"] = headers
             return send(message)
 
@@ -150,6 +160,7 @@ def _with_request_ids(app: ASGIApp, *, litellm_correlation: bool, direct: bool =
             # would wait for the garbage collector, whose pauses delay other requests.
             scope[DIRECT_SEND] = None
             room.release()
+            answer.clear()
 
     return with_request_id
 

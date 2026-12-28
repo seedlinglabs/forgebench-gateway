@@ -14,7 +14,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import replace
 from typing import Any
 
-from ..gateway_core.errors import GatewayError
+from ..gateway_core.errors import GatewayError, NativeHTTPError
 from ..gateway_core.results import PATH_MESSAGES, PassthroughResult
 from . import errors, transport
 from .dispatch import Dispatch
@@ -218,7 +218,10 @@ class AnthropicMessagesSender:
             return await self._send(path, dispatch, stream=stream, model=model, key=key, timeout=timeout,
                                     secrets=secrets)
         except GatewayError as exc:
-            if path != PATH_MESSAGES or not _invalid_thinking(exc) or not transport.response_retries_allowed():
+            if (
+                path != PATH_MESSAGES or not _invalid_thinking(exc) or not transport.response_retries_allowed()
+                or isinstance(exc, NativeHTTPError) and exc.refuses_retry
+            ):
                 raise
         # Retry once without thinking blocks or a top-level thinking directive. Start from the bytes the provider
         # refused: nothing else is certain to be what it was sent.

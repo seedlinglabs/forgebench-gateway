@@ -41,6 +41,7 @@ async def exchange(
                 timeout=deadlines,
                 follow_redirects=False,
             ) as response:
+                transport.note_answer(response, (key,))
                 body = await _read_body(response, max_bytes, resource, key)
                 return httpx.Response(
                     response.status_code, headers=response.headers, content=body

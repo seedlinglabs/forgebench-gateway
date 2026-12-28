@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 import socket
 import ssl
 import sys
@@ -592,9 +593,52 @@ class DispatchTracker:
     started = False
 
 
-# The outermost wrapper of each request puts a list here. It is not empty once a provider
-# has answered with a 2xx, so that repeating the request could be billed twice.
-provider_answered: ContextVar[list[int] | None] = ContextVar("provider_answered", default=None)
+_REQUEST_ID_NAMES = ("x-request-id", "request-id", "x-amzn-requestid", "apim-request-id")
+_REQUEST_ID = re.compile(r"[A-Za-z0-9._:-]{1,128}")
+
+
+class ProviderAnswer:
+    """The last answer that a provider gave to one client request."""
+
+    __slots__ = ("_response", "_secrets", "billable")
+
+    def __init__(self) -> None:
+        self._response: httpx.Response | None = None
+        self._secrets: tuple[str, ...] | None = ()
+        self.billable = False  # It was a 2xx, so repeating the request could be billed twice.
+
+    def note(self, response: httpx.Response, secrets: Iterable[str]) -> None:
+        self._response = response
+        self._secrets = secrets if type(secrets) in (tuple, list) else None  # Never use up an iterator.
+        self.billable = response.is_success
+
+    def clear(self) -> None:
+        self._response = None
+
+    @property
+    def refuses_retry(self) -> bool:
+        response = self._response
+        return response is not None and not response.is_success and response.headers.get("x-should-retry") == "false"
+
+    @property
+    def request_id(self) -> str | None:
+        """The provider's own ID for the request, if it is safe to pass on."""
+        if self._response is None or self._secrets is None:
+            return None
+        for name in _REQUEST_ID_NAMES:
+            if (value := self._response.headers.get(name)) is not None:
+                safe = _REQUEST_ID.fullmatch(value) and errors.mask(value, self._secrets) == value
+                return value if safe else None
+        return None
+
+
+# The outermost wrapper of each request puts one here.
+provider_answer: ContextVar[ProviderAnswer | None] = ContextVar("provider_answer", default=None)
+
+
+def note_answer(response: httpx.Response, secrets: Iterable[str]) -> None:
+    if (answer := provider_answer.get()) is not None:
+        answer.note(response, secrets)
 
 _tracker = ContextVar[DispatchTracker | None]("native_dispatch_tracker", default=None)
 
@@ -835,11 +879,9 @@ async def _connect(
     response = await _open_response(pool, request, alternates=alternates)
     if capturing:
         budget_evidence.observe(request.url, response.headers, secrets=secrets)
-    if response.is_success:
-        if (answered := provider_answered.get()) is not None:
-            answered.append(response.status_code)
-        if on_accept is not None:
-            on_accept()
+    note_answer(response, secrets)
+    if on_accept is not None and response.is_success:
+        on_accept()
     if stream and response.is_success:
         if quickack and response.extensions.get("http_version", b"HTTP/1.1") in (b"HTTP/1.0", b"HTTP/1.1"):
             _ack_stream_headers(response.extensions.get("network_stream"))

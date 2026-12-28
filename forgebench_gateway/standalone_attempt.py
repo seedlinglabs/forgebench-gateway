@@ -84,7 +84,8 @@ class ProviderAttempt:
             return await self._send(send)
         except NativeHTTPError as exc:
             remaining = deadline - loop.time()
-            if not exc.unmetered_429 or remaining <= 0:
+            # Every replica of such a pool is the same provider.
+            if not exc.unmetered_429 or exc.refuses_retry or remaining <= 0:
                 raise
             # Leave the first replica only once another is leased. The client's slot never moves.
             try:

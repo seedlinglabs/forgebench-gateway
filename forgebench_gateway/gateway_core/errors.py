@@ -137,6 +137,10 @@ class NativeHTTPError(GatewayError):
         super().__init__(status, detail, retry_after=headers.get("retry-after"), headers=headers, upstream=True)
         self.provider_fields = fields
 
+    @property
+    def refuses_retry(self) -> bool:
+        return self.headers.get("x-should-retry") == "false"
+
 
 class UnusableReply(GatewayError):
     """A successful response that the gateway could not decode."""

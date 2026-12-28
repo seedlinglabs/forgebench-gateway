@@ -426,6 +426,7 @@ async def _send(method: str, *, model: str, key: str, timeout: float, local_id: 
                     budget_evidence.sent()
                 response = await client.handle_async_request(request)
                 status = response.status_code
+                transport.note_answer(response, (key,))
                 if method == "POST":
                     budget_evidence.observe(request.url, response.headers, secrets=(key,))
                 if status != 200:

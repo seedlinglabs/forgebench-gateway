@@ -77,6 +77,7 @@ async def _get(
             )
     except (httpx.HTTPError, TimeoutError) as exc:
         raise errors.transport_error(exc, secrets=(key,)) from exc
+    transport.note_answer(response, (key,))
     if not 200 <= response.status_code < 300:
         raise errors.http_error(response, response.content, secrets=(key,))
     return response
