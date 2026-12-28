@@ -8,7 +8,7 @@ import httpx
 
 from ..gateway_core.errors import GatewayError
 from ..gateway_core.results import PassthroughResult
-from . import transport
+from . import errors, transport
 from .transcription import _FILENAME, _MEDIA, MAX_FILE_BYTES, _text
 
 _URL = "https://api.openai.com/v1/audio/translations"
@@ -75,13 +75,13 @@ async def send_translation(
     try:
         result = response.json()
     except (ValueError, RecursionError) as exc:
-        raise GatewayError(502, "Invalid JSON from provider", upstream=True) from exc
+        raise errors.rejected_reply(response, "Invalid JSON from provider") from exc
     if (
         not isinstance(result, dict)
         or "error" in result
         or not isinstance(result.get("text"), str)
     ):
-        raise GatewayError(502, "Unexpected translation response", upstream=True)
+        raise errors.rejected_reply(response, "Unexpected translation response")
     translation = {"text": result["text"]}
     if "duration" in result:
         translation["duration"] = result["duration"]

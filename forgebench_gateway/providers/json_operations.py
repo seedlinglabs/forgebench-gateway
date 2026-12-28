@@ -6,7 +6,7 @@ from typing import Any
 
 from ..gateway_core.errors import GatewayError
 from ..gateway_core.results import PassthroughResult
-from . import transport
+from . import errors, transport
 from .request_json import strict_json
 
 # LiteLLM 1.105.1: llms/openai/openai.py, llms/openrouter/embedding/transformation.py,
@@ -224,7 +224,7 @@ async def send_json(
         # A duplicate usage field must never decide billing or populate a cache.
         result = strict_json(response.content) if path in (_MODERATE, _EMBED) else response.json()
     except (ValueError, RecursionError) as exc:
-        raise GatewayError(502, "Invalid JSON from provider", upstream=True) from exc
+        raise errors.rejected_reply(response, "Invalid JSON from provider") from exc
     field = {_MODERATE: "results", _EMBED: "data", _OCR: "pages", _RERANK: "results"}[
         path
     ]
@@ -233,7 +233,7 @@ async def send_json(
         or not isinstance(result.get(field), list)
         or "error" in result
     ):
-        raise GatewayError(502, "Unexpected provider response", upstream=True)
+        raise errors.rejected_reply(response, "Unexpected provider response")
     if path == _MODERATE:
         items = result["results"]
         count = 1 if isinstance(value, str) else len(value)
@@ -241,7 +241,7 @@ async def send_json(
             not isinstance(item, dict) or type(item.get("flagged")) is not bool
             for item in items
         ):
-            raise GatewayError(502, "Incomplete moderation response", upstream=True)
+            raise errors.rejected_reply(response, "Incomplete moderation response")
         if any(
             field in result and not _nonblank_text(result[field])
             for field in ("id", "model")
@@ -250,7 +250,7 @@ async def send_json(
             for item in items
             for field in _CATEGORY_FIELDS
         ):
-            raise GatewayError(502, "Invalid moderation response", upstream=True)
+            raise errors.rejected_reply(response, "Invalid moderation response")
     verified = family == "openai" and path == _EMBED and result.get("model") == model
     result["model"] = alias
     return PassthroughResult(

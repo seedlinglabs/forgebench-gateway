@@ -6,7 +6,7 @@ from typing import Any
 
 from ..gateway_core.errors import GatewayError
 from ..gateway_core.results import PassthroughResult
-from . import transport
+from . import errors, transport
 from .json_operations import _options, _require, _strings, _text
 
 PATH = "/v1/moderations"
@@ -81,7 +81,7 @@ async def send_moderation(
     try:
         result = response.json()
     except ValueError as exc:
-        raise GatewayError(502, "Invalid JSON from provider", upstream=True) from exc
+        raise errors.rejected_reply(response, "Invalid JSON from provider") from exc
     items = result.get("results") if isinstance(result, dict) else None
     if (
         not isinstance(items, list)
@@ -90,7 +90,7 @@ async def send_moderation(
         or any(not _verdict(item) for item in items)
         or ("usage" in result and not _valid_usage(result["usage"]))
     ):
-        raise GatewayError(502, "Invalid moderation response", upstream=True)
+        raise errors.rejected_reply(response, "Invalid moderation response")
     result["model"] = alias
     return PassthroughResult(
         response.status_code,

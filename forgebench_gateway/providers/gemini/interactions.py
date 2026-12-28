@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 
 from ...gateway_core.errors import GatewayError
 from ...gateway_core.results import PassthroughResult
-from .. import transport
+from .. import errors, transport
 from ..streams import SseEvents
 
 PATH = "/v1beta/interactions"
@@ -181,9 +181,7 @@ async def send_stateless(
     try:
         data = response.json()
     except (ValueError, RecursionError) as exc:
-        raise GatewayError(
-            502, "Invalid Gemini interaction JSON", upstream=True
-        ) from exc
+        raise errors.rejected_reply(response, "Invalid Gemini interaction JSON") from exc
     if (
         not isinstance(data, dict)
         or not isinstance(data.get("id"), str)
@@ -192,7 +190,7 @@ async def send_stateless(
         or not data["status"]
         or key.encode() in response.content
     ):
-        raise GatewayError(502, "Invalid Gemini interaction", upstream=True)
+        raise errors.rejected_reply(response, "Invalid Gemini interaction")
     return PassthroughResult(
         status_code=response.status_code,
         headers={},

@@ -15,7 +15,7 @@ import httpx
 
 from ..gateway_core.errors import GatewayError, UnusableReply
 from ..sse_frame import JsonDecoder, SseFrame, split_events
-from .errors import stream_error
+from .errors import mask, stream_error
 
 # Limit buffering until a complete event arrives.
 _MAX_PENDING = 16 * 1024 * 1024
@@ -146,12 +146,12 @@ class EventStreamDecoder:
                 elif kind == "error":
                     raise stream_error(400, f"{headers.get(':error-code', '')}: {headers.get(':error-message', '')}")
         except self._parser_error as exc:
-            raise stream_error(502, f"provider event stream does not decode: {exc}") from exc
+            raise UnusableReply(mask(f"provider event stream does not decode: {exc}")) from exc
         return events
 
     def finish(self) -> None:
         if not self._decoded:
-            raise stream_error(502, f"provider event stream held no message ({self._received} bytes)")
+            raise UnusableReply(f"provider event stream held no message ({self._received} bytes)")
         if self._received != self._decoded:
             left = self._received - self._decoded
-            raise stream_error(502, f"provider event stream ended inside a message ({left} bytes left)")
+            raise UnusableReply(f"provider event stream ended inside a message ({left} bytes left)")

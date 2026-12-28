@@ -8,7 +8,7 @@ import httpx
 
 from ..gateway_core.errors import GatewayError
 from ..gateway_core.results import PassthroughResult
-from . import images, transport
+from . import errors, images, transport
 
 _URL = "https://api.openai.com/v1/images/edits"
 _MEDIA = {
@@ -89,9 +89,9 @@ async def send_edits(
     try:
         result = response.json()
     except (ValueError, RecursionError) as exc:
-        raise GatewayError(502, "Invalid JSON from provider", upstream=True) from exc
+        raise errors.rejected_reply(response, "Invalid JSON from provider") from exc
     if not isinstance(result, dict) or "error" in result:
-        raise GatewayError(502, "Unexpected image edit response", upstream=True)
+        raise errors.rejected_reply(response, "Unexpected image edit response")
     data = result.get("data")
     if (
         not isinstance(data, list)
@@ -103,9 +103,9 @@ async def send_edits(
             for item in data
         )
     ):
-        raise GatewayError(502, "Invalid edited image data", upstream=True)
+        raise errors.rejected_reply(response, "Invalid edited image data")
     if "usage" in result and not images._valid_usage(result["usage"]):
-        raise GatewayError(502, "Invalid image usage", upstream=True)
+        raise errors.rejected_reply(response, "Invalid image usage")
     result["model"] = alias
     return PassthroughResult(
         response.status_code,

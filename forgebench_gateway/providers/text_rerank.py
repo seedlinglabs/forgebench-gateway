@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from ..gateway_core.errors import GatewayError
 from ..gateway_core.results import PassthroughResult
-from . import transport
+from . import errors, transport
 
 _VOYAGE = "https://api.voyageai.com/v1/rerank"
 _JINA = "https://api.jina.ai/v1/rerank"
@@ -135,7 +135,7 @@ async def send_rerank(
     try:
         answer = _normalize(response.json(), body, endpoint)
     except (ValueError, KeyError, TypeError, OverflowError, RecursionError) as exc:
-        raise GatewayError(502, "Invalid rerank response", upstream=True) from exc
+        raise errors.rejected_reply(response, "Invalid rerank response") from exc
     return PassthroughResult(
         response.status_code,
         dict(response.headers),

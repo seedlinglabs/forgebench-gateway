@@ -7,7 +7,7 @@ from sys import float_info
 
 import httpx
 
-from ..gateway_core.errors import GatewayError
+from ..gateway_core.errors import GatewayError, UnusableReply
 from ..gateway_core.results import OwnedStream, PassthroughResult
 from . import (
     cloud_config,
@@ -74,13 +74,13 @@ class _Stream(responses._ResponsesStream):
     def _frame(self, frame: SseFrame) -> bytes:
         if frame.done:
             if not self.terminal:
-                raise errors.stream_error(502, "Missing terminal Azure response")
+                raise UnusableReply("Missing terminal Azure response")
             return frame.raw
         if frame.data is None:
             return frame.raw
         event = frame.event
         if event is None or self.terminal or not isinstance(kind := event.get("type"), str):
-            raise errors.stream_error(502, "Invalid Azure Responses stream event")
+            raise UnusableReply("Invalid Azure Responses stream event")
         if kind in responses._TERMINAL:
             reply = event.get("response")
             if (
@@ -88,7 +88,7 @@ class _Stream(responses._ResponsesStream):
                 or reply.get("object") != "response"
                 or reply.get("status") != kind.removeprefix("response.")
             ):
-                raise errors.stream_error(502, "Invalid terminal Azure response")
+                raise UnusableReply("Invalid terminal Azure response")
             self.terminal = True
         elif kind in ("error", "response.error") or event.get("error") is not None:
             self.terminal = True
@@ -97,7 +97,7 @@ class _Stream(responses._ResponsesStream):
     def finish(self) -> bytes:
         tail = self.events.finish()
         if not self.terminal or (tail is not None and tail.data is not None):
-            raise errors.stream_error(502, "Incomplete Azure Responses stream")
+            raise UnusableReply("Incomplete Azure Responses stream")
         return tail.raw if tail else b""
 
 
@@ -172,5 +172,5 @@ async def _dispatch(url: str, body: dict, target: Target) -> PassthroughResult:
         or "type" in result.json_body
         or "response" in result.json_body
     ):
-        raise GatewayError(502, "Invalid terminal Azure response", upstream=True)
+        raise UnusableReply("Invalid terminal Azure response")
     return result

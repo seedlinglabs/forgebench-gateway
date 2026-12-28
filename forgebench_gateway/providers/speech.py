@@ -9,7 +9,7 @@ import httpx
 
 from ..gateway_core.errors import GatewayError
 from ..gateway_core.media_sizing import MAX_SPEECH_CHARACTERS
-from . import transport
+from . import errors, transport
 
 # LiteLLM 1.105.1, llms/elevenlabs/text_to_speech/transformation.py
 _VOICES = {
@@ -104,7 +104,7 @@ async def send_prepared(
     if not response.content or not (
         media == "application/octet-stream" or media.startswith("audio/") or (allow_missing_type and not media)
     ):
-        raise GatewayError(502, "Unexpected speech provider response", upstream=True)
+        raise errors.rejected_reply(response, "Unexpected speech provider response")
     return response
 
 

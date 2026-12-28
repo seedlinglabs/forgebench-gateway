@@ -27,7 +27,8 @@ from .gateway_core.results import (
 )
 from .gateway_core.tool_permissions import ToolPermissionError, check_response_tools
 from .providers import (
-    checked_chat_stream, checked_messages, execution, messages_bridge, messages_reply, native, unit_execution,
+    checked_chat_stream, checked_messages, execution, messages_bridge, messages_reply, native, transport,
+    unit_execution,
 )
 from .providers.deployment_config import DeploymentGroup
 from .providers.gemini import routes as gemini
@@ -183,6 +184,8 @@ class ProviderDispatch:
             raise HTTPException(400, "Unsupported chat parameters for this model") from exc
         except GatewayError as exc:
             exc = attempt.fail(exc)
+            if exc.upstream and not exc.reply_rejected and (answered := transport.provider_answered.get()):
+                answered.clear()  # The provider reported an error in its 2xx. A retry is up to the client.
             if offered is not None and isinstance(exc, UpstreamContractViolation):
                 return ToolRefusal(messages=via_chat)
             return error_response(request, exc, translated=via_chat)

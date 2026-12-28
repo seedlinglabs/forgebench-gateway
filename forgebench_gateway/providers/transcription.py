@@ -8,7 +8,7 @@ import httpx
 
 from ..gateway_core.errors import GatewayError
 from ..gateway_core.results import PassthroughResult
-from . import transport
+from . import errors, transport
 
 MAX_FILE_BYTES = 25 * 1024 * 1024
 _FIELDS = {
@@ -114,13 +114,13 @@ async def send_transcription(
     try:
         result = response.json()
     except (ValueError, RecursionError) as exc:
-        raise GatewayError(502, "Invalid JSON from provider", upstream=True) from exc
+        raise errors.rejected_reply(response, "Invalid JSON from provider") from exc
     if (
         not isinstance(result, dict)
         or "error" in result
         or not isinstance(result.get("text"), str)
     ):
-        raise GatewayError(502, "Unexpected transcription response", upstream=True)
+        raise errors.rejected_reply(response, "Unexpected transcription response")
     transcript = {"text": result["text"]}
     if isinstance(result.get("usage"), dict):
         transcript["usage"] = result["usage"]

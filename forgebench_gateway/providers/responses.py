@@ -9,7 +9,7 @@ from functools import partial
 from typing import Any, Awaitable, Callable
 
 from .. import harness_wire
-from ..gateway_core.errors import GatewayError, NativeHTTPError
+from ..gateway_core.errors import GatewayError, NativeHTTPError, UnusableReply
 from ..gateway_core.results import (
     PATH_RESPONSES,
     PATH_RESPONSES_COMPACT,
@@ -411,7 +411,7 @@ async def _send_compact(
             raise ValueError
     except (ValueError, RecursionError):
         # Decoder errors retain the document. Never chain one that holds the window.
-        raise GatewayError(502, "Invalid OpenAI compaction response", upstream=True) from None
+        raise UnusableReply("Invalid OpenAI compaction response") from None
     if "model" in data:
         data["model"] = alias
     return PassthroughResult(
@@ -509,14 +509,14 @@ class _ResponsesStream:
             return frame.raw
         event = frame.event
         if event is None:
-            raise errors.stream_error(502, "Invalid OpenAI Responses stream event")
+            raise UnusableReply("Invalid OpenAI Responses stream event")
         kind = event.get("type")
         response = event.get("response")
         failed = _failed_event(event)
         if isinstance(response, dict):
             _rewrite(response, self.alias, self.secrets, failed_event=failed)
         elif kind in _TERMINAL:
-            raise errors.stream_error(502, "Missing terminal OpenAI response")
+            raise UnusableReply("Missing terminal OpenAI response")
         if failed:
             # A short deployment name can also be part of "response.failed".
             # Preserve protocol fields and the public alias on terminal frames.
@@ -716,9 +716,9 @@ async def _send_encoded(
     try:
         data = decode_usage_response(response, PATH_RESPONSES)
     except ValueError as exc:
-        raise GatewayError(502, "Invalid OpenAI Responses JSON", upstream=True) from exc
+        raise errors.rejected_reply(response, "Invalid OpenAI Responses JSON") from exc
     if not isinstance(data, dict) or data.get("object") != "response":
-        raise GatewayError(502, "Invalid OpenAI Responses object", upstream=True)
+        raise errors.rejected_reply(response, "Invalid OpenAI Responses object")
     _rewrite(data, alias, secrets)
     return PassthroughResult(
         status_code=response.status_code,

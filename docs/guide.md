@@ -657,8 +657,9 @@ The code is missing or null when a limit isn't configured for the caller or its
 storage is unavailable, and when your own admission hook refuses the request.
 
 A provider can bill a request even if the gateway cannot return its answer.
-If the standalone gateway rejects an OpenAI Chat answer because it cannot
-decode it or it violates the response contract, it sets `x-should-retry: false`.
+If it got a success status and then fails for any reason, such as an answer it
+cannot decode or a policy that blocks it, the error has `x-should-retry: false`.
+An error that the provider reports in place of an answer can be retried as usual.
 Clients that honor this header avoid automatically repeating the call. For
 streams this advice is only possible before response headers are sent.
 

@@ -584,6 +584,10 @@ class DispatchTracker:
     started = False
 
 
+# The outermost wrapper of each request puts a list here. It is not empty once a provider
+# has answered with a 2xx, so that repeating the request could be billed twice.
+provider_answered: ContextVar[list[int] | None] = ContextVar("provider_answered", default=None)
+
 _tracker = ContextVar[DispatchTracker | None]("native_dispatch_tracker", default=None)
 
 
@@ -809,8 +813,11 @@ async def _connect(
     response = await _open_response(pool, request, alternates=alternates)
     if capturing:
         budget_evidence.observe(request.url, response.headers, secrets=secrets)
-    if on_accept is not None and response.is_success:
-        on_accept()
+    if response.is_success:
+        if (answered := provider_answered.get()) is not None:
+            answered.append(response.status_code)
+        if on_accept is not None:
+            on_accept()
     if stream and response.is_success:
         if quickack and response.extensions.get("http_version", b"HTTP/1.1") in (b"HTTP/1.0", b"HTTP/1.1"):
             _ack_stream_headers(response.extensions.get("network_stream"))

@@ -155,7 +155,7 @@ def render(
         # encoding and transfer headers must stay at the provider boundary.
         mime = result.headers.get("content-type", "").partition(";")[0].strip().lower()
         if not mime.startswith("audio/") and mime != "application/octet-stream":
-            raise GatewayError(502, "Invalid audio response", upstream=True)
+            raise UnusableReply("Invalid audio response")
         response = Response(result.content, status_code=result.status_code, media_type=mime)
     elif isinstance(result, GatewayCompletion):
         response = _json_reply(result.body)

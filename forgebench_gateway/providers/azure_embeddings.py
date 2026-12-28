@@ -10,7 +10,7 @@ from typing import Any
 
 from ..gateway_core.errors import GatewayError
 from ..gateway_core.results import PassthroughResult
-from . import cloud_config, json_operations, transport
+from . import cloud_config, errors, json_operations, transport
 
 
 def _width(vector: Any, encoding: str) -> int:
@@ -106,9 +106,7 @@ async def send_embeddings(
     try:
         answer = _normalize(response.json(), payload, alias)
     except (ValueError, KeyError, TypeError, OverflowError, RecursionError):
-        raise GatewayError(
-            502, "Invalid Azure embedding response", upstream=True
-        ) from None
+        raise errors.rejected_reply(response, "Invalid Azure embedding response") from None
     return PassthroughResult(
         response.status_code,
         dict(response.headers),

@@ -8,7 +8,7 @@ from typing import Any
 
 from ..gateway_core.errors import GatewayError
 from ..gateway_core.results import PassthroughResult
-from . import transport
+from . import errors, transport
 
 _ENDPOINTS = {
     "cohere": "https://api.cohere.ai/v2/embed",
@@ -183,7 +183,7 @@ async def send_embeddings(
     try:
         answer = _normalize(family, response.json(), count, encoding, alias)
     except (ValueError, KeyError, TypeError, OverflowError, RecursionError) as exc:
-        raise GatewayError(502, "Invalid embedding response", upstream=True) from exc
+        raise errors.rejected_reply(response, "Invalid embedding response") from exc
     return PassthroughResult(
         response.status_code,
         dict(response.headers),

@@ -9,7 +9,7 @@ import httpx
 
 from ..gateway_core.errors import GatewayError
 from ..gateway_core.results import PassthroughResult
-from . import transport
+from . import errors, transport
 from .transcription import _FILENAME, _MEDIA, MAX_FILE_BYTES, _text
 
 _URL = "https://api.mistral.ai/v1/audio/transcriptions"
@@ -134,9 +134,7 @@ async def send_transcription(
     try:
         transcript = _transcript(response.json())
     except (TypeError, ValueError, OverflowError, RecursionError) as exc:
-        raise GatewayError(
-            502, "Invalid Mistral transcription response", upstream=True
-        ) from exc
+        raise errors.rejected_reply(response, "Invalid Mistral transcription response") from exc
     return PassthroughResult(
         response.status_code,
         dict(response.headers),

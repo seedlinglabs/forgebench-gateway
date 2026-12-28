@@ -9,7 +9,7 @@ from urllib.parse import urlencode
 
 from ..gateway_core.errors import GatewayError
 from ..gateway_core.results import PassthroughResult
-from . import transport
+from . import errors, transport
 
 # LiteLLM 1.105.1, llms/deepgram/audio_transcription/transformation.py
 _FIELDS = {
@@ -135,9 +135,7 @@ async def send_transcription(
         OverflowError,
         RecursionError,
     ) as exc:
-        raise GatewayError(
-            502, "Invalid Deepgram transcription response", upstream=True
-        ) from exc
+        raise errors.rejected_reply(response, "Invalid Deepgram transcription response") from exc
     return PassthroughResult(
         response.status_code,
         dict(response.headers),

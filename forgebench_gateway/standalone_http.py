@@ -22,6 +22,7 @@ from .body_memory import ROOM, BodyRefused, Room
 from .gateway_core.results import PATH_COUNT_TOKENS, PATH_MESSAGES, PATH_RESPONSES_COMPACT
 from .providers import cost_estimate, token_counter
 from .providers.request_json import strict_json
+from .providers.transport import provider_answered
 
 
 _MESSAGES_PATHS = frozenset((PATH_MESSAGES, PATH_COUNT_TOKENS))
@@ -114,6 +115,7 @@ def _with_request_ids(app: ASGIApp, *, litellm_correlation: bool, direct: bool =
             scope[_GRANTED_ALIAS] = _GrantedAlias()
         scope[DIRECT_SEND] = send if direct else None
         scope[ROOM] = room = Room()
+        provider_answered.set(answered := [])
 
         def send_with_request_id(message: Message) -> Awaitable[None]:
             if message["type"] == "http.response.start":
@@ -130,8 +132,12 @@ def _with_request_ids(app: ASGIApp, *, litellm_correlation: bool, direct: bool =
                     headers.append((b"x-litellm-call-id", request_id))
                     if len(alias) <= 512 and alias.isascii() and alias.isprintable() and alias == alias.strip():
                         headers.append((b"x-litellm-model-group", alias.encode("ascii")))
-                if path in _COMPACT_PATHS and message["status"] >= 400:
-                    # Marked retries are refused. Without this, an SDK would retry anyway
+                if (
+                    (answered and message["status"] >= 500 or path in _COMPACT_PATHS and message["status"] >= 400)
+                    and not any(name == b"x-should-retry" for name, _ in headers)
+                ):
+                    # The provider may have billed an answer that failed here, whatever the reason.
+                    # Compaction refuses marked retries. Without this, an SDK would retry anyway
                     # and report that refusal instead of the original failure.
                     headers.append((b"x-should-retry", b"false"))
                 message["headers"] = headers

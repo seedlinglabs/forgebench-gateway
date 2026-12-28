@@ -15,6 +15,7 @@ from ..gateway_core.error_context import redact
 from ..gateway_core.errors import (
     GatewayError,
     NativeHTTPError,
+    UnusableReply,
     error_parts,
     mask_patterns,
     transport_error_detail,
@@ -84,6 +85,15 @@ def transport_error(exc: BaseException, *, secrets: Iterable[str] = (), accepted
 def stream_error(status: int, detail: str) -> GatewayError:
     """The provider reported a failure inside a 2xx stream, or sent one we cannot decode."""
     return GatewayError(status, mask(detail), upstream=True)
+
+
+def rejected_reply(response: httpx.Response, detail: str) -> GatewayError:
+    """A 2xx reply that the client cannot get. It may be billed unless it reports an error itself."""
+    try:
+        raise_reported_error(response.json(), detail)
+    except (ValueError, RecursionError):
+        pass
+    return UnusableReply(detail)
 
 
 def raise_reported_error(reply: object, detail: str) -> None:

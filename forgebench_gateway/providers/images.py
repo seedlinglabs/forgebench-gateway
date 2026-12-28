@@ -6,7 +6,7 @@ from typing import Any
 
 from ..gateway_core.errors import GatewayError
 from ..gateway_core.results import PassthroughResult
-from . import transport
+from . import errors, transport
 
 # Parameter families from LiteLLM 1.105.1 llms/openai/image_generation.
 _GPT = {
@@ -119,9 +119,9 @@ async def send_images(
     try:
         result = response.json()
     except ValueError as exc:
-        raise GatewayError(502, "Invalid JSON from provider", upstream=True) from exc
+        raise errors.rejected_reply(response, "Invalid JSON from provider") from exc
     if not isinstance(result, dict) or "error" in result:
-        raise GatewayError(502, "Unexpected image response", upstream=True)
+        raise errors.rejected_reply(response, "Unexpected image response")
     data = result.get("data")
     if (
         not isinstance(data, list)
@@ -133,9 +133,9 @@ async def send_images(
             for item in data
         )
     ):
-        raise GatewayError(502, "Invalid image data", upstream=True)
+        raise errors.rejected_reply(response, "Invalid image data")
     if "usage" in result and not _valid_usage(result["usage"]):
-        raise GatewayError(502, "Invalid image usage", upstream=True)
+        raise errors.rejected_reply(response, "Invalid image usage")
     result["model"] = alias
     return PassthroughResult(
         response.status_code,

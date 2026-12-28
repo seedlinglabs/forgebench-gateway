@@ -13,7 +13,7 @@ from typing import Any
 
 from ..gateway_core.errors import GatewayError
 from ..gateway_core.results import PassthroughResult
-from . import transport
+from . import errors, transport
 from .vertex_chat import _PROJECT, _REGION
 
 EMBEDDING_MODEL = re.compile(
@@ -234,7 +234,7 @@ async def send_embeddings(
                     struct.pack(f"<{len(vector)}f", *vector)
                 ).decode("ascii")
     except (ValueError, KeyError, TypeError, OverflowError, RecursionError, struct.error) as exc:
-        raise GatewayError(502, "Invalid embedding response", upstream=True) from exc
+        raise errors.rejected_reply(response, "Invalid embedding response") from exc
     return PassthroughResult(
         response.status_code,
         dict(response.headers),

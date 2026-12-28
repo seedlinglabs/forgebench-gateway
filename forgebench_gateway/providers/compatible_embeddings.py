@@ -12,7 +12,7 @@ from typing import Any
 
 from ..gateway_core.errors import GatewayError
 from ..gateway_core.results import PassthroughResult
-from . import azure_embeddings, customer_gateway, json_operations, transport
+from . import azure_embeddings, customer_gateway, errors, json_operations, transport
 from .request_json import strict_json
 
 _ENDPOINTS = {
@@ -164,7 +164,7 @@ async def _send(
                 usage.setdefault("prompt_tokens", usage["total_tokens"])
         answer = azure_embeddings._normalize(result, payload, alias)
     except (ValueError, KeyError, TypeError, OverflowError, RecursionError):
-        raise GatewayError(502, "Invalid embedding response", upstream=True) from None
+        raise errors.rejected_reply(response, "Invalid embedding response") from None
     return PassthroughResult(
         response.status_code,
         dict(response.headers),
