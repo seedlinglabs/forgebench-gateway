@@ -164,7 +164,7 @@ class RequestEngine:
             path, alias, family, model, bool(stream), prompt, completion_size(prompt, limits),
             PromptBound(text, cache_writes=bool(cache), extra_text_tokens=extra),
             max_completion or max_tokens or None, requested, *plausible.ceilings(BODY_LENGTH.get(), requested),
-            input_ceiling=strict_holds.input_ceiling(len(raw), None, images=False), choices=n or 1,
+            input_ceiling=strict_holds.input_ceiling(len(raw), None), choices=n or 1,
         )
         kept = {"model": alias, "stream": bool(stream) if seen & _SEEN_STREAM else _ABSENT}
         if not seen & _SEEN_OPTIONS:

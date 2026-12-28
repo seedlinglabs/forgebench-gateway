@@ -90,4 +90,5 @@ def checked(call, outcome):
         or _beyond(usage.get("total_tokens"), call.most_input + call.most_output)
     ):
         return outcome
-    return replace(outcome, usage_unverified=True, usage_final=False, implausible=True)
+    changes = {"claimed": outcome} if hasattr(outcome, "claimed") else {}
+    return replace(outcome, usage_unverified=True, usage_final=False, implausible=True, **changes)

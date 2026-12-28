@@ -1,6 +1,7 @@
 """Strict budgets, the default: whatever arrives at once, spent and held money never pass the cap."""
 
 import asyncio
+import base64
 import json
 import random
 import unittest
@@ -16,13 +17,17 @@ from forgebench_gateway.gateway_core.budget import MemoryBudget
 from forgebench_gateway.gateway_core.budget_policy import budget_hooks, provision_budget_db
 from forgebench_gateway.gateway_core.client_keys import ClientAccess, MemoryClientKeys
 from forgebench_gateway.gateway_core.errors import ConfigurationError
+from forgebench_gateway.gateway_core.media_sizing import billed_image_tokens
 from forgebench_gateway.gateway_core.policy import _describe_holds, _model_prices
 from forgebench_gateway.gateway_core.text_pricing import TextRates, scoped_text_budget_admit
 from forgebench_gateway.gateway_core.valkey_budget import provision_month
 from forgebench_gateway.gateway_core.valkey_policy import configure
+from forgebench_gateway.providers import execution, native
+from forgebench_gateway.request_limits import BODY_LENGTH
 from forgebench_gateway.standalone import create_app
 
 MODELS = {"mini": "openai/gpt-4o-mini", "claude": "anthropic/claude-sonnet-4-5", "sol": "openai/gpt-6-sol"}
+CHAT, MESSAGES, RESPONSES = "/v1/chat/completions", "/v1/messages", "/v1/responses"
 CAP = 200_000
 TEXTS = ("word " * 80, "f3a9c1e07b" * 60, "🍕🏽‍🚀" * 40, "예산 한도 " * 60, "!@#$%^&*()" * 50, "\n\t\\\"" * 90)
 
@@ -121,30 +126,107 @@ class StrictBudgetTest(unittest.IsolatedAsyncioTestCase):
                 self.assertGreater(self.sent, 20)
                 await self.stop()
 
+    def held_input(self, path, family, model, body):
+        """The input part of a strict hold: ceiling and images."""
+        BODY_LENGTH.set(None)
+        target = native.Target(family, model, "key", 30)
+        ready = native._replayable(target, path, body)
+        upstream = native._prepare_responses(target, path, ready, {})[1] if path == RESPONSES else {**ready, "model": model}
+        call = execution.Call.from_request(path, "m", family, False, upstream)
+        bound = call.prompt_bound
+        self.assertFalse(bound.unbounded)
+        pictures = billed_image_tokens(family, model, bound.images, bound.low_detail_images, bound.image_dims) if bound.images else 0
+        return call.input_ceiling + pictures
+
+    def test_text_that_looks_like_an_image_is_held_as_text(self):
+        png = base64.b64encode(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR" + (64).to_bytes(4) * 2 + bytes(40)).decode()
+        fake = "data:image/png;base64," + "word " * 36_000
+        packed = "data:image/png;base64," + "QUJD" * 45_000
+        words = " wild berry" * 9000
+        picture = {
+            CHAT: {"type": "image_url", "image_url": {"url": "data:image/png;base64," + png}},
+            MESSAGES: {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": png}},
+            RESPONSES: {"type": "input_image", "image_url": "data:image/png;base64," + png},
+        }
+        schema = {"type": "object", "properties": {"a": {"type": "string", "default": "x"}}}
+        shapes = {
+            CHAT: ("openai", "gpt-4.1-mini", {
+                "messages": [
+                    {"role": "system", "content": "x"}, {"role": "user", "content": [{"type": "text", "text": "x"}, picture[CHAT]]},
+                    {"role": "assistant", "content": "x", "tool_calls": [{"id": "x", "type": "function", "function": {"name": "f", "arguments": "x"}}]},
+                    {"role": "tool", "tool_call_id": "x", "content": "x"}],
+                "tools": [{"type": "function", "function": {"name": "f", "description": "x", "parameters": schema}}],
+                "response_format": {"type": "json_schema", "json_schema": {"name": "s", "schema": schema}},
+            }),
+            MESSAGES: ("anthropic", "claude-sonnet-5-6", {
+                "system": [{"type": "text", "text": "x"}],
+                "messages": [
+                    {"role": "user", "content": [{"type": "text", "text": "x"}, picture[MESSAGES]]},
+                    {"role": "assistant", "content": [{"type": "text", "text": "x"}, {"type": "tool_use", "id": "t", "name": "f", "input": {
+                        "url": "x", "data": "x", "media_type": "image/png", "source": {"type": "base64", "media_type": "image/png", "data": "x"},
+                        "content": [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "x"}}]}}]},
+                    {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t", "content": [{"type": "text", "text": "x"}, picture[MESSAGES]]}]}],
+                "tools": [{"name": "f", "description": "x", "input_schema": {**schema, "image_url": "x", "file_data": "x"}}],
+            }),
+            RESPONSES: ("openai", "gpt-5.4-mini", {
+                "instructions": "x", "text": {"format": {"type": "json_schema", "name": "s", "schema": schema}},
+                "input": [
+                    {"type": "additional_tools", "role": "developer", "tools": [{"type": "namespace", "name": "n", "description": "x", "tools": [
+                        {"type": "custom", "name": "c", "description": "x", "format": {"type": "grammar", "syntax": "lark", "definition": "x"}}]}]},
+                    {"role": "user", "content": [{"type": "input_text", "text": "x"}, picture[RESPONSES]]},
+                    {"type": "custom_tool_call", "call_id": "c", "name": "c", "input": "x"},
+                    {"type": "custom_tool_call_output", "call_id": "c", "output": [{"type": "input_text", "text": "x"}, picture[RESPONSES]]},
+                    {"type": "function_call", "call_id": "d", "name": "f", "arguments": "x"},
+                    {"type": "function_call_output", "call_id": "d", "output": "x"}],
+                "tools": [{"type": "function", "name": "f", "description": "x", "parameters": schema}],
+            }),
+        }
+
+        def places(value):
+            pairs = value.items() if isinstance(value, dict) else enumerate(value) if isinstance(value, list) else ()
+            for key, child in list(pairs):
+                if child == "x":
+                    yield value, key
+                yield from places(child)
+
+        count = 0
+        for path, (family, model, body) in shapes.items():
+            body = {"model": "m", **body}
+            for box, key in list(places(body)):
+                for text in (fake, packed, words):
+                    box[key] = text
+                    with self.subTest(path=path, key=key, text=text[:30]):
+                        self.assertGreaterEqual(self.held_input(path, family, model, body), len(text.encode()))
+                    count += 1
+                box[key] = "x"
+            # The real images themselves are not text.
+            self.assertLess(self.held_input(path, family, model, body), 20_000)
+        self.assertGreater(count, 80)
+
+    async def test_usage_above_the_hold_stops_the_next_call(self):
+        for tokens, charged in ((100_000, True), (3_000_000, False)):
+            with self.subTest(tokens=tokens), TemporaryDirectory() as folder:
+                async def report(_):
+                    return httpx.Response(200, json={
+                        "id": "c", "object": "chat.completion", "created": 1, "model": "m", "usage": {
+                            "prompt_tokens": tokens, "completion_tokens": 1, "total_tokens": tokens + 1},
+                        "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "x"}}]})
+                self.provider = report
+                await self.start("memory", folder, cap=150_000)
+                body = {"model": "mini", "messages": [{"role": "user", "content": "Hi"}], "max_tokens": 1}
+                with self.assertLogs("forgebench_gateway.gateway_core.budget", "ERROR"):
+                    self.assertEqual((await self.api.post(CHAT, json=body)).status_code, 200)
+                again = await self.api.post(CHAT, json=body)
+                self.assertEqual(again.status_code, 429 if charged else 200)
+                self.assertEqual((await self.total())[0], 2 * tokens + 8 if charged else 0)
+                await self.stop()
+
     async def test_the_relaxed_mode_still_lets_a_burst_pass_the_cap(self):
         with TemporaryDirectory() as folder:
             await self.start("memory", folder, strict=False, cap=30_000)
             body = {"model": "mini", "messages": [{"role": "user", "content": "Write a novel."}], "max_tokens": 4096}
             await asyncio.gather(*(self.api.post("/v1/chat/completions", json=body) for _ in range(200)))
             self.assertGreater((await self.total())[0], 10 * 30_000)
-            await self.stop()
-
-    async def test_more_usage_than_the_hold_waits_for_the_operator(self):
-        with TemporaryDirectory() as folder:
-            async def absurd(_):
-                return httpx.Response(200, json={
-                    "id": "c", "object": "chat.completion", "created": 1, "model": "m", "usage": {
-                        "prompt_tokens": 9000, "completion_tokens": 1, "total_tokens": 9001},
-                    "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "x"}}]})
-            self.provider = absurd
-            await self.start("memory", folder)
-            with self.assertLogs("forgebench_gateway.gateway_core.budget", "WARNING") as logs:
-                reply = await self.api.post("/v1/chat/completions", json={
-                    "model": "mini", "messages": [{"role": "user", "content": "w" * 400}], "max_tokens": 1})
-            self.assertEqual(reply.status_code, 200)
-            self.assertIn("stays pending", logs.output[0])
-            committed, held = await self.total()
-            self.assertEqual((committed, held > 0), (0, True))
             await self.stop()
 
     def test_the_policy_is_strict_unless_it_says_otherwise(self):

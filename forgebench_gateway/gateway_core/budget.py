@@ -176,6 +176,16 @@ def _reported(outcome: object) -> str:
     return ", ".join(f"{name} {n if n < 2**64 else 'above 64 bits'}" for name, n in counts if type(n) is int)
 
 
+def _claims_more(call: object, outcome: object) -> bool:
+    """Whether a finished reply reported usage that the model can't have. Then measure() gave no amount."""
+    final = not getattr(call, "stream", False) or getattr(outcome, "usage_final", False)
+    return (
+        final and bool(getattr(outcome, "usage", None)) and getattr(outcome, "state", None) == "complete"
+        and not getattr(outcome, "usage_unverified", False)
+        and not (getattr(call, "searches", 0) != 0 and getattr(outcome, "searches", None) is None)
+    )
+
+
 def budget_admit(
     store: BudgetStore,
     quote: Callable[[Call], Hold],
@@ -212,11 +222,18 @@ def budget_admit(
             if receipt is not None:
                 receipt.finishes += 1
             actual = measure(call, outcome)
-            if getattr(outcome, "implausible", False) or actual is not None and (
-                actual > _MOST or hold.strict and actual > hold.estimate
-            ):
+            if hold.strict and actual is not None and hold.estimate < actual <= _MOST:
+                # A balance that looks fine while the bill grows helps nobody. The next call is refused.
+                logger.error(
+                    "Budget hold %s was %d, but the provider reported %s. It is charged as %d. Compare the invoice",
+                    hold.attempt, hold.estimate, _reported(outcome), actual,
+                )
+            elif getattr(outcome, "implausible", False) and not (hold.strict and actual is not None) or (
+                actual is not None and actual > _MOST
+            ) or hold.strict and actual is None and _claims_more(call, outcome):
                 actual = None
-                logger.warning(
+                logger.log(
+                    logging.ERROR if hold.strict else logging.WARNING,
                     "Budget hold %s stays pending. The provider reported more usage than the request allows: %s",
                     hold.attempt, _reported(outcome),
                 )

@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from math import ceil, inf
 from typing import TYPE_CHECKING
 
-from . import media_sizing
+from . import media_sizing, strict_holds
 from .budget import BudgetStore, Hold, _amount, budget_admit
 from .errors import ConfigurationError, GatewayError, LimitExceeded
 from .rate_limit import keep_estimate
@@ -351,6 +351,9 @@ def _text_admit(
         def measure(call: Call, outcome: Outcome) -> int | None:
             if outcome.unsent or outcome.turned_away:
                 return 0
+            strict = isinstance(rate, TextRates) and rate.reserve_max_output
+            if strict and outcome.implausible and outcome.claimed is not None:
+                outcome = outcome.claimed  # Checked below against what the model can do.
             if outcome.usage_unverified or (call.stream and not outcome.usage_final):
                 return None
             usage = outcome.usage
@@ -362,6 +365,11 @@ def _text_admit(
                 return None
             total = usage.get("total_tokens", prompt + completion)
             if type(total) is not int or total != prompt + completion:
+                return None
+            if strict and not strict_holds.possible(
+                call.provider, call.upstream_model, prompt, completion,
+                (rate.max_output_tokens or call.requested_output_tokens or 0) * (call.choices or 1),
+            ):
                 return None
             if isinstance(rate, MessagesRates):
                 return rate.settle(

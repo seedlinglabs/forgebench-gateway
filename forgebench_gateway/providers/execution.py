@@ -152,7 +152,7 @@ class Call:
             limit if type(limit) is int and limit > 0 else None,
             requested,
             *plausible.ceilings(BODY_LENGTH.get(), requested, upstream),
-            input_ceiling=strict_holds.input_ceiling(BODY_LENGTH.get(), upstream, images=bound.images > 0),
+            input_ceiling=strict_holds.input_ceiling(BODY_LENGTH.get(), upstream, path=path, images=bound.images),
             choices=_choices(upstream), searches=web_search.most(path, upstream),
         )
 
@@ -224,6 +224,7 @@ class Outcome:
     implausible: bool = False
     # The provider was too busy to start, so it bills nothing.
     turned_away: bool = False
+    claimed: Outcome | None = None  # What an implausible outcome said before the check.
     # Web searches that the provider charges for. None if it doesn't tell.
     searches: int | None = None
 

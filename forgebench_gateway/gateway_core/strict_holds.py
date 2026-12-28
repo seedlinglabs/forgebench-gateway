@@ -11,10 +11,13 @@ output formats. Only a margin covers those.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
+
+from .results import PATH_MESSAGES, PATH_RESPONSES
 
 # Anthropic documents up to 804 tokens for tools and 974 for its text editor. OpenAI and Google
 # publish no number. Their reported counts stay far below this.
@@ -24,11 +27,15 @@ _MARGIN, _TYPED_TOOL, _TOOLSET = 1280, 1024, 8192
 _CLIENT_TOOLS = ("bash_", "text_editor_", "memory_", "computer_", "browser_")
 _BEYOND_MESSAGES = ("mcp_servers", "container", "fallbacks", "compaction")
 _PLAIN_TIERS = (None, "auto", "default", "standard_only", "flex")
-_IMAGE_KEYS = ("data", "url", "image_url", "file_data")
+_RESULTS = ("function_call_output", "custom_tool_call_output")
+_IMAGE_URL = re.compile(r"data:image/[a-z+.-]{1,20};base64,", re.IGNORECASE)
+_BASE64 = re.compile(r"[A-Za-z0-9+/]*={0,2}")
+# More than the context window of any model.
+_LARGEST_WINDOW = 1 << 21
 
 
 @lru_cache(maxsize=1)
-def _longest() -> Mapping[str, Mapping[str, int]]:
+def _longest() -> Mapping[str, Mapping[str, list]]:
     # From LiteLLM 1.115.1 and Anthropic's models overview.
     path = Path(__file__).resolve().parent.parent / "routing/max_output_tokens.json"
     return json.loads(path.read_text("utf-8"))
@@ -36,8 +43,20 @@ def _longest() -> Mapping[str, Mapping[str, int]]:
 
 def longest_reply(family: str, model: str) -> int | None:
     """The model's own output limit, if it is known. Azure's names say nothing about the model."""
+    return _known(family, model)[0]
+
+
+def _known(family: str, model: str) -> list:
     family = "gemini" if family in ("vertex", "vertex_express") else family
-    return _longest().get(family, {}).get(model)
+    return _longest().get(family, {}).get(model) or [None, None]
+
+
+def possible(family: str, model: str, prompt: int, completion: int, longest: int | None) -> bool:
+    """Whether one reply of this model can use that much, even if our ceiling was wrong."""
+    window = _known(family, model)[1] or _LARGEST_WINDOW
+    if family == "anthropic":
+        window = max(window, 1_000_000)
+    return prompt <= window and completion <= (longest or _LARGEST_WINDOW)
 
 
 def _typed_tools(body: Mapping[str, Any]) -> list[str]:
@@ -67,31 +86,57 @@ def beyond_tokens(body: Mapping[str, Any], *, messages: bool) -> bool:
     )
 
 
-def _image_bytes(value: Any) -> int:
-    """The length of inline media, which its providers don't count as text."""
-    size, stack = 0, [value]
-    while stack:
-        node = stack.pop()
-        if isinstance(node, dict):
-            for key, child in node.items():
-                if isinstance(child, (dict, list)):
-                    stack.append(child)
-                elif isinstance(child, str) and key in _IMAGE_KEYS and (
-                    child[:11].lower() == "data:image/"
-                    or key == "data" and str(node.get("media_type") or node.get("mimeType")).startswith("image/")
-                ):
-                    size += len(child)
-        elif isinstance(node, list):
-            stack.extend(child for child in node if isinstance(child, (dict, list)))
-    return size
+def _encoded(url: Any) -> int:
+    """The length of the base64 data in a data URL of an image. The rest of the URL counts as text."""
+    if not isinstance(url, str) or (start := _IMAGE_URL.match(url)) is None or _BASE64.fullmatch(url, start.end()) is None:
+        return 0
+    return len(url) - start.end()
 
 
-def input_ceiling(length: int | None, body: Mapping[str, Any] | None, *, images: bool) -> int:
-    """No fewer than the input tokens of a request with a body of ``length`` bytes, apart from its images."""
+def picture_bytes(path: str, body: Mapping[str, Any]) -> list[int]:
+    """The encoded length of each image that the provider reads as an image and bills by its size.
+
+    Only an image part in the content of a message or of a tool's result is one. The same
+    text anywhere else, for example in a tool's schema, arguments or an output format, is
+    billed as text, whatever it looks like.
+    """
+    found: list[int] = []
+    if path == PATH_RESPONSES:
+        for item in _objects(body.get("input")):
+            kind = item.get("type", "message")
+            field = "content" if kind == "message" else "output" if kind in _RESULTS else None
+            for part in _objects(item.get(field)) if field else ():
+                if part.get("type") == "input_image":
+                    found.append(_encoded(part.get("image_url")))
+        return found
+    for message in _objects(body.get("messages")):
+        for part in _objects(message.get("content")):
+            if path != PATH_MESSAGES:
+                if part.get("type") == "image_url":
+                    image = part.get("image_url")
+                    found.append(_encoded(image.get("url") if isinstance(image, dict) else image))
+                continue
+            parts = _objects(part.get("content")) if part.get("type") == "tool_result" else (part,)
+            for block in parts:
+                source = block.get("source") if block.get("type") == "image" else None
+                if isinstance(source, dict) and source.get("type") == "base64" and isinstance(data := source.get("data"), str):
+                    found.append(len(data) if _BASE64.fullmatch(data) else 0)
+    return found
+
+
+def _objects(value: Any) -> list[dict]:
+    return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
+
+
+def input_ceiling(length: int | None, body: Mapping[str, Any] | None, *, path: str = "", images: int = 0) -> int:
+    """No fewer than the input tokens of a request with a body of ``length`` bytes, apart from its images.
+
+    ``images`` is how many of them the price covers. If more look like images, all of them count as text.
+    """
     if length is None:
         length = len(json.dumps(body, ensure_ascii=False, default=str).encode("utf-8", "surrogatepass"))
-    if images and body is not None:
-        length = max(0, length - _image_bytes(body))
+    if images and body is not None and len(encoded := picture_bytes(path, body)) <= images:
+        length = max(0, length - sum(encoded))
     typed = _typed_tools(body) if body is not None else ()
     return (
         length + _MARGIN + sum(_TOOLSET if "toolset" in kind else _TYPED_TOOL for kind in typed)
