@@ -304,6 +304,8 @@ class Case:
                 entry["text"] = {"input_per_token": 15, "output_per_token": 60}
                 if self.chance(.2):
                     entry["text"]["reserve_max_output"] = self.chance(.5)
+                if self.chance(.2):
+                    entry["text"]["max_output_tokens"] = rng.choice((1, 128000, 2**53 - 1, 2**53, 0, -1, None, True, 1.0, "9"))
                 if self.chance(.3):
                     entry["embeddings_input_per_token"] = rng.randint(0, 9)
                 if family == "openai" and self.chance(.2):
@@ -780,7 +782,7 @@ class Recorder:
         quotes = self.last("LocalEstimates.configure")[1]
         return {
             "store": store, "clients": caps(clients), "teams": caps(teams), "members": members, "self_usage": visible,
-            "text": [[*k, p.input_per_token, p.output_per_token, p.reserve_max_output] for k, p in sorted(text.items())],
+            "text": [[*k, p.input_per_token, p.output_per_token, p.reserve_max_output, p.max_output_tokens] for k, p in sorted(text.items())],
             "embeddings": [[*k, p] for k, p in sorted(embeddings.items())],
             "speech": [[*k, p] for k, p in sorted(options["speech_prices"].items())],
             "header": kwargs.get("_response_cost_units_per_usd"),

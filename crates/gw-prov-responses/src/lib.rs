@@ -24,6 +24,7 @@ mod request;
 mod rules;
 mod size;
 mod stream;
+mod tools;
 
 pub use request::Responses;
 

@@ -346,6 +346,14 @@ fn python_agrees() {
     for (kind, n) in &kinds {
         println!("{n:7} {kind}");
     }
+    let mut differences = BTreeMap::<String, usize>::new();
+    for (what, _) in &found {
+        let start: String = what.chars().take(110).collect();
+        *differences.entry(start.replace('\n', " ")).or_default() += 1;
+    }
+    for (what, n) in &differences {
+        println!("{n:7} DIFFERENT {what}");
+    }
     for (what, line) in found.iter().take(8) {
         let case = JsonText::client(line.clone().into()).unwrap().value();
         let chunks = case.get("reply").and_then(|r| r.get("chunks")).and_then(Value::as_array);

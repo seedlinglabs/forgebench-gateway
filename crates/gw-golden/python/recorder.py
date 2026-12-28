@@ -305,6 +305,8 @@ class Recorder:
         host.money.attempts = []
         response = await asyncio.wait_for(_request(host.app, case, headers), 5)
         charges = host.charges() if case.accounting == "policy" else [(None, None)] * len(host.money.attempts)
+        if not charges:  # Calls that the provider doesn't charge for leave no row.
+            charges = [(None, None)] * len(host.money.attempts)
         if len(charges) != len(host.money.attempts):
             raise RuntimeError(f"{case.id}: {len(charges)} ledger rows for {len(host.money.attempts)} attempts")
         attempts = [

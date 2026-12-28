@@ -35,8 +35,14 @@ pub(crate) struct Reader {
     pub encrypted: Option<Encrypted>,
 }
 
-/// A 2xx reply that Python reports like any provider error.
+/// A 2xx reply that can't be passed on. The provider may charge for it, so nobody should repeat
+/// the request.
 fn bad<T>(message: &str) -> Result<T, GatewayError> {
+    Err(GatewayError::reply_rejected(message))
+}
+
+/// Counting tokens is free, so clients may repeat it.
+fn free<T>(message: &str) -> Result<T, GatewayError> {
     Err(GatewayError::provider(502, message))
 }
 
@@ -52,14 +58,14 @@ impl Reader {
 
     fn input_tokens(&self, head: &ReplyHead, body: Bytes) -> Result<BufferedReply, GatewayError> {
         let Ok(raw) = JsonText::client(body) else {
-            return bad("Invalid OpenAI input token count JSON");
+            return free("Invalid OpenAI input token count JSON");
         };
         let data = raw.value();
         if !json::exactly(&data, &["object", "input_tokens"])
             || text(&data, "object") != Some("response.input_tokens")
             || !data.get("input_tokens").is_some_and(json::is_count)
         {
-            return bad("Invalid OpenAI input token count");
+            return free("Invalid OpenAI input token count");
         }
         Ok(self.done(head, raw.bytes().clone(), &data))
     }
@@ -104,7 +110,7 @@ impl Reader {
     }
 
     fn plain(&mut self, head: &ReplyHead, body: &Bytes) -> Result<BufferedReply, GatewayError> {
-        let invalid = || GatewayError::provider(502, "Invalid OpenAI Responses JSON");
+        let invalid = || GatewayError::reply_rejected("Invalid OpenAI Responses JSON");
         let source = utf8(body, invalid())?;
         let (mut data, flags) = tree(source).ok_or_else(invalid)?;
         // Python fails to look up such a type while it settles. Azure's own check comes first.

@@ -249,12 +249,11 @@ class Store:
         self.actual = actual
 
 
+LOOP = asyncio.new_event_loop()  # Settlement asks for a running loop.
+
+
 def run(coroutine):
-    try:
-        coroutine.send(None)
-    except StopIteration as done:
-        return done.value
-    raise AssertionError("A store call suspended")
+    return LOOP.run_until_complete(coroutine)
 
 
 def admission(admit, store, call, outcome):
@@ -276,6 +275,7 @@ def make_rates(kind, values):
     return {
         "flat": lambda: text_pricing.TextRates(a, e),
         "reserve": lambda: text_pricing.TextRates(a, e, reserve_max_output=True),
+        "capped": lambda: text_pricing.TextRates(a, e, reserve_max_output=True, max_output_tokens=1000),
         "messages": lambda: text_pricing.MessagesRates(a, b, c, d, e),
         "chat": lambda: text_pricing.OpenAIChatRates(a, b, e),
         "responses": lambda: text_pricing.OpenAIResponsesRates(a, b, e),
@@ -293,7 +293,7 @@ def text_case(kind, values, call, bound, outcome, *, priced=True):
     provider, model = call["provider"], "model"
     prices = {(provider, model): rates} if priced else {}
     store = Store()
-    if kind in ("flat", "reserve"):
+    if kind in ("flat", "reserve", "capped"):
         admit = budget_policy.priced_hooks({"client": store}, prices, {}, lambda _: "id")[0]
     else:
         admit = text_pricing.scoped_text_budget_admit({"client": store}, prices, lambda _: "id")
@@ -369,7 +369,7 @@ def usage_of(r):
 
 def text(r, count):
     home = {
-        "flat": None, "reserve": None, "messages": (["/v1/messages"], "anthropic"),
+        "flat": None, "reserve": None, "capped": None, "messages": (["/v1/messages"], "anthropic"),
         "chat": (["/v1/chat/completions"], "openai"),
         "responses": (["/v1/responses", "/v1/responses/compact"], "openai"),
     }
@@ -409,7 +409,7 @@ def text(r, count):
         if r.random() < 0.05:
             paths, provider = [*TEXT_PATHS, "/v1/embeddings"], r.choice(["openai", "anthropic", "azure"])
         path = r.choice(paths)
-        if kind in ("flat", "reserve") and path == "/v1/embeddings":
+        if kind in ("flat", "reserve", "capped") and path == "/v1/embeddings":
             path = "/v1/messages/count_tokens"  # The policy sends embeddings to the other hook.
         usage, messages, responses = usage_of(r)
         size = r.choice([10, 10**6, 1 << 50, MASK])

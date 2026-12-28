@@ -342,6 +342,10 @@ impl Money {
     fn charge(&mut self, case: &Json, ours: Charge) {
         match (case["charge"].as_str(), ours) {
             (None, Charge::Pending) => self.pending += 1,
+            // Python leaves a charge that its stores can't hold for the operator.
+            (None, Charge::Exact(Units(amount))) if amount >= 1 << 53 => {
+                self.too_large_to_charge += 1;
+            }
             (Some(text), Charge::Exact(Units(amount))) => {
                 assert_eq!(text, amount.to_string(), "{case}");
                 self.charged += 1;
@@ -386,11 +390,18 @@ fn text_prices() {
         };
         let kind = case["kind"].as_str().unwrap();
         let price = match kind {
-            "flat" | "reserve" => TextPrice::Flat(TextRates {
-                input_per_token: normal,
-                output_per_token: output,
-                reserve_max_output: kind == "reserve",
-            }),
+            "flat" | "reserve" | "capped" => {
+                let rates = TextRates {
+                    input_per_token: normal,
+                    output_per_token: output,
+                    reserve_max_output: kind != "flat",
+                };
+                if kind == "capped" {
+                    TextPrice::Capped(rates, 1000)
+                } else {
+                    TextPrice::Flat(rates)
+                }
+            }
             "messages" => TextPrice::Messages(MessagesRates {
                 normal,
                 read,

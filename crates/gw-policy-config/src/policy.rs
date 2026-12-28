@@ -412,12 +412,16 @@ fn prices(data: &Data) -> Result<Prices, ConfigError> {
 fn text_price(rate: &Json) -> Result<TextPrice, ConfigError> {
     let rate = rate.as_object().unwrap_or_default();
     let get = |name: &str| json::member(rate, name);
-    let known = json::only(rate, &["input_per_token", "output_per_token", "reserve_max_output"]);
+    let known = json::only(
+        rate,
+        &["input_per_token", "output_per_token", "reserve_max_output", "max_output_tokens"],
+    );
     let (Some(input), Some(output), true) =
         (get("input_per_token"), get("output_per_token"), known)
     else {
         return refuse(
-            "Expected input_per_token, output_per_token and optional reserve_max_output",
+            "Expected input_per_token, output_per_token and optional reserve_max_output or \
+             max_output_tokens",
         );
     };
     if !is_nonnegative(input) || !is_nonnegative(output) {
@@ -427,11 +431,23 @@ fn text_price(rate: &Json) -> Result<TextPrice, ConfigError> {
     else {
         return refuse("Expected a boolean for reserve_max_output");
     };
+    let max_output_tokens = match get("max_output_tokens") {
+        None | Some(Json::Null) => None,
+        Some(longest) if is_positive(longest) => {
+            let longest = to_u64(longest, "max_output_tokens").ok().filter(|n| *n < 1 << 53);
+            if longest.is_none() {
+                return refuse("Expected a positive integer for max_output_tokens");
+            }
+            longest
+        }
+        Some(_) => return refuse("Expected a positive integer for max_output_tokens"),
+    };
     let field = "model_prices";
     Ok(TextPrice {
         input: to_units(input, field)?,
         output: to_units(output, field)?,
         reserve_max_output,
+        max_output_tokens,
     })
 }
 

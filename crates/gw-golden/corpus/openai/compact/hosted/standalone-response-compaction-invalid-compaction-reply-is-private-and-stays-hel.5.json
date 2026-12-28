@@ -1,6 +1,6 @@
 {
   "id": "openai/compact/hosted/standalone-response-compaction-invalid-compaction-reply-is-private-and-stays-hel.5",
-  "python": "2a92e11563d11b9b06efae61feec25b6f2d7952135634e6a6e00c29a9b7154d8",
+  "python": "6aa28ef91805aab2702f2daafeb355204c298013b604ac72f16c33793a438433",
   "now": 1797336000,
   "env": {
     "FORGEBENCH_GATEWAY_MODELS": "{\"public-alias\": \"openai/gpt-4o-mini\"}",
@@ -16,7 +16,7 @@
     "model_prices": {
       "openai": {
         "gpt-4o-mini": {
-          "text": {"input_per_token": 3, "output_per_token": 15},
+          "text": {"input_per_token": 3, "output_per_token": 15, "reserve_max_output": false},
           "embeddings_input_per_token": 2,
           "speech_per_character": 7
         }
@@ -64,9 +64,9 @@
   "response": {
     "status": 502,
     "headers": [
+      ["x-should-retry", "false"],
       ["content-type", "application/json"],
-      ["x-request-id", "<gen:0:hex32>"],
-      ["x-should-retry", "false"]
+      ["x-request-id", "<gen:0:hex32>"]
     ],
     "body": "{\"error\":{\"message\":\"Invalid OpenAI compaction response\"}}"
   },

@@ -1,6 +1,6 @@
 //! Compares this crate with the Python gateway on generated environments and policies.
 //!
-//! Needs Python with the gateway's dependencies, as in the build image, and ../../../wt-rc5. Set GW_CASES and GW_SEED
+//! Needs Python with the gateway's dependencies, as in the build image, and ../../../wt-rc5-apps. Set GW_CASES and GW_SEED
 //! to change the sample, or GW_SKIP_DIFFERENTIAL=1 on a machine without Python.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 
@@ -15,7 +15,7 @@ const MARK: &str = "zq";
 
 /// The Python gateway to compare with. GW_REFERENCE names another checkout.
 fn reference() -> std::ffi::OsString {
-    let default = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../wt-rc5");
+    let default = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../wt-rc5-apps");
     std::env::var_os("GW_REFERENCE").unwrap_or_else(|| default.into())
 }
 
@@ -284,7 +284,14 @@ fn budget(budget: &BudgetConfig) -> Value {
         .text_prices
         .iter()
         .map(|((provider, model), p)| {
-            json!([provider, model, big(p.input), big(p.output), p.reserve_max_output])
+            json!([
+                provider,
+                model,
+                big(p.input),
+                big(p.output),
+                p.reserve_max_output,
+                p.max_output_tokens
+            ])
         })
         .collect();
     json!({

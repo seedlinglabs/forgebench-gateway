@@ -6,7 +6,7 @@ use gw_golden::{
     Case, Observed, Options, Proof, Reply, Rulings, load_all, replay, scan, source, split,
 };
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::LazyLock;
 
 fn root() -> PathBuf {

@@ -15,7 +15,7 @@ pub(crate) const INVALID: &str = "Invalid OpenAI Responses stream event";
 const AZURE_INVALID: &str = "Invalid Azure Responses stream event";
 
 fn error(message: &str) -> GatewayError {
-    GatewayError::provider(502, message)
+    GatewayError::reply_rejected(message)
 }
 
 pub(crate) fn is_terminal(kind: &str) -> bool {

@@ -8,6 +8,7 @@ use crate::printable::is_printable;
 use crate::reply::{Kind, Reader};
 use crate::rules;
 use crate::size::{self, Sized, View};
+use crate::tools;
 use bytes::Bytes;
 use gw_types::{
     ApiRequest, AuthStyle, Body, Destination, Family, GatewayError, JsonText, Operation, Outbound,
@@ -133,11 +134,17 @@ impl Responses {
                     view: View::Replay,
                     changed,
                     stateless: false,
+                    rewritten: false,
                     body,
                 },
             );
         }
-        let changed = if openai { rules::replay_output(&mut body, false)? } else { Vec::new() };
+        let mut changed = Vec::new();
+        let mut rewritten = false;
+        if openai {
+            rewritten = tools::drop_client_metadata(&mut body)?;
+            changed = rules::replay_output(&mut body, false)?;
+        }
         rules::request(&body, openai, openai && target.destination == Destination::Fixed)?;
         let url = match (self.family, &target.destination) {
             (OPENAI, _) => OPENAI_URL.into(),
@@ -152,7 +159,7 @@ impl Responses {
         };
         let reasoning = rules::reasoning_payloads(body.get("input")).next().is_some();
         let view = if reasoning { View::Replay } else { View::Prompt };
-        self.finish(req, target, Plan { url, view, changed, stateless: true, body })
+        self.finish(req, target, Plan { url, view, changed, stateless: true, rewritten, body })
     }
 
     fn azure(&self, req: &ApiRequest, target: &Target) -> Result<Prepared, GatewayError> {
@@ -167,7 +174,11 @@ impl Responses {
         }
         rules::azure(&body)?;
         rules::request(&body, false, false)?;
-        self.finish(req, target, Plan { url, view: View::Replay, changed, stateless: true, body })
+        self.finish(
+            req,
+            target,
+            Plan { url, view: View::Replay, changed, stateless: true, rewritten: false, body },
+        )
     }
 
     fn customer(&self, req: &ApiRequest, target: &Target) -> Result<Prepared, GatewayError> {
@@ -184,6 +195,7 @@ impl Responses {
                 view: View::Slots,
                 changed: Vec::new(),
                 stateless: true,
+                rewritten: false,
                 body,
             },
         )
@@ -200,6 +212,7 @@ impl Responses {
                 view: View::Slots,
                 changed: Vec::new(),
                 stateless: false,
+                rewritten: false,
                 body,
             },
         )
@@ -222,6 +235,7 @@ impl Responses {
                 view: if replay { View::Replay } else { View::Slots },
                 changed,
                 stateless: false,
+                rewritten: false,
                 body,
             },
         )
@@ -240,7 +254,8 @@ impl Responses {
             opaque = rules::reasoning_text(input);
         }
         let stream = plan.body.get("stream") == Some(&Value::Bool(true));
-        let call = size::call(
+        let sized = tools::sized(&plan.body);
+        let mut call = size::call(
             Sized {
                 op: self.op,
                 alias: req.alias.clone(),
@@ -250,8 +265,9 @@ impl Responses {
                 view: plan.view,
                 opaque: &opaque,
             },
-            &plan.body,
+            sized.as_ref().unwrap_or(&plan.body),
         )?;
+        call.bound.unbounded |= tools::hosted(&plan.body);
         let accept = if stream { "text/event-stream" } else { "application/json" };
         let body = splice(&req.text, target, &plan)
             .ok_or_else(|| GatewayError::unsupported("Invalid OpenAI Responses JSON"))?;
@@ -294,6 +310,8 @@ struct Plan {
     changed: Vec<usize>,
     /// Send `store: false` even if the client left it out.
     stateless: bool,
+    /// A member was taken out, so the whole body is written anew.
+    rewritten: bool,
     /// The client's body with cleaned input.
     body: Value,
 }
@@ -310,6 +328,14 @@ fn encrypted(input: Option<&Value>) -> Option<Encrypted> {
 
 /// The client's bytes with the model, the cleaned items and `store` replaced.
 fn splice(raw: &JsonText, target: &Target, plan: &Plan) -> Option<Splice> {
+    if plan.rewritten {
+        let mut body = plan.body.clone();
+        body.set("model", (&*target.model).into());
+        if plan.stateless {
+            body.set("store", Value::Bool(false));
+        }
+        return Some(Splice::new(encode(&body)?.into()));
+    }
     let bytes = raw.bytes();
     let mut out = Splice::new(bytes.clone());
     out.replace(raw.member("model")?, quoted(&target.model).into());

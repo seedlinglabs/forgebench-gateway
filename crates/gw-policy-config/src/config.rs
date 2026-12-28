@@ -322,8 +322,11 @@ pub struct Caps {
 pub struct TextPrice {
     pub input: Units,
     pub output: Units,
-    /// Reserve the model's largest reply if the client sets no limit.
+    /// Reserve the client's whole output limit instead of an estimate.
     pub reserve_max_output: bool,
+    /// The longest reply the model can give. It stands in for a limit that a Responses client
+    /// leaves out.
+    pub max_output_tokens: Option<u64>,
 }
 
 /// Tool rules and bridges, by alias.

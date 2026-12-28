@@ -1043,8 +1043,50 @@ def hosted():
         yield hosted_case(item)
 
 
+# --- coding agents --------------------------------------------------------------------------------
+_CODEX_FUNCTION = {"type": "function", "name": "wait", "description": "Wait", "parameters": SCHEMA, "strict": False}
+_CODEX_CUSTOM = {"type": "custom", "name": "exec", "description": "Run", "format": {"type": "grammar", "syntax": "lark", "definition": "start: /.+/"}}
+_CODEX_SPACE = {"type": "namespace", "name": "functions", "description": "Tools", "tools": [_CODEX_FUNCTION, _CODEX_CUSTOM]}
+_CODEX_SEARCH = {"type": "web_search", "external_web_access": True}
+_CODEX_MCP = {"type": "mcp", "server_label": "m", "server_url": "https://mcp.golden.example"}
+
+
+def _added(*tools):
+    return {"type": "additional_tools", "role": "developer", "id": "at_1", "tools": list(tools)}
+
+
+def _codex_turn(*items):
+    return {"input": [{"type": "message", "id": "msg_1", "role": "user", "content": [{"type": "input_text", "text": "Hi"}]}, *items]}
+
+
+CODEX = {
+    "namespace": {"tools": [_CODEX_SPACE]}, "custom": {"tools": [_CODEX_CUSTOM]},
+    "namespace-bad-name": {"tools": [{**_CODEX_SPACE, "name": "a b"}]}, "namespace-empty": {"tools": [{**_CODEX_SPACE, "tools": []}]},
+    "namespace-mcp": {"tools": [{**_CODEX_SPACE, "tools": [_CODEX_MCP]}]}, "namespace-search": {"tools": [{**_CODEX_SPACE, "tools": [_CODEX_SEARCH]}]},
+    "custom-extra": {"tools": [{**_CODEX_CUSTOM, "server_url": "https://mcp.golden.example"}]}, "search-extra": {"tools": [{**_CODEX_SEARCH, "golden_unknown": 1}]},
+    "metadata": {"client_metadata": {"session": "s1"}}, "metadata-null": {"client_metadata": None}, "metadata-number": {"client_metadata": {"session": 1}},
+    "added-tools": _codex_turn(_added(_CODEX_SPACE)), "added-mcp": _codex_turn(_added(_CODEX_MCP)), "added-search": _codex_turn(_added(_CODEX_SEARCH)),
+    "custom-round": _codex_turn({"type": "custom_tool_call", "id": "ctc_1", "status": "completed", "call_id": "call_1", "name": "exec", "input": "ls", "namespace": "functions"},
+                                {"type": "custom_tool_call_output", "id": "ctco_1", "call_id": "call_1", "output": "a.txt"}),
+    "function-round": _codex_turn({"type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "wait", "arguments": "{}", "namespace": "functions"},
+                                  {"type": "function_call_output", "id": "fco_1", "call_id": "call_1", "output": [{"type": "input_text", "text": "done"}]}),
+    "search-round": _codex_turn({"type": "web_search_call", "id": "ws_1", "status": "completed", "action": {"type": "search", "query": "rust"}}),
+}
+
+
+def clients():
+    route = ROUTES["openai", RESPONSES]
+    for name, body in CODEX.items():
+        yield route.case(f"codex/{name}", {**route.body, **body})
+        if name in ("namespace", "added-tools", "custom-round"):
+            yield route.case(f"codex/{name}-stream", {**route.body, **body, "stream": True})
+    other = ROUTES["azure", RESPONSES]
+    for name in ("namespace", "metadata", "custom-round"):  # Only OpenAI itself takes these.
+        yield other.case(f"codex/{name}", {**other.body, **CODEX[name]})
+
+
 STAGES = {
-    "minimal": minimal, "fields": fields, "history": history, "pairs": pairs, "replies": replies, "endings": endings, "models": models, "refusals": refusals, "bridges": bridges, "policies": policies, "hosted": hosted,
+    "minimal": minimal, "fields": fields, "history": history, "pairs": pairs, "replies": replies, "endings": endings, "models": models, "refusals": refusals, "bridges": bridges, "policies": policies, "hosted": hosted, "clients": clients,
 }
 
 

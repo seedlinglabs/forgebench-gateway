@@ -4,7 +4,7 @@
 mod common;
 
 use common::{End, run};
-use gw_golden::case::{self, Accounting, Sensitive};
+use gw_golden::case::{self, Accounting};
 use gw_golden::{Attempt, Case, Observed, Options, Reply, Rulings, load_all, replay};
 use gw_prov_responses::{PAIRS, Responses};
 use gw_types::{
@@ -75,6 +75,8 @@ fn elsewhere(case: &Case) -> bool {
         "Provide one positive output limit",
         "Gateway budget exceeded",
         "Text pricing unavailable",
+        "unavailable with a budget",
+        "A budget covers",
     ];
     case.provider.is_empty()
         && (body.contains("\"detail\":") || admission.iter().any(|text| body.contains(text)))
@@ -259,23 +261,13 @@ fn recorded_cases() {
         }
         reads
     });
-    // A bad event shares its chunk with a good one, and Python drops the good one. Cut anywhere
-    // else, Python hands it over, and so does this crate at every cut.
-    let cut = [
-        "openai_compatible_responses/responses/stream/bad-utf8",
-        "openai_compatible_responses/responses/hosted/customer-responses-stream-rejects-ambiguous-or-non-text-events.11",
-    ];
-    let dependent: Vec<&Case> = cases.iter().filter(|case| cut.contains(&&*case.id)).collect();
-    assert!(dependent.iter().all(|case| case.split_sensitive != Sensitive::No));
-    let dependent = dependent.len();
-    cases.retain(|case| !cut.contains(&&*case.id));
     let unscripted = cases.iter().filter(|case| unscripted(case)).count();
     println!("{unscripted} recorded without a provider reply: only their call is compared");
     for case in &mut cases {
         // The pipeline makes this header from the settled amount.
         case.response.headers.retain(|(name, _)| name != "x-litellm-response-cost");
     }
-    println!("ruled: {ruled:?}, depends on the cut: {dependent}");
+    println!("ruled: {ruled:?}");
     let report = replay(&cases, &mut subject, &Rulings::default(), &Options::default());
     println!("{total} recorded, refused outside the translator: {skipped:?}\n{}", report.text(4));
     assert!(report.passed());

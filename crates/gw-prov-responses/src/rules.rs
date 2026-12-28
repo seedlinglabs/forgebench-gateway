@@ -5,6 +5,7 @@ use crate::json::{
     absent_or, absent_or_empty, absent_or_false, absent_or_text, exactly, nonblank, only, text,
     truthy,
 };
+use crate::tools;
 use gw_types::{GatewayError, Value};
 
 pub(crate) const UNSUPPORTED: &str = "Unsupported OpenAI Responses request";
@@ -55,7 +56,7 @@ pub(crate) fn has_item_id(value: Option<&Value>, prefix: &str) -> bool {
 }
 
 /// A function result as a list of plain texts.
-fn text_output_parts(value: Option<&Value>) -> bool {
+pub(crate) fn text_output_parts(value: Option<&Value>) -> bool {
     value.and_then(Value::as_array).is_some_and(|parts| {
         !parts.is_empty()
             && parts.iter().all(|part| {
@@ -81,6 +82,9 @@ fn sent_fields(value: &mut Value, plain_text: bool) {
 /// Reduce one output item that an SDK sends back to its stateless input form. False if the item
 /// is something else and stays for the validator.
 fn replay_item(item: &mut Value, plain: bool) -> Result<bool, GatewayError> {
+    if !plain && tools::drop_client_id(item) {
+        return Ok(true);
+    }
     let (prefix, reasoning) = match kind(item) {
         Some("message") if text(item, "role") == Some("assistant") => ("msg_", false),
         Some("function_call") => ("fc_", false),
@@ -177,6 +181,9 @@ fn assistant_refusal(item: &Value, part: &Value) -> bool {
 }
 
 fn text_item(item: &Value, output_parts: bool) -> bool {
+    if output_parts && let Some(valid) = tools::openai_item(item) {
+        return valid;
+    }
     if item.as_object().is_none() || item.get("id").is_some() {
         return false;
     }
@@ -234,7 +241,10 @@ fn allowed_tools(choice: &Value, tools: &[Value]) -> bool {
                     exactly(tool, &["type", "name"])
                         && kind(tool) == Some("function")
                         && nonblank(tool.get("name")).is_some_and(|name| {
-                            tools.iter().any(|declared| text(declared, "name") == Some(name))
+                            tools.iter().any(|declared| {
+                                kind(declared) == Some("function")
+                                    && text(declared, "name") == Some(name)
+                            })
                         })
                 })
         })
@@ -260,7 +270,9 @@ pub(crate) fn options(body: &Value, openai: bool) -> Result<(), GatewayError> {
         && absent_or_false(body, "background")
         && absent_or(body, "service_tier", "default")
         && tools.is_some_and(|tools| {
-            tools.iter().all(|tool| kind(tool) == Some("function"))
+            tools
+                .iter()
+                .all(|tool| kind(tool) == Some("function") || openai && tools::openai_tool(tool))
                 && body.get("tool_choice").is_none_or(|choice| {
                     matches!(choice.as_str(), Some("auto" | "none" | "required"))
                         || kind(choice) == Some("function")

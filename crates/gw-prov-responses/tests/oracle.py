@@ -71,6 +71,44 @@ def tool_round(sdk=False):
     return items if chance(.9) else items[:1]
 
 
+def client_tool():
+    if chance(.5):
+        return {"type": "function", "name": pick(("wait", "look", "a b")), "description": text(), "parameters": {"type": "object"}, "strict": pick((False, True, None))}
+    tool = {"type": "custom", "name": "exec", "description": text()}
+    if chance(.6):
+        tool["format"] = pick(({"type": "text"}, {"type": "grammar", "syntax": "lark", "definition": "start: /.+/"}))
+    return tool
+
+
+def openai_tool():
+    p = R()
+    if p < .5:
+        return {"type": "namespace", "name": "functions", "description": text(), "tools": [client_tool() for _ in range(pick((1, 2)))]}
+    if p < .6:
+        return {"type": pick(("web_search", "web_search", "file_search")), "external_web_access": True}
+    return client_tool()
+
+
+def codex_items():
+    """What Codex adds to a conversation. Its items have IDs of their own."""
+    space = {"namespace": "functions"} if chance(.6) else {}
+    p = R()
+    if p < .25:
+        return [{"type": "additional_tools", "role": "developer", "id": item_id("at_"), "tools": [openai_tool() for _ in range(pick((1, 2)))]}]
+    if p < .5:
+        return [{**message(), "type": "message", "id": item_id("msg_")}]
+    if p < .6:
+        return [{"type": "web_search_call", "id": item_id("ws_"), "status": "completed", "action": {"type": "search", "query": text()}}]
+    result = text() if chance(.5) else [{"type": "input_text", "text": text()}]
+    if p < .7:
+        return [{"type": "function_call", "id": item_id("fc_"), "call_id": "c", "name": "wait", "arguments": "{}", **space},
+                {"type": "function_call_output", "id": item_id("fco_"), "call_id": "c", "output": result}]
+    call = {"type": "custom_tool_call", "id": item_id("ctc_"), "call_id": "c", "name": "exec", "input": text(), **space}
+    if chance(.3):
+        call["status"] = "completed"
+    return [call, {"type": "custom_tool_call_output", "id": item_id("ctco_"), "call_id": "c", "output": result}]
+
+
 def reasoning():
     item = {"type": "reasoning", "id": item_id("rs_"), "summary": [], "encrypted_content": pick(SEALED)}
     if chance(.4):
@@ -112,7 +150,9 @@ def conversation(family):
     items = []
     for _ in range(pick((1, 1, 2, 3, 6))):
         p = R()
-        if p < .55:
+        if family == "openai" and chance(.3):
+            items += codex_items()
+        elif p < .55:
             items.append(message())
         elif p < .7:
             items.append(message(sdk=True))
@@ -129,7 +169,7 @@ def tools():
     tool = {"type": "function", "name": "look", "description": "Looks things up", "parameters": {"type": "object", "properties": {"q": {"type": "string"}}}}
     if chance(.3):
         tool["strict"] = pick((True, False, None))
-    return [tool] + ([{"type": "function", "name": "look_up"}] if chance(.3) else [])
+    return [tool] + ([{"type": "function", "name": "look_up"}] if chance(.3) else []) + ([openai_tool()] if chance(.3) else [])
 
 
 OPTIONS = {
@@ -142,6 +182,7 @@ OPTIONS = {
     "include": lambda: pick(([], ["reasoning.encrypted_content"])), "user": lambda: "someone", "service_tier": lambda: pick(("default", "default", "flex")),
     "safety_identifier": lambda: "id", "background": lambda: pick((False, True)), "max_tool_calls": lambda: 3,
     "stream_options": lambda: {"include_obfuscation": False}, "top_logprobs": lambda: 2, "prompt_cache_key": lambda: pick(("k", "k", None)),
+    "client_metadata": lambda: pick(({"session": "s"}, {"session": "s"}, None, {}, {"a": 1}, "a")),
     "metadata": lambda: {"a": "b"}, "previous_response_id": lambda: "resp_1", "n": lambda: 2,
 }
 COMMON = ["instructions", "max_output_tokens", "temperature", "top_p", "tools", "tool_choice", "text", "reasoning", "parallel_tool_calls", "prompt_cache_key"]
@@ -209,6 +250,8 @@ def make_request(path, family):
         for name in COMMON:
             if chance(.13):
                 body[name] = OPTIONS[name]()
+        if family == "openai" and chance(.2):
+            body["client_metadata"] = OPTIONS["client_metadata"]()
     if path == RESPONSES and chance(.55):
         body["stream"] = True
     if chance(.08):
@@ -501,9 +544,11 @@ def sized(target, path, body, call):
     }
     if path == RESPONSES and target.family != "openai_compatible_responses":
         items = body.get("input")
-        kinds = {i.get("type") for i in items} if isinstance(items, list) else set()
-        if not kinds & {"reasoning", "compaction"}:
+        kinds = [i.get("type") for i in items] if isinstance(items, list) else []
+        if "reasoning" not in kinds and "compaction" not in kinds:
             upstream = {**native._replayable(target, path, body), "model": target.model}
+            if target.family == "openai":
+                upstream = getattr(responses, "sized_body", lambda b: b)(upstream)
             record["full"] = execution.full_input_tokens(call, upstream)
     return record
 

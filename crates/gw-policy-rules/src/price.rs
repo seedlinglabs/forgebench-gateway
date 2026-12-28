@@ -22,6 +22,10 @@ pub const MAX_SPEECH_CHARACTERS: u64 = 40_000;
 /// Maximum-output holds stay representable in both budget stores.
 const MAX_FULL_HOLD: u128 = (1 << 53) - 1;
 
+/// Clients retry a 503, and such a request will never fit.
+const NOT_ONLY_TOKENS: &str =
+    "A budget covers text tokens only. Remove web search, images, audio and files from the request";
+
 const FREE: Charge = Charge::Exact(Units::ZERO);
 
 fn settled(amount: Option<u128>) -> Charge {
@@ -36,6 +40,10 @@ fn cost(terms: &[(u64, u128)]) -> Option<u128> {
 
 fn unavailable(message: &str) -> GatewayError {
     GatewayError::local(ErrorKind::Unavailable, 503, message)
+}
+
+fn refused(message: &str) -> GatewayError {
+    GatewayError::local(ErrorKind::Request, 400, message)
 }
 
 fn exceeded() -> GatewayError {
@@ -81,6 +89,9 @@ pub struct CachedRates {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum TextPrice {
     Flat(TextRates),
+    /// `Flat` for a model whose longest reply is known. With `reserve_max_output`, a Responses
+    /// request without a limit holds that much. Codex never sends a limit.
+    Capped(TextRates, u64),
     /// Only for Messages at `anthropic`.
     Messages(MessagesRates),
     /// Only for Chat at `openai`.
@@ -335,7 +346,7 @@ impl TextPrice {
             Verified::Counts(usage, prompt, completion) => (usage, prompt, completion),
         };
         settled(match self {
-            Self::Flat(rates) => rates.cost(prompt, completion),
+            Self::Flat(rates) | Self::Capped(rates, _) => rates.cost(prompt, completion),
             Self::Messages(rates) => anthropic_cache(usage, prompt, outcome.messages_evidence)
                 .and_then(|(read, writes)| match writes {
                     Writes::Split { short, long } => {
@@ -358,7 +369,7 @@ impl TextPrice {
     fn supports(&self, call: &Call) -> bool {
         let family = call.family.0;
         match self {
-            Self::Flat(_) => true,
+            Self::Flat(_) | Self::Capped(..) => true,
             Self::Messages(_) => call.op == Operation::Messages && family == "anthropic",
             Self::OpenAiChat(_) => call.op == Operation::Chat && family == "openai",
             Self::OpenAiResponses(_) => {
@@ -374,16 +385,24 @@ impl Price for TextPrice {
             call.op,
             Operation::Chat | Operation::Messages | Operation::Responses | Operation::Compact
         );
-        if !self.supports(call) || !text || call.bound.unbounded || call.bound.has_media {
+        if !self.supports(call) {
             return Err(unavailable("Text pricing unavailable"));
+        }
+        if !text {
+            return Err(refused("This operation is unavailable with a budget"));
+        }
+        if call.bound.unbounded || call.bound.has_media {
+            return Err(refused(NOT_ONLY_TOKENS));
         }
         let (prompt, completion) = (call.prompt_tokens, call.completion_tokens);
         match self {
-            Self::Flat(rates) if rates.reserve_max_output => {
-                let Some(completion) = call.requested_output else {
-                    return Err(GatewayError::local(
-                        ErrorKind::Request,
-                        400,
+            Self::Flat(rates) | Self::Capped(rates, _) if rates.reserve_max_output => {
+                let longest = match self {
+                    Self::Capped(_, longest) if call.op == Operation::Responses => Some(*longest),
+                    _ => None,
+                };
+                let Some(completion) = call.requested_output.or(longest) else {
+                    return Err(refused(
                         "Provide one positive output limit and a valid choice count",
                     ));
                 };
@@ -393,7 +412,7 @@ impl Price for TextPrice {
                     .map(Units)
                     .ok_or_else(exceeded)
             }
-            Self::Flat(rates) => quote(&[
+            Self::Flat(rates) | Self::Capped(rates, _) => quote(&[
                 (prompt, rates.input_per_token),
                 (completion, rates.output_per_token),
             ]),
@@ -416,7 +435,7 @@ impl Price for TextPrice {
         };
         let (prompt, completion) = (usage.prompt, usage.completion);
         settled(match self {
-            Self::Flat(rates) => rates.cost(prompt, completion),
+            Self::Flat(rates) | Self::Capped(rates, _) => rates.cost(prompt, completion),
             Self::Messages(rates) => match (usage.cache_read, usage.cache_write) {
                 (Some(read), Some(writes)) if writes == 0 || rates.short == rates.long => {
                     rates.cost(prompt, completion, read, writes, 0)
