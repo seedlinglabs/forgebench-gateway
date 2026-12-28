@@ -43,6 +43,7 @@ def holds(path):
     """Attempts with their estimate and actual. Balances must agree with them exactly."""
     with closing(sqlite3.connect(path)) as db:
         assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+        db.execute("BEGIN")  # Both tables from one moment, also while settlements go on.
         rows = db.execute("SELECT scope, attempt, estimate, actual FROM budget_attempts").fetchall()
         for scope, cap, balance in db.execute("SELECT scope, cap, balance FROM budget_scopes"):
             owed = sum(int(e if a is None else a) for s, _, e, a in rows if s == scope)
