@@ -12,6 +12,7 @@ mod ledger;
 pub mod oracle;
 pub mod reconcile;
 mod request;
+mod room;
 mod service;
 mod store;
 mod text;

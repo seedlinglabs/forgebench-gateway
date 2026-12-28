@@ -114,8 +114,7 @@ pub const FEATURES: Features = Features {
     messages_via_chat: true,
     google: true,
     replay: true,
-    // The runner can't tell a cache what the provider's headers said. See INTERFACE_NOTES.md.
-    caches: false,
+    caches: true,
 };
 
 /// What a request needs beyond its pair.
@@ -194,9 +193,8 @@ impl Ownership {
             || limits.concurrency.as_ref().is_some_and(|c| {
                 matches!(c.store, SlotLocation::Memory | SlotLocation::Directory(_))
             });
-        let managed = config.managed.stored.is_some()
-            || config.managed.batches.is_some()
-            || config.managed.shared_batches.is_some();
+        // Stored responses, files and batches are native. The shared batch project isn't (D5).
+        let managed = config.managed.shared_batches.is_some();
         // A counter in memory belongs to one process. Python then keeps all of it.
         let split = managed
             || aliases.values().any(|alias| {

@@ -14,9 +14,15 @@ mod answers;
 mod app;
 mod auth;
 mod build;
+mod caches;
 mod checks;
 #[cfg(feature = "lab")]
 pub mod lab;
+mod managed;
+// The file that gw-http-client tests.
+#[allow(dead_code)]
+#[path = "../../gw-http-client/adapters/managed_http.rs"]
+mod managed_http;
 pub mod owner;
 mod reroute;
 pub mod serve;
@@ -27,4 +33,5 @@ mod watched;
 
 pub use app::App;
 pub use build::{Extras, build};
+pub use managed::{Providers, reconcile_batches};
 pub use reroute::Reroute;

@@ -2,6 +2,8 @@
 
 use crate::app::{App, Shared};
 use crate::auth::Keys;
+use crate::caches::Caches;
+use crate::managed::{Objects, Providers, Shares};
 use crate::owner::Ownership;
 use crate::translators::{Rules, registry};
 use crate::valkey;
@@ -41,6 +43,9 @@ pub struct Extras {
     pub clock: Arc<dyn Clock>,
     /// Sends the provider requests instead of the real client. For tests and lab builds.
     pub client: Option<Arc<dyn ProviderClient>>,
+    /// Sends for stored responses, files and batches instead of the real client. With `client` and
+    /// without this, their routes are not served here.
+    pub objects: Option<Providers>,
     /// Supplies the keys if the policy says `"key_source": "external"`.
     pub keys: Option<Arc<dyn KeyStore>>,
     /// Told about every settlement. For tests.
@@ -61,6 +66,7 @@ impl Default for Extras {
             log: Arc::new(|line| eprintln!("{line}")),
             clock: Arc::new(SystemClock::new()),
             client: None,
+            objects: None,
             keys: None,
             on_settled: None,
             budget: None,
@@ -82,8 +88,18 @@ fn text(error: limits::ConfigError) -> ConfigError {
 /// A store that can't be opened, or a setting that this build can't honour. The text names the
 /// setting and never its value.
 pub fn build(config: Config, extras: Extras) -> Result<App, ConfigError> {
-    let Extras { python, python_only, max_body, log, clock, client, keys, on_settled, budget } =
-        extras;
+    let Extras {
+        python,
+        python_only,
+        max_body,
+        log,
+        clock,
+        client,
+        objects,
+        keys,
+        on_settled,
+        budget,
+    } = extras;
     let bridge = match python {
         Some(socket) => {
             let bridge = Bridge::new(socket, Some(max_body));
@@ -95,12 +111,15 @@ pub fn build(config: Config, extras: Extras) -> Result<App, ConfigError> {
     if python_only && bridge.is_none() {
         return refuse("--python-only needs --python-socket");
     }
+    let mut registry_keys = None;
     let keys = match &config.auth.source {
         KeySource::SharedToken(token) => Keys::Shared(token.clone()),
         KeySource::Sqlite(path) => {
             let store = sqlite::SqliteKeys::open(path, false)
                 .map_err(|_| ConfigError(messages::KEY_DB.to_owned()))?;
-            Keys::Registry { store: Arc::new(store), reserved: config.auth.reserved.clone() }
+            let store = Arc::new(store);
+            registry_keys = Some(store.clone());
+            Keys::Registry { store, reserved: config.auth.reserved.clone() }
         }
         KeySource::External => match keys {
             Some(store) => Keys::Registry { store, reserved: config.auth.reserved.clone() },
@@ -116,9 +135,14 @@ pub fn build(config: Config, extras: Extras) -> Result<App, ConfigError> {
     };
     // Python opens the databases in this order too. The minute store goes last, because it can
     // create its file.
+    let mut ledger_file = None;
     let budget = match (&config.budget, budget) {
         (_, Some(given)) => Some(given),
-        (Some(budget), None) => Some(open_budget(budget, valkey.as_ref(), &log)?),
+        (Some(budget), None) => {
+            let (budget, file) = open_budget(budget, valkey.as_ref(), &log)?;
+            ledger_file = file;
+            Some(budget)
+        }
         (None, None) => None,
     };
     let slots = open_slots(&config, valkey.as_ref(), &log)?;
@@ -142,9 +166,29 @@ pub fn build(config: Config, extras: Extras) -> Result<App, ConfigError> {
         )),
         None => None,
     };
-    let client = match client {
-        Some(client) => client,
-        None => Arc::new(open_client(&config)?),
+    let (client, providers) = match client {
+        Some(client) => (client, objects),
+        None => {
+            let real = Arc::new(open_client(&config)?);
+            let providers = objects.unwrap_or_else(|| Providers::new(&real));
+            (real as Arc<dyn ProviderClient>, Some(providers))
+        }
+    };
+    let objects = match (providers, ledger_file, registry_keys, &config.budget) {
+        // Python keeps them if it serves every request.
+        (Some(providers), Some(file), Some(keys), Some(budget)) if owner.whole().is_none() => {
+            let shares = Shares {
+                path: file.path,
+                ledger_id: file.id,
+                budget: file.store,
+                keys,
+                caps: caps(budget),
+                minutes: minutes.clone(),
+                slots: slots.clone(),
+            };
+            Objects::open(&config, &shares, &providers, &log)?
+        }
+        _ => Objects::default(),
     };
     let settings = Settings {
         max_attempts: config.process.max_attempts,
@@ -180,7 +224,7 @@ pub fn build(config: Config, extras: Extras) -> Result<App, ConfigError> {
             log(&format!("Python serves every request, because of {reason}"));
         }
     } else {
-        for line in unserved(&config) {
+        for line in unserved(&config, &objects) {
             log(line);
         }
     }
@@ -204,6 +248,8 @@ pub fn build(config: Config, extras: Extras) -> Result<App, ConfigError> {
         keys,
         bridge,
         owner,
+        caches: Caches::new(&config.caches)?,
+        objects,
         slots,
         minutes,
         ledger,
@@ -225,17 +271,15 @@ pub fn build(config: Config, extras: Extras) -> Result<App, ConfigError> {
 }
 
 /// Settings that only Python can honour, when there is no Python.
-fn unserved(config: &Config) -> Vec<&'static str> {
+fn unserved(config: &Config, objects: &Objects) -> Vec<&'static str> {
     let mut lines = Vec::new();
     let managed = &config.managed;
-    if managed.stored.is_some() {
+    if managed.stored.is_some() && objects.stored.is_none() {
         lines.push("stored_responses is not served by this build. Its routes answer 503.");
     }
-    if managed.batches.is_some() || managed.shared_batches.is_some() {
+    let batches = managed.batches.is_some() && objects.batches.is_none();
+    if batches || managed.shared_batches.is_some() {
         lines.push("Files and batches are not served by this build. Their routes answer 503.");
-    }
-    if config.caches.chat.is_some() || config.caches.embedding.is_some() {
-        lines.push("chat_cache and embedding_cache have no effect in this build.");
     }
     lines
 }
@@ -316,11 +360,41 @@ fn missing_valkey<T>() -> Result<T, ConfigError> {
     refuse("Set FORGEBENCH_GATEWAY_VALKEY_URL for shared stores")
 }
 
+/// The SQLite ledger itself, for objects that live beside it.
+struct LedgerFile {
+    path: PathBuf,
+    id: String,
+    store: Arc<sqlite::SqliteBudget>,
+}
+
+/// What `ledger batches` needs, and nothing else: no other store is opened. `None` if this
+/// configuration has no managed batches or they can't be opened.
+pub(crate) fn batches(config: &Config, log: &Log) -> Option<gw_batches::Batches> {
+    config.managed.batches.as_ref()?;
+    let budget = config.budget.as_ref()?;
+    let KeySource::Sqlite(keys) = &config.auth.source else { return None };
+    let file = open_budget(budget, None, log).ok()?.1?;
+    let shares = Shares {
+        path: file.path,
+        ledger_id: file.id,
+        budget: file.store,
+        keys: Arc::new(sqlite::SqliteKeys::open(keys, false).ok()?),
+        caps: caps(budget),
+        minutes: None,
+        slots: None,
+    };
+    let mut config = config.clone();
+    config.managed.stored = None;
+    let providers = Providers::new(&Arc::new(open_client(&config).ok()?));
+    Objects::open(&config, &shares, &providers, log).ok()?.batches
+}
+
 fn open_budget(
     budget: &BudgetConfig,
     valkey: Option<&Arc<money::Client>>,
     log: &Log,
-) -> Result<Budget, ConfigError> {
+) -> Result<(Budget, Option<LedgerFile>), ConfigError> {
+    let mut file = None;
     let caps = caps(budget);
     let mut early_notes = false;
     let failed = || ConfigError(messages::BUDGET_DB.to_owned());
@@ -329,7 +403,9 @@ fn open_budget(
     {
         BudgetLocation::Sqlite { path, ledger_id } => {
             let id = sqlite::prepare_budget_db(path, ledger_id.as_deref()).map_err(|_| failed())?;
-            (Arc::new(sqlite::SqliteBudget::new(path, &id).map_err(|_| failed())?), None)
+            let store = Arc::new(sqlite::SqliteBudget::new(path, &id).map_err(|_| failed())?);
+            file = Some(LedgerFile { path: path.clone(), id, store: store.clone() });
+            (store, None)
         }
         BudgetLocation::Valkey { namespace, stream_request_ids, allowances } => {
             early_notes = *stream_request_ids;
@@ -349,14 +425,15 @@ fn open_budget(
             (Arc::new(store), buffered)
         }
     };
-    Ok(Budget {
+    let budget = Budget {
         store,
         buffered,
         caps,
         price: Arc::new(Quoted(book(budget))),
         unsettled: Unsettled::default(),
         early_notes,
-    })
+    };
+    Ok((budget, file))
 }
 
 fn open_slots(

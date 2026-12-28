@@ -3,11 +3,11 @@
 
 use crate::error::{Error, INVALID, Result, valid};
 use crate::files::Purpose;
+use crate::room::Held;
 use crate::store::Page;
 use crate::text::object;
 use bytes::Bytes;
 use gw_types::{PyStyle, Value, py_dumps};
-use tokio::sync::OwnedSemaphorePermit;
 
 /// What a client asks for. IDs are as they stand in the path, decoded.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -208,7 +208,7 @@ pub struct Reply {
     /// Whole body.
     pub body: Bytes,
     /// Keep the reply until its body is written. This counts its memory.
-    pub(crate) memory: Option<OwnedSemaphorePermit>,
+    pub(crate) memory: Option<Held>,
 }
 
 impl Reply {

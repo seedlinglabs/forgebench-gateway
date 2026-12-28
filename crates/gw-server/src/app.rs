@@ -3,7 +3,9 @@
 //! [`gw_attempts`].
 
 use crate::auth::{Accept, Keys, granted};
+use crate::caches::{Caches, Free};
 use crate::checks::{self, Sent};
+use crate::managed::Objects;
 use crate::owner::{Needs, Ownership};
 use crate::shape::{Bridged, Layers, check_reply};
 use crate::translators::CONVERTED;
@@ -36,6 +38,8 @@ pub(crate) struct Shared {
     pub keys: Keys,
     pub bridge: Option<Bridge>,
     pub owner: Ownership,
+    pub caches: Caches,
+    pub objects: Objects,
     pub slots: Option<Arc<dyn SlotStore>>,
     pub minutes: Option<Arc<dyn MinuteStore>>,
     pub ledger: Option<Arc<dyn BudgetStore>>,
@@ -140,7 +144,7 @@ pub(crate) fn dialect(req: &HttpRequest, route: &str) -> Dialect {
 pub(crate) async fn say(out: &mut dyn Exchange, page: Rendered) {
     let mut headers: Vec<(String, String)> =
         page.headers.into_iter().map(|(name, value)| (name.to_owned(), value)).collect();
-    if !headers.iter().any(|(name, _)| name == "content-type") {
+    if page.status != 307 && !headers.iter().any(|(name, _)| name == "content-type") {
         headers.push(("content-type".to_owned(), "application/json".to_owned()));
     }
     let _ = out.buffered(page.status, headers, page.body).await;
@@ -178,10 +182,20 @@ impl App {
         self.0.owner.counts()
     }
 
+    /// Begin the work that no request asks for. Call it once, inside the runtime.
+    pub fn start(&self) {
+        self.0.objects.start();
+    }
+
     /// Settle what is open and close the stores. The server must have stopped before.
     /// False if something still ran at the end. Its hold then stays pending.
     pub async fn shutdown(&self, grace: Duration, limit: Duration) -> bool {
-        let idle = self.0.attempts.shutdown(grace, limit).await;
+        // Objects first, because their settlements need the ledger too.
+        let (objects, attempts) = tokio::join!(
+            self.0.objects.stop(grace + limit),
+            self.0.attempts.shutdown(grace, limit)
+        );
+        let idle = objects && attempts;
         if let Some(ledger) = &self.0.ledger {
             ledger.close(limit).await;
         }
@@ -274,7 +288,10 @@ impl Shared {
                 }
             };
         }
-        self.local(req, route, out).await
+        match self.object(req, route, out).await {
+            Some(done) => done,
+            None => self.local(req, route, out).await,
+        }
     }
 
     pub(crate) fn wrong_method(&self, allowed: &str, dialect: Dialect) -> Result<(), Stop> {
@@ -357,11 +374,15 @@ impl Shared {
         if let Some(op) = op {
             checks::responses_headers(op, req)?;
         }
-        if op == Some(Operation::Responses) && self.config.managed.stored.is_some() {
+        let stored = op == Some(Operation::Responses) && self.config.managed.stored.is_some();
+        if stored && self.objects.stored.is_none() {
             return Err(Stop::Python("managed_objects"));
         }
         // 5.
         let (text, upload) = self.read(req, op, out).await?;
+        if stored && text.value().as_object().is_none() {
+            return Err(GatewayError::request("Expected JSON").into());
+        }
         // 6. A stalled upload can outlive the grant that was checked at the headers.
         if self.keys.recheck() {
             let accept = if google.is_some() { Accept::Google } else { Accept::Usual };
@@ -372,7 +393,12 @@ impl Shared {
         }
         let asked = Asked { req, caller, path, op, google, unversioned };
         let job = self.check(asked, text, upload, out).await?;
-        self.attempts.serve(job, out).await;
+        let costs = self.config.budget.as_ref().is_some_and(|budget| budget.response_cost_header);
+        if job.cache.is_some() && costs {
+            self.attempts.serve(job, &mut Free(out)).await;
+        } else {
+            self.attempts.serve(job, out).await;
+        }
         Ok(())
     }
 
@@ -498,6 +524,10 @@ impl Shared {
             pool.is_some(),
             unversioned,
         )?;
+        // Creating or continuing a stored response never reaches replay.
+        if op == Some(Operation::Responses) && self.objects.stored.is_some() {
+            self.create_stored(req, &caller, &request.text.value()).await?;
+        }
 
         // 13. The original decides whether two requests are the same, except for these two fields.
         let mut identity = original;
@@ -579,6 +609,10 @@ impl Shared {
             hide,
             messages_route,
         };
+        let cache = op.filter(|_| bridged == Bridged::No).and_then(|op| {
+            let route = self.config.routes.get(&*alias);
+            self.caches.bind(op, route, &caller, req, tools.allowed.contains_key(&*alias))
+        });
         let dialect = match bridged {
             Bridged::Google => Dialect::Google,
             _ => dialect(req, path),
@@ -591,7 +625,7 @@ impl Shared {
             dialect,
             shape: Arc::new(shape),
             idempotency,
-            cache: None,
+            cache,
             full_input: None,
             headers: Vec::new(),
         })

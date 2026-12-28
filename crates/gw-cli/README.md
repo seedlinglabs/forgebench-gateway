@@ -16,6 +16,7 @@ Operator commands of the native gateway (package P29). The library has everythin
 | `ledger valkey pending, inspect, apply` | `reconcile_valkey_policy`, allowances included |
 | `ledger replay inspect` | `reconcile_idempotency` |
 | `ledger slots pending, release` | `reconcile_valkey_slots` |
+| `ledger batches inspect, release, bind, refresh, abandon, deletes` | `reconcile_batches`. The last two are new |
 | `demo` | `standalone_demo` |
 
 JSON input, JSON output, exit codes (0 done, 1 failed, 2 wrong usage) and failure texts are Python's. A new credential goes only into the file given with `--out` (mode 0600).
@@ -37,7 +38,7 @@ JSON input, JSON output, exit codes (0 done, 1 failed, 2 wrong usage) and failur
 
 ## Not covered
 
-- `reconcile_batches`: it needs the batch store and the provider calls of P27 and P28.
+- `ledger batches` needs the gateway's provider client, so only the server binary runs it (`Host::batches`).
 - `check` doesn't open the tables of stored responses and batches or test their keys. It says so. P26 and P27 own them.
 - `demo` runs the real configuration and translator with a mock provider. Until the server passes its application through `Host::demo`, it shows neither HTTP nor admission.
 

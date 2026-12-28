@@ -618,6 +618,10 @@ fn invented_ids(all: &[gw_golden::replay::Finding]) -> bool {
 /// on all of its differences at once, so one more difference makes the case a failure again.
 /// Each names the exact cases or the exact values.
 fn explained(case: &Case, all: &[gw_golden::replay::Finding]) -> Option<&'static str> {
+    // Python serves these through the bridge. The owner hasn't decided whether native will.
+    if case.id.starts_with("gemini/interactions/") {
+        return Some("no native operation: Gemini Interactions");
+    }
     let every =
         |test: &dyn Fn(&gw_golden::Difference) -> bool| all.iter().all(|f| test(&f.difference));
     let is = |d: &gw_golden::Difference, part: &str, expected: &str, actual: &str| {

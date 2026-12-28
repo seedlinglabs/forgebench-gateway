@@ -3,10 +3,11 @@
 
 use crate::args::{Need, Opt, Stop, Word, any, parse_all};
 use crate::request::{Answer, Fields, Refused, count, dumps, object, units};
-use crate::{Env, Io, paths, replay, slots, stored, valkey};
+use crate::{Batches, Env, Io, paths, replay, slots, stored, valkey};
 use gw_store_sqlite::{LedgerError, ScopeCap, provision_budget_db, reconcile};
 use gw_types::Value;
 use std::ffi::OsString;
+use std::io::Read;
 use std::path::Path;
 
 const USAGE: &str = "\
@@ -24,6 +25,7 @@ Reconcile, with one JSON object on stdin:
   sqlite {pending,inspect,apply}   Attempts of the gateway's SQLite ledger.
   scope {inspect,apply}            One old reservation in one SQLite scope.
   stored {inspect,apply}           Attempts of stored responses.
+  batches {inspect,release,bind,refresh,abandon,deletes}   Batches, with the gateway's settings.
   valkey {pending,inspect,apply}   Attempts and allowances in Valkey.
   replay {inspect}                 Idempotency claims in SQLite.
   slots {pending,release}          Concurrency tickets in Valkey.
@@ -68,7 +70,50 @@ never prints identifiers or persists the reference. Never include secrets.
 Identical settlements succeed again. Conflicts fail without changing spend.
 Use "ledger sqlite" for atomic settlement of standalone policy attempts."#;
 
-pub(crate) fn run(args: &[OsString], io: &mut Io<'_>) -> u8 {
+const BATCHES: &str = r#"Resolve batch holds with the settings and policy of the gateway.
+
+Pipe one private JSON object on stdin. Every command needs the policy's ledger_id.
+    inspect   {"ledger_id":"<ID>","after":0}   Batches that aren't done. Page with "next".
+    release   {"ledger_id":"<ID>","attempt":"<attempt ID>"}   Refund a batch that was never sent.
+    bind      add "provider_id"   Attach the provider's batch, if it carries this batch's marker.
+    refresh   {"ledger_id":"<ID>","attempt":"<attempt ID>"}   Ask the provider about one batch.
+    abandon   add "evidence":"confirmed_non_submission"   Refund a batch whose submission got lost.
+    deletes   {"ledger_id":"<ID>"}   Find out how deletions ended whose answer was lost.
+
+A "dispatched" batch may be running at the provider. Look there for its metadata
+forgebench_batch_intent first. If you find the batch, use bind. Only if the provider has no record
+of it, use abandon. A claim younger than ten minutes is refused, because its request may still be
+on the way. For a claim made by Python that time begins with the first abandon.
+Run deletes only while no gateway deletes a file. No command submits or cancels a batch."#;
+
+/// Python: `reconcile_batches.py`. `abandon` and `deletes` are new.
+fn batches(args: &[OsString], io: &mut Io<'_>, tool: Option<Batches>) -> u8 {
+    const ACTIONS: [&str; 6] = ["inspect", "release", "bind", "refresh", "abandon", "deletes"];
+    let action = match args {
+        [only] => only.to_str().unwrap_or_default(),
+        _ => "",
+    };
+    if action == "-h" || action == "--help" {
+        let usage = format!("usage: forgebench-gateway ledger batches {{{}}}", ACTIONS.join(","));
+        return io.answer(&format!("{usage} < request.json\n\n{BATCHES}"));
+    }
+    if io.terminal || !ACTIONS.contains(&action) {
+        let first = "inspect, release, bind, refresh, abandon";
+        return io.misuse(&format!("Expected {first} or deletes and a JSON object on stdin"));
+    }
+    let Some(tool) = tool else {
+        return io.fail("This build has no provider client. Use the gateway's own binary.");
+    };
+    let mut input = Vec::new();
+    let read = (&mut *io.stdin).take(4097).read_to_end(&mut input);
+    let answer = read.ok().filter(|_| input.len() <= 4096);
+    match answer.and_then(|_| tool(action, &input, io.env)) {
+        Some(text) => io.answer(&text),
+        None => io.fail("Unable to verify the batch or access the original ledger"),
+    }
+}
+
+pub(crate) fn run(args: &[OsString], io: &mut Io<'_>, host: Option<Batches>) -> u8 {
     let (command, rest) = match args.split_first() {
         Some((command, rest)) => (command.to_str().unwrap_or_default(), rest),
         None => return io.misuse(USAGE),
@@ -83,6 +128,7 @@ pub(crate) fn run(args: &[OsString], io: &mut Io<'_>) -> u8 {
         "sqlite" => reconcile_with(rest, io, command, SQLITE, all, sqlite),
         "scope" => reconcile_with(rest, io, command, SCOPE, both, scope),
         "stored" => reconcile_with(rest, io, command, stored::HELP, both, stored::run),
+        "batches" => batches(rest, io, host),
         "valkey" => reconcile_with(rest, io, command, valkey::HELP, all, valkey::run),
         "replay" => reconcile_with(rest, io, command, replay::HELP, &["inspect"], replay::run),
         "slots" => {

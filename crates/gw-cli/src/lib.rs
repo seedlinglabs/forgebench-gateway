@@ -22,6 +22,9 @@ use std::io::{IsTerminal, Read, Write};
 /// Reads one setting.
 pub type Env<'a> = &'a dyn Fn(&str) -> Option<String>;
 
+/// See [`Host::batches`].
+pub type Batches = fn(&str, &[u8], Env<'_>) -> Option<String>;
+
 /// What a command may read and write.
 pub struct Io<'a> {
     /// Requests for `ledger`, as one JSON object.
@@ -69,6 +72,9 @@ const MISUSED: u8 = 2;
 pub struct Host {
     /// Runs `serve` with the arguments after it, and also the command without arguments.
     pub serve: Option<fn(&[OsString]) -> u8>,
+    /// Runs one `ledger batches` command: its name, the JSON from stdin, the settings. Gives the
+    /// JSON to print, or `None` for any failure.
+    pub batches: Option<Batches>,
     /// Builds the application that `demo` talks to. Without it, `demo` uses the small one in
     /// [`demo::Direct`].
     pub demo: Option<demo::Build>,
@@ -97,7 +103,7 @@ pub fn run(args: &[OsString], io: &mut Io<'_>, host: &Host) -> u8 {
         ("--check", []) => check::run(&[], io),
         ("check", _) => check::run(rest, io),
         ("keys", _) => keys::run(rest, io),
-        ("ledger", _) => ledger::run(rest, io),
+        ("ledger", _) => ledger::run(rest, io, host.batches),
         ("demo", _) => demo::run(rest, io, host.demo),
         ("serve", _) => match host.serve {
             Some(serve) => serve(rest),

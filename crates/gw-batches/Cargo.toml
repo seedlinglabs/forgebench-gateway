@@ -14,6 +14,7 @@ bytes = "1"
 cbc = { version = "0.1", features = ["alloc"] }
 gw-prov-openai = { path = "../gw-prov-openai" }
 gw-size = { path = "../gw-size" }
+gw-store-local = { path = "../gw-store-local" }
 gw-store-sqlite = { path = "../gw-store-sqlite" }
 gw-types = { path = "../gw-types" }
 gw-wire = { path = "../gw-wire" }
@@ -32,7 +33,7 @@ name = "drive"
 required-features = ["oracle"]
 
 [dev-dependencies]
-tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "test-util"] }
 
 [profile.test]
 opt-level = 1

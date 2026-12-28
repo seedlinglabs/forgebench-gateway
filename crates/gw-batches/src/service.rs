@@ -17,9 +17,11 @@ use crate::files::input::{Endpoint, Limits, Totals, public, readback, upload};
 use crate::files::{File, upstream};
 use crate::http::{Http, attempt};
 use crate::request::{Action, Reply, Request};
+use crate::room::{Kind, Rooms};
 use crate::store::BatchStore;
 use crate::text::{fingerprint, hex, object};
 use bytes::Bytes;
+use gw_store_local::RateHeaders;
 use gw_store_sqlite::{OperationWrite, SqliteBudget, SqliteKeys, digest as key_digest};
 use gw_types::{
     BoxFuture, BudgetStore, Caller, Cap, Hold, MinuteAnswer, MinuteReceipt, MinuteStore, Secret,
@@ -28,7 +30,7 @@ use gw_types::{
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::watch;
 
 /// Whether this caller may use the alias at this endpoint: grants of key and team, and no tool
 /// rules on the alias, because a batch can't enforce them.
@@ -100,12 +102,6 @@ pub(crate) struct Route {
     pub binding: String,
 }
 
-/// Uploads that may arrive at the same time.
-const UPLOADS: usize = 16;
-/// Requests at work at the same time. Each can hold a result file of 50 MiB twice.
-const SLOTS: usize = 2;
-/// KiB of results that wait for slow clients.
-const MEMORY: usize = 256 << 10;
 const SMALL_BODY: u64 = 65536;
 
 struct Inner {
@@ -113,9 +109,60 @@ struct Inner {
     stores: Stores,
     routes: HashMap<String, Arc<Route>>,
     by_binding: HashMap<String, Arc<Route>>,
-    uploads: Arc<Semaphore>,
-    slots: Arc<Semaphore>,
-    memory: Arc<Semaphore>,
+    rooms: Rooms,
+    /// Requests, refunds and polls that still run.
+    running: watch::Sender<usize>,
+    stopping: watch::Sender<bool>,
+}
+
+/// Counts one piece of work until it ends, however it ends.
+struct Running(Arc<Inner>);
+impl Running {
+    fn new(inner: &Arc<Inner>) -> Self {
+        inner.running.send_modify(|n| *n += 1);
+        Self(inner.clone())
+    }
+}
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.0.running.send_modify(|n| *n -= 1);
+    }
+}
+
+/// Who asks, and the minute windows that the request was checked against.
+struct Asker {
+    caller: Caller,
+    rates: Arc<Mutex<RateHeaders>>,
+}
+impl std::ops::Deref for Asker {
+    type Target = Caller;
+    fn deref(&self) -> &Caller {
+        &self.caller
+    }
+}
+
+/// A submission whose answer isn't known yet. If this is dropped before that changes, whether by
+/// an error, a panic or the end of the process, the operator learns which attempt to look for.
+struct Unconfirmed<'a> {
+    log: &'a Log,
+    attempt: &'a str,
+    /// The status that the client gets, once there is one.
+    status: Option<u16>,
+    open: bool,
+}
+impl Drop for Unconfirmed<'_> {
+    fn drop(&mut self) {
+        if !self.open {
+            return;
+        }
+        let status =
+            self.status.map_or("no answer".to_owned(), |status| format!("status {status}"));
+        (self.log)(&format!(
+            "A batch submission was not confirmed ({status}). It may be running at the provider, so \
+             its money stays held. Find it with ledger batches. Attempt {}",
+            self.attempt
+        ));
+    }
 }
 
 /// Files and batches for the clients of one gateway. Cheap to clone.
@@ -139,35 +186,54 @@ impl Batches {
             }
         }
         let by_binding = routes.values().map(|r| (r.binding.clone(), r.clone())).collect();
+        let longest = settings.routes.iter().map(|route| route.target.timeout).max();
+        let rooms = Rooms::new(settings.caps.keys(), longest.unwrap_or_default());
         Some(Self(Arc::new(Inner {
             settings,
             stores,
             routes,
             by_binding,
-            uploads: Arc::new(Semaphore::new(UPLOADS)),
-            slots: Arc::new(Semaphore::new(SLOTS)),
-            memory: Arc::new(Semaphore::new(MEMORY)),
+            rooms,
+            running: watch::channel(0).0,
+            stopping: watch::channel(false).0,
         })))
+    }
+
+    /// Stop polling after the job at hand. Requests that are already here go on.
+    pub fn stop(&self) {
+        self.0.stopping.send_replace(true);
+    }
+
+    /// Wait until no request, refund or poll is at work. Close the budget after it.
+    pub async fn idle(&self) {
+        // The sender lives as long as `self`.
+        let _ = self.0.running.subscribe().wait_for(|n| *n == 0).await;
     }
 
     /// Answer one request. The caller has checked the key, its grant for
     /// [`Action::operation`], and the client's concurrency limit.
     pub async fn serve(&self, request: Request, caller: &Caller, body: &mut dyn ReadBody) -> Reply {
-        self.receive(request, caller, body).await.unwrap_or_else(|error| Reply::error(&error))
+        let rates = Arc::new(Mutex::new(RateHeaders::default()));
+        let asker = Asker { caller: caller.clone(), rates: rates.clone() };
+        let reply = self.receive(request, asker, body).await;
+        let mut reply = reply.unwrap_or_else(|error| Reply::error(&error));
+        let rates = rates.lock().unwrap_or_else(PoisonError::into_inner).render(reply.status);
+        reply.headers.extend(rates);
+        reply
     }
 
     async fn receive(
         &self,
         request: Request,
-        caller: &Caller,
+        caller: Asker,
         body: &mut dyn ReadBody,
     ) -> Result<Reply> {
         request.validate()?;
-        let client = caller.client.as_deref().filter(|c| self.0.settings.caps.contains_key(*c));
-        client.ok_or(Error::Refused(403, None))?;
+        let room = caller.client.as_deref().and_then(|client| self.0.rooms.of(client));
+        let room = room.ok_or(Error::Refused(403, None))?.clone();
         let upload = request.action == Action::Upload;
-        let place = if upload { Some(place(&self.0.uploads).await?) } else { None };
-        let owner = self.0.owner(caller).await?;
+        let place = if upload { Some(room.enter(Kind::Upload).await?) } else { None };
+        let owner = self.0.owner(&caller).await?;
         let limit = match request.action {
             Action::Upload => {
                 valid(request.mime() == "multipart/form-data")?;
@@ -181,10 +247,10 @@ impl Batches {
         };
         let refused = |status| Error::Refused(status, None);
         let data = body.read_body(limit).await.map_err(refused)?;
-        let (inner, caller) = (self.0.clone(), caller.clone());
+        let (inner, running) = (self.0.clone(), Running::new(&self.0));
         let work = async move {
-            let _slot = self::place(&inner.slots).await?;
-            let _place = place;
+            let (_running, _place) = (running, place);
+            let _slot = room.enter(Kind::Work).await?;
             inner.dispatch(request, &caller, &owner, data).await
         };
         tokio::spawn(work).await.unwrap_or(Err(Error::Failed))
@@ -206,14 +272,19 @@ impl Batches {
         Ok(true)
     }
 
-    /// Poll until this future is dropped, which is safe at any time. Every process may run it.
+    /// Poll until [`stop`](Self::stop), or until this future is dropped, which is safe at any
+    /// time. Every process may run it.
     pub async fn poll(&self) {
-        if self.0.settings.poll_seconds == 0 {
-            return;
-        }
-        loop {
-            tokio::time::sleep(Duration::from_secs(self.0.settings.poll_seconds.into())).await;
+        let interval = Duration::from_secs(self.0.settings.poll_seconds.into());
+        let mut stopping = self.0.stopping.subscribe();
+        while !interval.is_zero()
+            && tokio::time::timeout(interval, stopping.wait_for(|stop| *stop)).await.is_err()
+        {
             for _ in 0..32 {
+                let _running = Running::new(&self.0);
+                if *self.0.stopping.borrow() {
+                    return;
+                }
                 match self.poll_once().await {
                     Ok(true) => {}
                     Ok(false) => break,
@@ -235,7 +306,7 @@ impl Batches {
         // Never the new target of an alias that was changed meanwhile.
         let route = self.0.by_binding.get(&job.route).ok_or(Error::Unavailable)?;
         let Stores { store, http, .. } = &self.0.stores;
-        exchange(store, &**http, route, job, step).await.map_err(|failure| failure.error)
+        exchange(store, &**http, route, job, step, None).await.map_err(|failure| failure.error)
     }
 
     pub(crate) fn store(&self) -> &Arc<BatchStore> {
@@ -264,10 +335,6 @@ impl Batches {
             .await?;
         Ok(gone)
     }
-}
-
-async fn place(semaphore: &Arc<Semaphore>) -> Result<OwnedSemaphorePermit> {
-    semaphore.clone().acquire_owned().await.map_err(|_| Error::Failed)
 }
 
 impl Inner {
@@ -303,6 +370,11 @@ impl Inner {
         if self.owner(caller).await? == owner { Ok(()) } else { Err(Error::Unavailable) }
     }
 
+    fn room(&self, caller: &Caller) -> Result<&crate::room::Room> {
+        let client = caller.client.as_deref().unwrap_or_default();
+        self.rooms.of(client).ok_or(Error::Refused(403, None))
+    }
+
     fn may(&self, caller: &Caller, route: &Route) -> bool {
         (self.settings.allowed)(caller, &route.alias, route.endpoint)
     }
@@ -321,13 +393,18 @@ impl Inner {
 
     async fn hold_minute(
         &self,
-        caller: &Caller,
+        caller: &Asker,
         alias: &str,
         tokens: u64,
     ) -> Result<Option<MinuteReceipt>> {
         let Some(minutes) = &self.stores.minutes else { return Ok(None) };
         let client = caller.client.as_deref().unwrap_or_default();
-        match minutes.hold(client, alias, tokens).await {
+        let answer = minutes.hold(client, alias, tokens).await;
+        if let Ok(answer) = &answer {
+            let mut rates = caller.rates.lock().unwrap_or_else(PoisonError::into_inner);
+            rates.record(answer, tokens);
+        }
+        match answer {
             Ok(MinuteAnswer::Held { receipt: None, windows })
                 if windows.is_empty()
                     || windows.iter().any(|w| w.bounds.rpm.is_some() || w.bounds.tpm.is_some()) =>
@@ -353,7 +430,7 @@ impl Inner {
     }
 
     /// Count a request that costs nothing.
-    async fn count(&self, caller: &Caller, alias: &str) -> Result<()> {
+    async fn count(&self, caller: &Asker, alias: &str) -> Result<()> {
         let receipt = self.hold_minute(caller, alias, 0).await?;
         self.commit_minute(receipt.as_ref()).await
     }
@@ -369,7 +446,7 @@ impl Inner {
     async fn dispatch(
         self: Arc<Self>,
         request: Request,
-        caller: &Caller,
+        caller: &Asker,
         owner: &str,
         data: Bytes,
     ) -> Result<Reply> {
@@ -389,7 +466,7 @@ impl Inner {
         }
     }
 
-    async fn list(&self, request: &Request, caller: &Caller, owner: &str) -> Result<Reply> {
+    async fn list(&self, request: &Request, caller: &Asker, owner: &str) -> Result<Reply> {
         let (page, purpose) = request.page()?;
         self.count(caller, "").await?;
         let (routes, name) = (self.visible(caller), owner.to_owned());
@@ -422,7 +499,7 @@ impl Inner {
     async fn upload(
         self: &Arc<Self>,
         request: &Request,
-        caller: &Caller,
+        caller: &Asker,
         owner: &str,
         data: Bytes,
     ) -> Result<Reply> {
@@ -465,7 +542,7 @@ impl Inner {
     }
 
     /// A file that this caller may see now.
-    async fn find(&self, caller: &Caller, owner: &str, handle: &str) -> Result<(File, Arc<Route>)> {
+    async fn find(&self, caller: &Asker, owner: &str, handle: &str) -> Result<(File, Arc<Route>)> {
         let (name, id) = (owner.to_owned(), handle.to_owned());
         let file = self.stored(move |store| store.file(&name, &id)).await?;
         let route = file.alias().and_then(|alias| self.routes.get(alias));
@@ -475,7 +552,7 @@ impl Inner {
         Ok((file, route))
     }
 
-    async fn same(&self, caller: &Caller, owner: &str, file: &File) -> Result<()> {
+    async fn same(&self, caller: &Asker, owner: &str, file: &File) -> Result<()> {
         let (again, _) = self.find(caller, owner, &file.handle).await?;
         if again == *file { Ok(()) } else { Err(Error::Unavailable) }
     }
@@ -502,7 +579,7 @@ impl Inner {
     async fn file(
         self: &Arc<Self>,
         action: &Action,
-        caller: &Caller,
+        caller: &Asker,
         owner: &str,
         handle: &str,
     ) -> Result<Reply> {
@@ -523,9 +600,9 @@ impl Inner {
             Action::Content(_) => {
                 let size = usize::try_from(file.size).map_err(|_| Error::Failed)?;
                 // Taken before the download, so that slow readers can't fill the memory.
-                let kib = u32::try_from(size / 1024 + 1).map_err(|_| Error::Failed)?;
-                let memory = self.memory.clone().try_acquire_many_owned(kib);
-                let memory = memory.map_err(|_| Error::Failed)?;
+                let most = file.size.max(file.wire_size);
+                let kib = u32::try_from(most / 1024 + 1).map_err(|_| Error::Failed)?;
+                let memory = self.room(caller)?.hold(kib)?;
                 let data = if file.is_result() {
                     result(http, &route, file.clone()).await?
                 } else {
@@ -553,7 +630,7 @@ impl Inner {
         &self,
         file: &Arc<File>,
         route: &Route,
-        caller: &Caller,
+        caller: &Asker,
         owner: &str,
     ) -> Result<()> {
         let own = file.clone();
@@ -579,7 +656,7 @@ impl Inner {
 
     // --- batches -----------------------------------------------------------------------------
 
-    async fn submit(self: &Arc<Self>, caller: &Caller, owner: &str, raw: Bytes) -> Result<Reply> {
+    async fn submit(self: &Arc<Self>, caller: &Asker, owner: &str, raw: Bytes) -> Result<Reply> {
         let asked = Submission::read(raw)?;
         let (file, route) = self.find(caller, owner, &asked.file).await?;
         valid(!file.is_result() && asked.endpoint == route.endpoint.path())?;
@@ -618,10 +695,25 @@ impl Inner {
             return Err(error);
         }
         let Stores { store, http, .. } = &self.stores;
-        let sent = exchange(store, &**http, &route, (*claimed).clone(), Step::Create).await;
+        let mut unconfirmed = Unconfirmed {
+            log: &self.settings.log,
+            attempt: &claimed.attempt,
+            status: None,
+            open: true,
+        };
+        let room = Some(self.room(caller)?);
+        let job = (*claimed).clone();
+        let sent = exchange(store, &**http, &route, job, Step::Create, room).await;
+        let known = match &sent {
+            Ok(_) => true,
+            Err(failure) => failure.unsent || failure.observed,
+        };
+        unconfirmed.status = sent.as_ref().err().map(|failure| failure.error.status());
+        unconfirmed.open = !known;
+        drop(unconfirmed);
         let job = match sent {
             Ok(job) => job,
-            Err(Failure { error, unsent }) => {
+            Err(Failure { error, unsent, .. }) => {
                 if unsent {
                     self.refund(&claimed.attempt, &hold).await;
                 }
@@ -635,7 +727,7 @@ impl Inner {
     /// Hold the minute, then the money together with the pending job, then commit the minute.
     async fn admit(
         self: &Arc<Self>,
-        caller: &Caller,
+        caller: &Asker,
         route: &Route,
         job: &Arc<Job>,
         hold: &Hold,
@@ -691,7 +783,11 @@ impl Inner {
     /// got in the database. The client waits for a moment at most. On a busy disk it goes on alone.
     async fn refund(self: &Arc<Self>, attempt: &str, hold: &Hold) {
         let (inner, attempt, hold) = (self.clone(), attempt.to_owned(), hold.clone());
-        let work = tokio::spawn(async move { inner.try_refund(&attempt, &hold).await });
+        let running = Running::new(self);
+        let work = tokio::spawn(async move {
+            let _running = running;
+            inner.try_refund(&attempt, &hold).await;
+        });
         let _ = tokio::time::timeout(Duration::from_secs(2), work).await;
     }
 
@@ -715,7 +811,7 @@ impl Inner {
         (self.settings.log)("A batch that was not sent still holds money. Reconcile it.");
     }
 
-    async fn job(&self, caller: &Caller, owner: &str, handle: &str, cancel: bool) -> Result<Reply> {
+    async fn job(&self, caller: &Asker, owner: &str, handle: &str, cancel: bool) -> Result<Reply> {
         let (name, id) = (owner.to_owned(), handle.to_owned());
         let mut job = self.stored(move |store| store.job(&name, &id)).await?;
         let route = job.alias().and_then(|alias| self.routes.get(alias));
@@ -733,10 +829,11 @@ impl Inner {
         }
         let Stores { store, http, .. } = &self.stores;
         let step = if cancel { Step::Cancel } else { Step::Refresh };
-        let asked = exchange(store, &**http, &route, job.clone(), step).await;
+        let room = Some(self.room(caller)?);
+        let asked = exchange(store, &**http, &route, job.clone(), step, room).await;
         let job = match asked {
             Ok(job) => job,
-            Err(Failure { error, unsent }) => {
+            Err(Failure { error, unsent, .. }) => {
                 if unsent && cancel {
                     self.stored(move |store| store.undo_cancel(&job)).await?;
                 }

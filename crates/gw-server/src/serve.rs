@@ -168,6 +168,7 @@ async fn serve(config: Config, options: &Options, extras: Extras) -> Result<(), 
     let server =
         Server::bind(options.listen, http).map_err(|error| format!("Unable to listen: {error}"))?;
     log(&format!("Serving on {}", server.address()));
+    app.start();
     if let Some(socket) = options.python.clone() {
         // A load balancer must not send anyone here before both halves can answer.
         let ready = server.readiness();

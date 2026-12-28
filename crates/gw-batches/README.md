@@ -18,6 +18,7 @@ The batch mode with one shared provider key (`batch_routes.py`) is not ported, b
 let store = Arc::new(BatchStore::open(&budget_path, &ledger_id, key)?);
 let batches = Batches::new(settings, Stores { store, keys, budget, minutes, http })?;
 tokio::spawn({ let b = batches.clone(); async move { b.poll().await } });
+// At the end, before the budget closes: batches.stop(); batches.idle().await;
 // Per request, after authentication, the grant for `action.operation()` and the client's slot:
 let reply = batches.serve(Request { action, query, headers }, &caller, &mut body).await;
 ```
@@ -39,10 +40,10 @@ Partial, expired, cancelled and failed batches go the same way. Missing, repeate
 
 | What | Limit |
 | --- | --- |
-| Upload | 4 MiB, 16 at a time |
-| Requests at work | 2, plus the poller |
+| Upload | 4 MiB. 4 at a time for one client, 32 for all |
+| Requests at work | 2 for one client, 16 for all, plus the poller |
 | Result file | 50 MiB. Settlement holds it once, a download twice |
-| Finished downloads that wait for slow clients | 256 MiB together, then 503 |
+| Result files in memory | 100 MiB for one client, then 429. 384 MiB for all, then 503 |
 
 A result of 45 MiB raised the memory of the test driver by 48 MiB at settlement.
 
@@ -51,6 +52,8 @@ A result of 45 MiB raised the memory of the test driver by 48 MiB at settlement.
 | Case | Python | Here |
 | --- | --- | --- |
 | Submission, cancel or deletion failed before a byte left | Stays claimed, money held | Undone, money returned (ruling 9.4) |
+| Many requests at once | Two at work for all clients together, body included. The rest wait without a limit | Two for each client, 16 for all. A wait ends after a minute or the provider's timeout, whichever is longer, with 429 (own) or 503 (all). Nothing was sent then |
+| Submission without a confirmed answer | Not logged | One line with the attempt ID and the status, also if the process stops meanwhile |
 | Client leaves during a request | Cancelled, and undone if nothing was sent | Runs to its end |
 | Crash between claim and POST | No command returns the money | `abandon`, with the operator's evidence, once the claim is older than any POST can be |
 | Deletion without an answer | The file stays hidden for good | `deletes` asks the provider |

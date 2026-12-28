@@ -15,7 +15,11 @@ fn main() -> ExitCode {
     if let Some(done) = lab() {
         return done;
     }
-    ExitCode::from(gw_cli::run_process(&gw_cli::Host { serve: Some(serve), demo: None }))
+    ExitCode::from(gw_cli::run_process(&gw_cli::Host {
+        serve: Some(serve),
+        batches: Some(gw_server::reconcile_batches),
+        demo: None,
+    }))
 }
 
 /// `lab CONFIG.json`, or just the file, as the other gates of the lab take it.

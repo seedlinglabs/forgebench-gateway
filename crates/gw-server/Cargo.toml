@@ -15,6 +15,7 @@ lab = ["dep:rusqlite", "dep:serde", "dep:serde_json"]
 [dependencies]
 bytes = "1"
 gw-attempts = { path = "../gw-attempts" }
+gw-batches = { path = "../gw-batches" }
 gw-bridges = { path = "../gw-bridges" }
 gw-cli = { path = "../gw-cli" }
 gw-discovery = { path = "../gw-discovery" }
@@ -35,6 +36,7 @@ gw-store-local = { path = "../gw-store-local" }
 gw-store-sqlite = { path = "../gw-store-sqlite" }
 gw-store-valkey-limits = { path = "../gw-store-valkey-limits" }
 gw-store-valkey-money = { path = "../gw-store-valkey-money" }
+gw-stored-responses = { path = "../gw-stored-responses" }
 gw-types = { path = "../gw-types" }
 memchr = "2"
 mimalloc = { version = "0.1", default-features = false }

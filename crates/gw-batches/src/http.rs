@@ -65,6 +65,9 @@ pub(crate) async fn exchange(
 ) -> Result<(u16, Bytes)> {
     let mut headers = vec![("accept-encoding", "identity".to_owned())];
     headers.extend(ask.mime.map(|mime| ("content-type", mime)));
+    if ask.method == Method::Delete {
+        headers.push(("accept", "application/json".to_owned()));
+    }
     let out = Outbound {
         url: format!("https://api.openai.com{}", ask.path),
         headers,

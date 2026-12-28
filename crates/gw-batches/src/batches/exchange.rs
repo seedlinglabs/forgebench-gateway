@@ -10,6 +10,7 @@ use crate::batches::{Job, Phase, result_id};
 use crate::error::{EVIDENCE, Error, Result, evidence};
 use crate::files::{File, upstream};
 use crate::http::{Ask, Http, METADATA, Method, attempt, exchange as send, object as reply_object};
+use crate::room::Room;
 use crate::service::Route;
 use crate::store::BatchStore;
 use crate::text::{digest, object};
@@ -41,10 +42,12 @@ pub(crate) struct Failure {
     pub error: Error,
     /// The provider client proved that no byte of the request left.
     pub unsent: bool,
+    /// The provider's ID of the job is stored, so whatever failed later, polling goes on.
+    pub observed: bool,
 }
 impl From<Error> for Failure {
     fn from(error: Error) -> Self {
-        Self { error, unsent: false }
+        Self { error, unsent: false, observed: false }
     }
 }
 
@@ -55,13 +58,14 @@ pub(crate) async fn exchange(
     route: &Route,
     job: Job,
     step: Step<'_>,
+    room: Option<&Room>,
 ) -> std::result::Result<Job, Failure> {
     if job.route != route.binding {
         return Err(Error::Unavailable.into());
     }
     match job.phase {
         Phase::Done => return Ok(job),
-        Phase::Reporting => return Ok(reconcile(store, http, route, job).await?),
+        Phase::Reporting => return Ok(reconcile(store, http, route, job, room).await?),
         _ => {}
     }
     let known = match step {
@@ -93,13 +97,20 @@ pub(crate) async fn exchange(
     }
     let cx = attempt(&route.target);
     let answer = send(http, &route.target, &cx, ask).await;
-    let answer = answer.map_err(|error| Failure { error, unsent: cx.sent() == Sent::No })?;
+    let answer = answer.map_err(|error| {
+        let unsent = cx.sent() == Sent::No;
+        Failure { error, unsent, observed: false }
+    })?;
     let data = reply_object(&answer)?;
     evidence(is_batch(&data))?;
     let (seen, terminal) = snapshot(&job, &data, route.target.key.expose(), known.as_deref())?;
     let own = store.clone();
     let fresh = blocking(move || own.observe(&job, seen, terminal)).await?;
-    if terminal { Ok(reconcile(store, http, route, fresh).await?) } else { Ok(fresh) }
+    if !terminal {
+        return Ok(fresh);
+    }
+    let settled = reconcile(store, http, route, fresh, room).await;
+    settled.map_err(|error| Failure { observed: true, ..error.into() })
 }
 
 struct Proof {
@@ -113,11 +124,17 @@ async fn proof(
     route: &Route,
     job: &Arc<Job>,
     kind: &'static str,
+    room: Option<&Room>,
 ) -> Result<Proof> {
     let snapshot = job.snapshot.as_ref().ok_or(EVIDENCE)?;
     let remote = result_id(snapshot, kind).ok_or(EVIDENCE)?;
     let (created, size) = upstream::describe(http, &route.target, remote, "batch_output").await?;
-    evidence(size > 0)?;
+    evidence(size > 0 && size <= MAX_BYTES as u64)?;
+    // The poller settles one job at a time and needs no room.
+    let _memory = match room {
+        Some(room) => Some(room.wait(u32::try_from(size / 1024 + 1).map_err(|_| EVIDENCE)?).await?),
+        None => None,
+    };
     let raw = upstream::content(http, &route.target, remote, size, MAX_BYTES).await?;
     let (own, remote) = (job.clone(), remote.to_owned());
     blocking(move || {
@@ -150,6 +167,7 @@ pub(crate) async fn reconcile(
     http: &dyn Http,
     route: &Route,
     job: Job,
+    room: Option<&Room>,
 ) -> Result<Job> {
     if job.phase != Phase::Reporting || job.route != route.binding {
         return Err(Error::Conflict);
@@ -167,7 +185,7 @@ pub(crate) async fn reconcile(
         if result_id(snapshot, kind).is_none() {
             continue;
         }
-        let Proof { file, projected } = proof(http, route, &job, kind).await?;
+        let Proof { file, projected } = proof(http, route, &job, kind, room).await?;
         evidence(projected.ids.len() == counted(count)? && seen.is_disjoint(&projected.ids))?;
         seen.extend(projected.ids);
         files.push(file);
