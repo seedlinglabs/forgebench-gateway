@@ -181,7 +181,7 @@ class _Stream:
         return b"data: " + chunk + b"\n\n"
 
     def feed(self, chunk: bytes) -> bytes:
-        return each_event(self.events.feed(chunk), self._event)
+        return streams.each_event(self.events.feed(chunk), self._event)
 
     def finish(self) -> bytes:
         tail = self.events.finish()
