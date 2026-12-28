@@ -184,8 +184,8 @@ class ProviderDispatch:
             raise HTTPException(400, "Unsupported chat parameters for this model") from exc
         except GatewayError as exc:
             exc = attempt.fail(exc)
-            if exc.upstream and not exc.reply_rejected and (answered := transport.provider_answered.get()):
-                answered.clear()  # The provider reported an error in its 2xx. A retry is up to the client.
+            if exc.upstream and not exc.reply_rejected and (answer := transport.provider_answer.get()):
+                answer.billable = False  # The provider reported an error in its 2xx. A retry is up to the client.
             if offered is not None and isinstance(exc, UpstreamContractViolation):
                 return ToolRefusal(messages=via_chat)
             return error_response(request, exc, translated=via_chat)

@@ -659,11 +659,20 @@ storage is unavailable, and when your own admission hook refuses the request.
 A provider can bill a request even if the gateway cannot return its answer.
 If it got a success status and then fails for any reason, such as an answer it
 cannot decode or a policy that blocks it, the error has `x-should-retry: false`.
-An error that the provider reports in place of an answer can be retried as usual.
+An error that the provider reports in place of an answer can be retried as usual,
+unless the provider itself sends `x-should-retry: false`. The gateway passes that on
+and then doesn't repeat the request either, even with `retry_on_429`. It never passes
+on `true`.
 Clients that honor this header avoid automatically repeating the call. For
 streams this advice is only possible before response headers are sent.
 
-Provider errors keep the supported provider fields. Stored Responses and
+Errors after a provider's answer also have its own request ID as
+`x-upstream-request-id`, if it has at most 128 letters, digits and `.`, `_`, `:` or `-`.
+A warning in the log has this ID next to the gateway's `x-request-id`. Quote it to the
+provider's support.
+
+Provider errors keep the supported provider fields. Errors on `/v1/messages` have
+Anthropic's envelope with `"type": "error"`. Stored Responses and
 batch routes keep their own codes. Requests to `/v1beta` get Google's error format.
 
 ## Continue a Chat Completions conversation

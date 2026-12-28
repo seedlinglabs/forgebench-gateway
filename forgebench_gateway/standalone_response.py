@@ -20,6 +20,7 @@ from .gateway_core.deployment_pool import DeploymentLease
 from .gateway_core.errors import GatewayError, LimitExceeded, UnusableReply, standalone_error
 from .gateway_core.idempotency import Claim
 from .gateway_core.results import (
+    PATH_COUNT_TOKENS,
     PATH_MESSAGES,
     PATH_RESPONSES,
     PATH_RESPONSES_COMPACT,
@@ -33,6 +34,7 @@ from .gateway_core.valkey_idempotency import ValkeyClaim
 from .providers import customer_gateway, execution, unit_execution
 from .providers.checked_chat_stream import CHAT_ENVELOPE
 from .providers.streams import SseEvents
+from .harness_wire import error_body_anthropic
 from .sse_frame import SseFrame
 from .standalone_attempt import ProviderAttempt
 from .standalone_http import DIRECT_SEND, refusal_body
@@ -183,6 +185,9 @@ def error_response(request: Request, exc: GatewayError, *, translated: bool = Fa
     status = exc.status_code or 502
     if translated:
         body = refusal_body(request, status, "Upstream request failed" if exc.upstream else exc.detail)
+    elif request.scope["route"].path in (PATH_MESSAGES, PATH_COUNT_TOKENS):
+        plain = error_body_anthropic(status, None, exc.detail)
+        body = {**plain, "error": {**plain["error"], **body["error"]}}
     return JSONResponse(body, status_code=status, headers=headers)
 
 

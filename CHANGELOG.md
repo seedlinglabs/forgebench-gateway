@@ -41,6 +41,11 @@
 - An error after a provider's 2xx answer always has `x-should-retry: false`, so
   that SDKs don't pay twice. This now also covers embeddings, images, audio,
   reranking, moderation, OCR, Responses and failures of the gateway itself.
+- A provider's own `x-should-retry: false` on an error reaches the client on every
+  route, and the gateway's own retries follow it. `true` is never passed on.
+- Errors have the provider's request ID as `x-upstream-request-id`. A warning in the
+  log names it together with the gateway's `x-request-id`.
+- Provider errors on `/v1/messages` keep Anthropic's `"type": "error"` envelope.
 - Checked aliases pass only known members of a buffered reply, a Messages reply
   and a stored reply, so that a tool call can't hide in an unknown one.
 - If an upload takes a second or more, the client's key is checked again before
