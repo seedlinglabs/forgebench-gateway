@@ -19,6 +19,7 @@ from forgebench_gateway.gateway_core.sqlite_client_keys import SQLiteClientKeys
 from forgebench_gateway.gateway_core.valkey_rate_limit import ValkeyMinutes
 from forgebench_gateway.gateway_core.valkey_slots import ValkeySlots
 from forgebench_gateway.providers import transport
+from forgebench_gateway.providers.openai_chat import _Relay
 
 
 class SlowStore:
@@ -104,6 +105,23 @@ class KnownFaultsTest(unittest.IsolatedAsyncioTestCase):
                                         url, headers={}, content=b"{}", timeout=60,
                                     ):
                                         pass
+
+    async def test_events_before_a_broken_one_in_the_same_read_arrive(self):
+        good, bad = b'data: {"choices":[],"n":1}\n\n', b'data: {"choices":1}\n\n'
+        for backend in ("aiohttp", "httpx"):
+            with self.subTest(backend):
+                url = await self.serve([b"HTTP/1.1 200 OK\r\nconnection: close\r\n\r\n" + good + bad + good])
+                pools = transport.ClientPools(transport_name=backend)
+                async with pools.lifespan():
+                    with pools.bind():
+                        stream = await transport.open_stream(
+                            url, headers={}, content=b"{}", timeout=9, translate=_Relay("m", secrets=()),
+                        )
+                        self.assertEqual(await anext(stream), good)
+                        with self.assertRaises(GatewayError):
+                            await anext(stream)
+                        with self.assertRaises(StopAsyncIteration):
+                            await anext(stream)
 
     async def test_a_complete_reply_before_a_reset_stays_complete(self):
         url = await self.serve([b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n{}", None])
