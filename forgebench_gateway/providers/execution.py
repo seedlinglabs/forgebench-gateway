@@ -27,7 +27,8 @@ from ..gateway_core.results import (
     GatewayCompletion,
 )
 from ..prompt_sizing import PromptBound, claude_media_sizes, claude_pdf_estimate, token_sizes
-from . import customer_gateway
+from ..request_limits import BODY_LENGTH
+from . import customer_gateway, plausible
 from .responses import responses_usage
 from .streams import SseEvents
 from .usage import anthropic_usage
@@ -73,6 +74,9 @@ class Call:
     prompt_bound: PromptBound
     max_output_tokens: int | None
     requested_output_tokens: int | None = None
+    # Reported usage above these cannot be true. See plausible.
+    most_input: int = plausible.MOST_TOKENS
+    most_output: int = plausible.MOST_TOKENS
 
     @classmethod
     def from_request(
@@ -120,6 +124,7 @@ class Call:
             "max_completion_tokens",
             upstream.get("max_tokens", upstream.get("max_output_tokens")),
         )
+        requested = _requested_output_tokens(path, upstream)
         return cls(
             path,
             model,
@@ -130,7 +135,8 @@ class Call:
             0 if path in (PATH_COUNT_TOKENS, PATH_RESPONSES_INPUT_TOKENS) else completion,
             bound,
             limit if type(limit) is int and limit > 0 else None,
-            _requested_output_tokens(path, upstream),
+            requested,
+            *plausible.ceilings(BODY_LENGTH.get(), requested, upstream),
         )
 
 
@@ -197,6 +203,8 @@ class Outcome:
     responses_evidence: dict[str, int] | None = None
     # The adapter refused the request before any possible send.
     unsent: bool = False
+    # More usage than the request allows. Also unverified. See plausible.
+    implausible: bool = False
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -491,11 +499,11 @@ class _ObservedStream:
                 final = self.usage_final and usage is not None and not self.stream_error
                 if self.call.path == CHAT and self.call.provider == "azure":
                     final = final and self.terminal
-                await self.finish(Outcome(
+                await self.finish(plausible.checked(self.call, Outcome(
                     state, usage, 200, usage_final=final,
                     responses_evidence=self.responses_evidence if final else None,
                     messages_evidence=self.messages_evidence if final and self.terminal else None,
-                ))
+                )))
 
 
 async def execute(call: Call, admit: Admit, send: Callable[[], Awaitable]):
@@ -509,12 +517,12 @@ async def execute(call: Call, admit: Admit, send: Callable[[], Awaitable]):
         error = exc if isinstance(exc, GatewayError) else None
         with anyio.CancelScope(shield=True):
             await finish(
-                Outcome(
+                plausible.checked(call, Outcome(
                     "failed" if isinstance(exc, Exception) else "interrupted",
                     error.usage if error else None,
                     error.status_code if error else None,
                     unsent=budget_evidence.local_refusal(error),
-                )
+                ))
             )
         raise
     if isinstance(result, GatewayCompletion):
@@ -561,7 +569,7 @@ async def execute(call: Call, admit: Admit, send: Callable[[], Awaitable]):
             messages_evidence=_cache_evidence(raw) if verified and call.path == PATH_MESSAGES else None,
         )
     with anyio.CancelScope(shield=True):
-        await finish(outcome)
+        await finish(plausible.checked(call, outcome))
     return result
 
 

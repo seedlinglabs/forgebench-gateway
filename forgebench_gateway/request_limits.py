@@ -8,9 +8,13 @@ buffered JSON routes (OCR).
 
 from __future__ import annotations
 
+from contextvars import ContextVar
 from typing import AsyncIterator
 
 from starlette.requests import Request
+
+# Bytes in the body of the client's request, if body_memory counted them.
+BODY_LENGTH: ContextVar[int | None] = ContextVar("request_body_length", default=None)
 
 
 class BodyTooLarge(Exception):

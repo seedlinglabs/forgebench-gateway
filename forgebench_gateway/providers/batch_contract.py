@@ -18,6 +18,7 @@ from ..gateway_core.errors import GatewayError
 from ..gateway_core.tokens import estimate_tokens
 from ..prompt_sizing import usage_from_messages
 from . import batch_input
+from .plausible import MOST_TOKENS
 from .request_json import strict_json
 from .batch_limits import DEFAULT_LIMITS, BatchLimits
 
@@ -220,7 +221,7 @@ def usage(data: bytes, binding: dict, count: int, models: dict[str, str]) -> tup
             reported = body["usage"]
             p = reported["prompt_tokens"]
             c = reported["completion_tokens"] if chat else reported.get("completion_tokens", 0)
-            _require(type(p) is int and p > 0 and type(c) is int and 0 <= c <= (cap if chat else 0), 502)
+            _require(type(p) is int and 0 < p <= MOST_TOKENS and type(c) is int and 0 <= c <= (cap if chat else 0), 502)
             verify_totals(body, p, c)
             prompt += p
             completion += c

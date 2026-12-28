@@ -19,6 +19,7 @@ from ..gateway_core import budget_evidence
 from ..gateway_core.errors import GatewayError
 from ..gateway_core.wire_fields import MAX_TOOLS
 from . import openai_response_contract as contract, responses, stored_functions, stored_history, transport
+from .plausible import MOST_TOKENS
 from .request_json import strict_json
 
 _MAX_BYTES = 4 * 1024 * 1024
@@ -124,7 +125,7 @@ def _usage(data: dict, limit: int | None) -> dict:
     raw = data["usage"]
     if (
         raw.keys() != {"input_tokens", "output_tokens", "total_tokens", "input_tokens_details", "output_tokens_details"}
-        or not raw["input_tokens"] or not raw["output_tokens"] or raw["total_tokens"] > 2**31 - 1
+        or not raw["input_tokens"] or not raw["output_tokens"] or raw["total_tokens"] > MOST_TOKENS
         or limit is not None and raw["output_tokens"] > limit
     ):
         raise ValueError

@@ -13,13 +13,13 @@ from __future__ import annotations
 import os
 from asyncio import get_running_loop, timeout_at
 from collections.abc import Mapping
-from contextvars import ContextVar
 from dataclasses import dataclass, field
 from threading import Lock
 
 from fastapi import HTTPException, Request
 from starlette.types import Message, Receive
 
+from .request_limits import BODY_LENGTH
 from .standalone_config import ConfigurationError, positive_integer
 
 _LONGEST = 64 << 20
@@ -33,13 +33,6 @@ _PATIENCE, _RATE = 30.0, 16 << 10
 
 # The memory is shared by this many worker processes. forgebench_gateway.workers sets it.
 processes = 1
-
-_length: ContextVar[int | None] = ContextVar("request_body_length", default=None)
-
-
-def request_length() -> int | None:
-    """Bytes in the current client's request body, or None outside a counted request."""
-    return _length.get()
 
 
 class BodyRefused(HTTPException):
@@ -155,7 +148,7 @@ class BodyMemory:
             if length > self.longest:
                 raise BodyRefused(413, "Request body too large")
             room.hold(length)
-            _length.set(length)
+            BODY_LENGTH.set(length)
         request._receive = self._counted(request._receive, room, declared is None)
 
     def _counted(self, receive: Receive, room: Room, unknown: bool) -> Receive:
@@ -181,7 +174,7 @@ class BodyMemory:
                     if length > room.bytes:
                         # The server's buffer grows in steps too.
                         room.hold(min(2 * max(length, 32 << 10), self.longest))
-                    _length.set(length)
+                    BODY_LENGTH.set(length)
                 if not message.get("more_body", False):
                     done = True
                     room.slow = loop.time() - began >= 1

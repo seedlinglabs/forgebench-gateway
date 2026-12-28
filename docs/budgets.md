@@ -116,6 +116,14 @@ unavailable.
   limit. With several calls in flight, the shortfalls add up. `remaining` can
   go negative. New reservations must fit every applicable balance.
 - An interrupted stream or missing usage can leave a pending hold.
+- Usage that can't be true for the request isn't charged. The client gets its
+  reply, the hold stays pending and a warning names the attempt and the reported
+  counts, so that you can [settle it](guide.md#recover-a-pending-spend-reservation)
+  with the provider's invoice. This applies above twice the output limit plus
+  131,072 tokens, and for text above two input tokens per body byte plus 131,072.
+  Images, files, hosted tools and searches can add input that isn't in the
+  body, so those requests are only checked against 16,777,216 tokens. So is
+  output without a limit.
 - If the ledger is locked, full or unreachable once the provider has answered,
   the client still gets its reply, after at most about two seconds. See
   [late settlements](#late-settlements).

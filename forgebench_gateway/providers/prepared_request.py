@@ -16,7 +16,7 @@ from typing import Any
 
 from ..gateway_core.results import PATH_MESSAGES
 from ..prompt_sizing import PromptBound, completion_size
-from . import execution, openai_chat
+from . import execution, openai_chat, plausible
 from .native import Target
 from .request_json import request_decoder
 
@@ -157,10 +157,11 @@ class RequestEngine:
             limits["n"] = n
         alias, family, model = aliases[entry]
         prompt = usage + extra
+        requested = execution._requested_output_tokens(path, limits)
         call = execution.Call(
             path, alias, family, model, bool(stream), prompt, completion_size(prompt, limits),
             PromptBound(text, cache_writes=bool(cache), extra_text_tokens=extra),
-            max_completion or max_tokens or None, execution._requested_output_tokens(path, limits),
+            max_completion or max_tokens or None, requested, *plausible.ceilings(len(raw), requested),
         )
         kept = {"model": alias, "stream": bool(stream) if seen & _SEEN_STREAM else _ABSENT}
         if not seen & _SEEN_OPTIONS:

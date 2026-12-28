@@ -29,6 +29,7 @@ from ..gateway_core.errors import GatewayError
 from ..gateway_core.rate_limit import keep_estimate
 from ..gateway_core.results import PassthroughResult, UsageUnit
 from ..gateway_core.tokens import estimate_tokens
+from .plausible import MOST_TOKENS, embedding_ceiling
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,6 +58,8 @@ class UnitOutcome:
     local_embedding_tokens: int | None = None
     # The adapter refused the request before any possible send.
     unsent: bool = False
+    # More usage than the request allows. Also unverified. See plausible.
+    implausible: bool = False
 
 
 UnitFinish = Callable[[UnitOutcome], Awaitable[None]]
@@ -234,6 +237,8 @@ def _outcome(
         ) or "search_units" in billed or (
             prompt is not None and total is not None and prompt != total
         )
+    ceiling = embedding_ceiling(int(call.estimated_quantity)) if call.path == "/v1/embeddings" else MOST_TOKENS
+    implausible = any(count is not None and count > ceiling for count in (prompt, completion, total))
     return UnitOutcome(
         state,
         status,
@@ -242,7 +247,8 @@ def _outcome(
         completion,
         total,
         _count(billed.get("search_units")),
-        usage_unverified=unverified,
+        usage_unverified=unverified or implausible,
+        implausible=implausible,
     )
 
 

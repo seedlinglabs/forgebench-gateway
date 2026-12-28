@@ -414,6 +414,28 @@ class ReplyTest(LedgerCase):
                     await client.aclose()
                     await self.lifespan.__aexit__(None, None, None)
 
+    async def test_usage_that_cannot_be_true_keeps_the_hold(self):
+        body = {"model": "chat", "max_tokens": 9, "messages": [{"role": "user", "content": "Hi"}]}
+        for prompt, completion in ((2**40, 2), (4, 2**40), (2**64, 2), (4, 2**19)):
+            usage = {"prompt_tokens": prompt, "completion_tokens": completion, "total_tokens": prompt + completion}
+            for store in ("sqlite", "valkey"):
+                for stream in (False, True):
+                    with self.subTest(usage=usage, store=store, stream=stream):
+                        client = await self.start(store)
+                        with (
+                            mock.patch.object(self, "break_store"),
+                            mock.patch("forgebench_gateway.standalone_demo.USAGE", usage),
+                            self.assertLogs("forgebench_gateway.gateway_core.budget", "WARNING") as logs,
+                        ):
+                            response = await client.post("/v1/chat/completions", json={**body, "stream": stream})
+                        self.assertEqual(response.status_code, 200)
+                        self.assertTrue(response.text.endswith("data: [DONE]\n\n") if stream else response.json())
+                        self.assertNotIn("x-litellm-response-cost", response.headers)
+                        self.assertRegex(logs.output[0], r"Budget hold \S+ stays pending")
+                        self.assertEqual((self.states()[-1], self.calls), (None, 1))
+                        await client.aclose()
+                        await self.lifespan.__aexit__(None, None, None)
+
     async def test_a_settled_reply_keeps_its_cost_header(self):
         client = await self.start("sqlite")
         with mock.patch.object(self, "break_store"):

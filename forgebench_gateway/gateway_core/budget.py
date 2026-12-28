@@ -4,6 +4,7 @@ Amounts are integer multiples of a caller-selected unit. The caller supplies
 pricing and a stable opaque ID per billable attempt, never a raw API key.
 """
 
+import logging
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -13,6 +14,11 @@ from typing import Protocol, TypeVar
 
 from .errors import GatewayError, LimitExceeded
 from .settlement import settle
+
+logger = logging.getLogger(__name__)
+
+# Every store can keep this amount exactly.
+_MOST = 2**53 - 1
 
 
 def _amount(value: int) -> None:
@@ -157,6 +163,15 @@ def capture_settlement():
         _current_settlement.reset(token)
 
 
+def _reported(outcome: object) -> str:
+    usage = getattr(outcome, "usage", None) or {
+        "prompt_tokens": getattr(outcome, "prompt_tokens", None), "total_tokens": getattr(outcome, "total_tokens", None),
+    }
+    # A number can have thousands of digits.
+    counts = ((name, usage.get(name)) for name in ("prompt_tokens", "completion_tokens", "total_tokens"))
+    return ", ".join(f"{name} {n if n < 2**64 else 'above 64 bits'}" for name, n in counts if type(n) is int)
+
+
 def budget_admit(
     store: BudgetStore,
     quote: Callable[[Call], Hold],
@@ -189,6 +204,12 @@ def budget_admit(
             if receipt is not None:
                 receipt.finishes += 1
             actual = measure(call, outcome)
+            if getattr(outcome, "implausible", False) or actual is not None and actual > _MOST:
+                actual = None
+                logger.warning(
+                    "Budget hold %s stays pending. The provider reported more usage than the request allows: %s",
+                    hold.attempt, _reported(outcome),
+                )
             settled = await settle(lambda: store.settle(hold, actual), hold.attempt, actual)
             # A late settlement completes no receipt, so its reply carries no cost header.
             if settled and receipt is not None:
