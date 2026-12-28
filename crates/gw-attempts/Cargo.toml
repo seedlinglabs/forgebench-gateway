@@ -19,6 +19,7 @@ gw-wire = { path = "../gw-wire" }
 tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
 
 [dev-dependencies]
+gw-bridges = { path = "../gw-bridges" }
 gw-golden = { path = "../gw-golden" }
 gw-http-client = { path = "../gw-http-client" }
 gw-prov-claude-chat = { path = "../gw-prov-claude-chat" }

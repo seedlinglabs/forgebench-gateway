@@ -103,18 +103,25 @@ impl ReplyReader for BridgedReader {
     }
 
     fn stream(self: Box<Self>, head: &ReplyHead) -> Box<dyn StreamStage> {
-        Box::new(BridgedStream {
-            inner: self.inner.stream(head),
-            convert: self.convert,
-            chat: Vec::new(),
-        })
+        bridge(self.inner.stream(head), self.convert)
     }
+}
+
+/// Put a converter behind a Chat stream. `inner` may hold a usage observer.
+///
+/// Feed it one event of the provider at a time. `inner` takes all of a chunk before the converter
+/// can refuse any of it, so with several events the observer counts usage that came too late.
+/// After [`Broken::ReadTail`] `inner` still gets what is fed, for its usage. After
+/// [`Broken::Now`] it gets nothing.
+pub fn bridge(inner: Box<dyn StreamStage>, convert: Box<dyn Convert>) -> Box<dyn StreamStage> {
+    Box::new(BridgedStream { inner, convert, chat: Vec::new(), failed: None })
 }
 
 struct BridgedStream {
     inner: Box<dyn StreamStage>,
     convert: Box<dyn Convert>,
     chat: Vec<u8>,
+    failed: Option<Broken>,
 }
 
 fn broken() -> GatewayError {
@@ -127,18 +134,35 @@ impl BridgedStream {
         let result = self.convert.feed(&self.chat, &mut text);
         self.chat.clear();
         out.extend_from_slice(text.as_bytes());
-        result.map_err(|_| broken())
+        result.map_err(|kind| {
+            self.failed = Some(kind);
+            broken()
+        })
     }
 }
 
 impl StreamStage for BridgedStream {
     fn feed(&mut self, chunk: &[u8], out: &mut Vec<u8>) -> Result<(), GatewayError> {
+        if let Some(failed) = self.failed {
+            if failed == Broken::ReadTail {
+                let _ = self.inner.feed(chunk, &mut self.chat);
+                self.chat.clear();
+            }
+            return Err(broken());
+        }
         let result = self.inner.feed(chunk, &mut self.chat);
         self.pass(out)?;
         result
     }
 
     fn finish(&mut self, out: &mut Vec<u8>) -> Result<Outcome, GatewayError> {
+        if let Some(failed) = self.failed {
+            if failed == Broken::ReadTail {
+                let _ = self.inner.finish(&mut self.chat);
+                self.chat.clear();
+            }
+            return Err(broken());
+        }
         let outcome = self.inner.finish(&mut self.chat)?;
         let keep = |error| GatewayError { proof: outcome.proof, ..error };
         self.pass(out).map_err(keep)?;

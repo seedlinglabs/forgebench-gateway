@@ -23,4 +23,4 @@ pub use errors::messages_error;
 pub use google_reply::{GoogleStream, chat_to_google};
 pub use messages::{TOOL_ERROR_PREFIX, messages_to_chat, require_preserved};
 pub use messages_reply::{MessagesStream, Offered, chat_to_message};
-pub use stage::{BridgedReader, Broken, Client, Convert};
+pub use stage::{BridgedReader, Broken, Client, Convert, bridge};

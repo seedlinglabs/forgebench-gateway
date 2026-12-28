@@ -12,6 +12,7 @@
 //! - A stream's settlement comes before the bytes that end it.
 
 mod admission;
+mod cuts;
 mod gateway;
 mod guards;
 mod hints;

@@ -1,6 +1,7 @@
 //! One client request from its claim to its last byte.
 
 use crate::admission::{Admitter, Budget, Counts, OnSettled};
+use crate::cuts::Cuts;
 use crate::guards::{OpenClaim, Rest, Sends, Slot};
 use crate::hints::ClientHints;
 use crate::live::{Live, Pumped};
@@ -625,7 +626,15 @@ impl Core {
             let tools = declares_tools(&job.request);
             let (stage, watch) = Watched::new(reader.stream(&reply.head), &call, tools);
             let stage = job.shape.stream(Box::new(stage));
-            let live = Live::new(self.clone(), held, reply.body, stage, watch, lease.take());
+            let live = Live::new(
+                self.clone(),
+                held,
+                reply.body,
+                stage,
+                watch,
+                Cuts::new(&call),
+                lease.take(),
+            );
             let opened = live.open(deadline, started).await;
             return opened.map(|live| Answer::Live(Box::new(live))).map_err(|broken| {
                 *lease = broken.lease;

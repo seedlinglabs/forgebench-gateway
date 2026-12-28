@@ -6,6 +6,7 @@
 //! fails, the stream is cut instead.
 
 use crate::admission::Held;
+use crate::cuts::{Cuts, Tail};
 use crate::gateway::{Core, late};
 use crate::guards::Rest;
 use crate::tasks::{Running, Tasks};
@@ -72,6 +73,9 @@ pub(crate) struct Live {
     open: Option<Open>,
     watch: Watch,
     stage: Box<dyn StreamStage>,
+    cuts: Cuts,
+    /// What came in the same read as an event that a stage refused.
+    left: Bytes,
     rest: Rest,
     buffer: Vec<u8>,
     next: Next,
@@ -85,12 +89,15 @@ impl Live {
         body: Box<dyn ProviderBody>,
         stage: Box<dyn StreamStage>,
         watch: Watch,
+        cuts: Cuts,
         lease: Option<Lease>,
     ) -> Self {
         Self {
             open: Some(Open { held, body, watch: watch.clone() }),
             watch,
             stage,
+            cuts,
+            left: Bytes::new(),
             rest: Rest { lease, ..Rest::default() },
             buffer: Vec::new(),
             next: Next::Read,
@@ -143,9 +150,15 @@ impl Live {
         }
     }
 
-    /// Run one chunk, or the end of the body, through every stage.
+    /// Run one chunk, or the end of the body, through every stage. Each event passes all of them
+    /// before the next one, so the observer never knows more than the check behind it.
     fn step(&mut self, chunk: Option<Bytes>) -> Next {
         let Some(chunk) = chunk else {
+            if self.watch.release()
+                && let Err(error) = self.released(true)
+            {
+                return Next::Refused(error, true);
+            }
             let mut tail = Vec::new();
             return match self.stage.finish(&mut tail) {
                 Ok(_) => Next::Complete(tail),
@@ -155,10 +168,27 @@ impl Live {
                 }
             };
         };
-        match self.stage.feed(&chunk, &mut self.buffer) {
-            Ok(()) => Next::Read,
-            Err(error) => Next::Refused(error, false),
+        let mut at = 0;
+        while let Some(rest) = chunk.get(at..).filter(|rest| !rest.is_empty()) {
+            let (used, _) = self.cuts.next(rest);
+            at += used;
+            let event = rest.get(..used).unwrap_or(rest);
+            let fed = self.stage.feed(event, &mut self.buffer);
+            if let Err(error) = fed.and_then(|()| self.released(false)) {
+                self.left = chunk.slice(at.min(chunk.len())..);
+                return Next::Refused(error, false);
+            }
         }
+        Next::Read
+    }
+
+    /// Bring the events that the reply contract held back through every stage, one by one.
+    fn released(&mut self, mut more: bool) -> Result<(), GatewayError> {
+        while more || self.watch.waiting() > 0 {
+            more = false;
+            self.stage.feed(&[], &mut self.buffer)?;
+        }
+        Ok(())
     }
 
     async fn abort(mut self, error: GatewayError, by_client: bool) -> Failed {
@@ -266,15 +296,16 @@ impl Live {
     ) -> Pumped {
         let ending = if self.watch.failed() {
             Ending::Failed
-        } else if ended {
+        } else if ended && self.watch.decided() {
             Ending::Clean(Evidence::default())
         } else {
+            let left = std::mem::take(&mut self.left);
             let limit = Instant::now() + Duration::from_secs(TailBudget::SECONDS);
             let drained = tokio::select! {
                 biased;
                 () = self.core.tasks.stopped() => None,
                 () = out.gone() => None,
-                drained = timeout_at(limit, drain(&mut self.open, &mut *self.stage)) => drained.ok(),
+                drained = timeout_at(limit, drain(&mut self.open, &mut *self.stage, &mut self.cuts, left, ended)) => drained.ok(),
             };
             drained.unwrap_or(Ending::Cancelled)
         };
@@ -307,22 +338,44 @@ async fn write(tasks: &Tasks, out: &mut dyn ResponseWriter, bytes: &[u8]) -> Res
     }
 }
 
-async fn drain(open: &mut Option<Open>, stage: &mut dyn StreamStage) -> Ending {
-    let (mut budget, mut unread) = (TailBudget::new(), Vec::new());
+/// Read on for the usage. The refusal stands, and only the observer inside still cares.
+async fn drain(
+    open: &mut Option<Open>,
+    stage: &mut dyn StreamStage,
+    cuts: &mut Cuts,
+    mut chunk: Bytes,
+    ended: bool,
+) -> Ending {
+    let (mut tail, mut unread) = (Tail::new(), Vec::new());
     let Some(open) = open else { return Ending::Cancelled };
+    if !open.watch.wanted(stage) {
+        return Ending::Cancelled;
+    }
     loop {
-        match open.body.next().await {
-            Ok(Some(chunk)) => {
-                // The refusal stands. Only the observer inside still cares.
-                let _ = stage.feed(&chunk, &mut unread);
-                unread.clear();
-                if open.watch.failed() {
-                    return Ending::Failed;
-                }
-                if !budget.take(&chunk) {
-                    return Ending::Cancelled;
-                }
+        while let waiting @ 1.. = open.watch.waiting() {
+            let _ = stage.feed(&[], &mut unread);
+            unread.clear();
+            if open.watch.failed() {
+                return Ending::Failed;
             }
+            if !tail.take(waiting, true) {
+                return Ending::Cancelled;
+            }
+        }
+        while !chunk.is_empty() {
+            let (used, ended) = cuts.next(&chunk);
+            let event = chunk.split_to(used.clamp(1, chunk.len()));
+            let _ = stage.feed(&event, &mut unread);
+            unread.clear();
+            if open.watch.failed() {
+                return Ending::Failed;
+            }
+            if !tail.take(event.len(), ended) {
+                return Ending::Cancelled;
+            }
+        }
+        match if ended { Ok(None) } else { open.body.next().await } {
+            Ok(Some(next)) => chunk = next,
             Ok(None) => {
                 let _ = stage.finish(&mut unread);
                 return Ending::Clean(Evidence::default());
