@@ -136,6 +136,12 @@ what costs extra: web search and other tools that the provider runs, remote MCP
 servers, server-side compaction, priority and fast tiers, US-only inference, audio
 and PDFs. In Codex, set `web_search = "disabled"` for models that offer it.
 
+Searches can't have a price yet. That would need a price per search in the policy, a
+limit on the searches of one request that the provider enforces (`max_uses` at
+Anthropic, `max_tool_calls` at OpenAI), a hold for all of them and for the text they
+bring in, up to the model's context window, and a count of the searches from the final
+reply, also in streams.
+
 ## What happens on a call
 
 When you enable budgets, every inference call needs a client or team budget

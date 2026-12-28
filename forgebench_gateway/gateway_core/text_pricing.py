@@ -25,8 +25,9 @@ if TYPE_CHECKING:
     from ..providers.execution import Call, Finish, Outcome
 
 NOT_ONLY_TOKENS = (
-    "A budget covers tokens at the model's normal price only. Remove web search and other tools that the provider "
-    "runs, faster service tiers, audio and files from the request"
+    "A budget covers tokens at the model's normal price only. Turn off web search in your client "
+    '(Codex: web_search = "disabled"), and remove other tools that the provider runs, faster service tiers, '
+    "audio and files from the request"
 )
 NO_PRICE = "This model has no price for this operation, so it is unavailable with a budget"
 NO_IMAGE_RULE = "No rule is known for how this model bills images, so they are unavailable with a budget"
