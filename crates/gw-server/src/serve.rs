@@ -23,6 +23,8 @@ pub struct Options {
     pub tls: Option<(PathBuf, Option<PathBuf>)>,
     /// `--max-body-bytes`
     pub max_body: u64,
+    /// `--max-body-memory` and `--max-client-body-memory`: see [`crate::Limits`].
+    pub body_memory: (Option<u64>, Option<u64>),
     /// `--log-file`: every line also goes here and survives a crash.
     /// Late settlements write their spend to it.
     pub log: Option<PathBuf>,
@@ -37,6 +39,7 @@ impl Default for Options {
             python_only: false,
             tls: None,
             max_body: MAX_BODY,
+            body_memory: (None, None),
             log: None,
         }
     }
@@ -45,7 +48,7 @@ impl Default for Options {
 /// What `serve` takes.
 pub const USAGE: &str = "usage: forgebench-gateway serve [--listen ADDRESS:PORT] [--threads N]
        [--python-socket PATH [--python-only]] [--tls-cert FILE [--tls-key FILE]] [--max-body-bytes N]
-       [--log-file PATH]";
+       [--max-body-memory BYTES] [--max-client-body-memory BYTES] [--log-file PATH]";
 
 impl Options {
     /// Read the arguments after `serve`. An error never repeats an argument, because it could be a credential.
@@ -66,6 +69,12 @@ impl Options {
                 "--tls-cert" => cert = Some(PathBuf::from(value()?)),
                 "--tls-key" => key = Some(PathBuf::from(value()?)),
                 "--max-body-bytes" => options.max_body = value()?.parse().map_err(|_| USAGE)?,
+                "--max-body-memory" => {
+                    options.body_memory.0 = Some(value()?.parse().map_err(|_| USAGE)?);
+                }
+                "--max-client-body-memory" => {
+                    options.body_memory.1 = Some(value()?.parse().map_err(|_| USAGE)?);
+                }
                 "--log-file" => options.log = Some(value()?.into()),
                 _ => return Err(USAGE.to_owned()),
             }
@@ -161,6 +170,8 @@ async fn serve(config: Config, options: &Options, extras: Extras) -> Result<(), 
         python: options.python.clone(),
         python_only: options.python_only,
         max_body: options.max_body,
+        threads: options.threads,
+        body_memory: options.body_memory,
         ..extras
     };
     let app = build(config, extras).map_err(|error| error.0)?;

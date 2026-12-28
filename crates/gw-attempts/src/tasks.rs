@@ -80,6 +80,8 @@ impl Tasks {
         work: impl Future<Output = T> + Send + 'static,
     ) -> Option<T> {
         let (send, receive) = oneshot::channel();
+        // Each async block below would keep room for `work` twice, so together eight times.
+        let work = Box::pin(work);
         self.spawn(async move {
             // A failed send returns the value here, and dropping it undoes what it holds.
             drop(send.send(work.await));
@@ -103,6 +105,7 @@ impl Tasks {
         }
         self.0.settling.fetch_add(1, SeqCst);
         let settling = Settling(self.clone());
+        let work = Box::pin(work);
         self.spawn(async move {
             let _settling = settling;
             work.await;

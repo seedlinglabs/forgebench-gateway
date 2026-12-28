@@ -4,6 +4,7 @@ use crate::app::{App, Shared};
 use crate::auth::Keys;
 use crate::caches::Caches;
 use crate::managed::{Objects, Providers, Shares};
+use crate::memory::{Limits, Memory};
 use crate::owner::Ownership;
 use crate::translators::{Rules, registry};
 use crate::valkey;
@@ -37,6 +38,11 @@ pub struct Extras {
     pub python_only: bool,
     /// Longest request body in bytes. More is a 413.
     pub max_body: u64,
+    /// Threads that serve. Python keeps a pool of provider connections in each worker, so the one
+    /// pool here has to be larger by as much.
+    pub threads: usize,
+    /// Bytes that all request bodies together may take, and those of one client. See [`Limits`].
+    pub body_memory: (Option<u64>, Option<u64>),
     /// Where lines for the operator go.
     pub log: Log,
     /// The clock of every rule that needs one, except in durable stores.
@@ -63,6 +69,8 @@ impl Default for Extras {
             python: None,
             python_only: false,
             max_body: MAX_BODY,
+            threads: 1,
+            body_memory: (None, None),
             log: Arc::new(|line| eprintln!("{line}")),
             clock: Arc::new(SystemClock::new()),
             client: None,
@@ -92,6 +100,8 @@ pub fn build(config: Config, extras: Extras) -> Result<App, ConfigError> {
         python,
         python_only,
         max_body,
+        threads,
+        body_memory: (total, share),
         log,
         clock,
         client,
@@ -100,6 +110,7 @@ pub fn build(config: Config, extras: Extras) -> Result<App, ConfigError> {
         on_settled,
         budget,
     } = extras;
+    let memory = Memory::new(Limits::new(total, share, max_body).map_err(ConfigError)?);
     let bridge = match python {
         Some(socket) => {
             let bridge = Bridge::new(socket, Some(max_body));
@@ -169,7 +180,7 @@ pub fn build(config: Config, extras: Extras) -> Result<App, ConfigError> {
     let (client, providers) = match client {
         Some(client) => (client, objects),
         None => {
-            let real = Arc::new(open_client(&config)?);
+            let real = Arc::new(open_client(&config, threads)?);
             let providers = objects.unwrap_or_else(|| Providers::new(&real));
             (real as Arc<dyn ProviderClient>, Some(providers))
         }
@@ -261,6 +272,7 @@ pub fn build(config: Config, extras: Extras) -> Result<App, ConfigError> {
         metrics,
         clock,
         max_body,
+        memory,
         limited_clients,
         max_upload: config
             .process
@@ -284,7 +296,15 @@ fn unserved(config: &Config, objects: &Objects) -> Vec<&'static str> {
     lines
 }
 
-fn open_client(config: &Config) -> Result<Client, ConfigError> {
+/// The pool limits of a client that serves for `threads` Python workers.
+pub(crate) fn pools(threads: usize) -> gw_http_client::Limits {
+    let one = gw_http_client::Limits::default();
+    let threads = threads.max(1);
+    let (connections, idle) = (one.connections * threads, one.idle * threads);
+    gw_http_client::Limits { connections, idle, ..one }
+}
+
+fn open_client(config: &Config, threads: usize) -> Result<Client, ConfigError> {
     let process = &config.process;
     let path = |path: &Option<PathBuf>| path.as_ref().map(|p| p.to_string_lossy().into_owned());
     let (file, directory) = (path(&process.tls_cert_file), path(&process.tls_cert_dir));
@@ -299,7 +319,8 @@ fn open_client(config: &Config) -> Result<Client, ConfigError> {
         ("no_proxy", proxies.no_proxy.clone()),
     ];
     let vars = vars.into_iter().filter_map(|(name, value)| Some((name.to_owned(), value?)));
-    Client::new(Options { proxies: Proxies::from_env(vars)?, ..Options::new(trust) })
+    let (proxies, limits) = (Proxies::from_env(vars)?, pools(threads));
+    Client::new(Options { proxies, limits, ..Options::new(trust) })
 }
 
 fn book(budget: &BudgetConfig) -> rules::PriceBook {
@@ -385,7 +406,7 @@ pub(crate) fn batches(config: &Config, log: &Log) -> Option<gw_batches::Batches>
     };
     let mut config = config.clone();
     config.managed.stored = None;
-    let providers = Providers::new(&Arc::new(open_client(&config).ok()?));
+    let providers = Providers::new(&Arc::new(open_client(&config, 1).ok()?));
     Objects::open(&config, &shares, &providers, log).ok()?.batches
 }
 

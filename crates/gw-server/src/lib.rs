@@ -23,6 +23,7 @@ mod managed;
 #[allow(dead_code)]
 #[path = "../../gw-http-client/adapters/managed_http.rs"]
 mod managed_http;
+mod memory;
 pub mod owner;
 mod reroute;
 pub mod serve;
@@ -34,4 +35,5 @@ mod watched;
 pub use app::App;
 pub use build::{Extras, build};
 pub use managed::{Providers, reconcile_batches};
+pub use memory::Limits;
 pub use reroute::Reroute;

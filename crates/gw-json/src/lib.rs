@@ -30,6 +30,13 @@ pub struct JsonError {
     pub what: &'static str,
 }
 
+impl JsonError {
+    /// The text had more values than [`JsonText::client_within`] allowed. It may be valid.
+    pub fn too_many(&self) -> bool {
+        self.what == what::TOO_MANY
+    }
+}
+
 impl std::fmt::Display for JsonError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{} at byte {}", self.what, self.at)
@@ -54,6 +61,7 @@ pub mod what {
     /// Valid for Python's `json.loads`, but not text that UTF-8 can carry.
     pub const SURROGATE: &str = "unpaired surrogate";
     pub const TOO_LARGE: &str = "text is too large";
+    pub const TOO_MANY: &str = "too many values";
     pub const TRAILING: &str = "trailing data";
     pub const UNTERMINATED: &str = "unterminated string";
     pub const UTF8: &str = "invalid UTF-8";

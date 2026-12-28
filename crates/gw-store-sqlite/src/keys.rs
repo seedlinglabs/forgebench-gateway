@@ -3,10 +3,12 @@
 //! [`KeyRegistry`] changes keys and blocks its thread. [`SqliteKeys`] looks them up for
 //! requests. Its own thread proves with `PRAGMA data_version` that grants in memory still
 //! match the file, once per batch of waiting requests, so a change that was committed
-//! before a lookup started always counts. Python does this on its event loop, except in
-//! WAL mode, where SQLite can sleep for seconds. Here nothing touches SQLite on the runtime.
+//! before a lookup started always counts. A key that was found before is proven on the
+//! caller's thread instead, as Python does on its event loop: that check never waits for a
+//! lock, and it spares each request two changes of thread. In WAL mode SQLite can sleep for
+//! seconds, so there every lookup goes to the thread.
 
-use crate::files::{FileId, open, owned_privately};
+use crate::files::{FileId, open, owned_privately, with_suffix};
 use crate::grants::{ClientAccess, KeyInfo, digest, registration_digest};
 use crate::text::{dump_list, parse_list, uuid4_hex};
 use crate::{KeyError, ledger::column_optional, ledger::column_text};
@@ -18,6 +20,7 @@ use std::fs::{self, OpenOptions};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::sync::{Mutex, TryLockError};
 use std::time::Duration;
 use tokio::sync::oneshot;
 
@@ -263,9 +266,10 @@ enum Ask {
     Active([u8; 32], oneshot::Sender<Result<Option<KeyInfo>, StoreError>>),
 }
 
-/// Lookups for requests. Cheap to share, and never blocks the runtime.
+/// Lookups for requests. Cheap to share, and never waits for a lock on the runtime.
 pub struct SqliteKeys {
     asks: SyncSender<Ask>,
+    known: Mutex<Known>,
 }
 
 /// Lookups that can wait. Python allows 1,024 per worker process.
@@ -279,10 +283,12 @@ impl SqliteKeys {
         KeyRegistry::open(path, create)?;
         let (asks, queue) = sync_channel(MAX_WAITING);
         let reader = Reader { path: path.to_owned(), open: None };
+        let known =
+            Known { path: path.to_owned(), wal: with_suffix(path, "-wal"), open: None, turn: 0 };
         std::thread::Builder::new()
             .name("gw-sqlite-keys".into())
             .spawn(move || reader.run(&queue))?;
-        Ok(Self { asks })
+        Ok(Self { asks, known: Mutex::new(known) })
     }
 
     async fn ask<T>(
@@ -305,7 +311,85 @@ impl KeyStore for SqliteKeys {
         &'a self,
         digest: &'a [u8; 32],
     ) -> BoxFuture<'a, Result<Option<Caller>, StoreError>> {
-        Box::pin(self.ask(|reply| Ask::Grants(*digest, reply)))
+        Box::pin(async move {
+            // The turn is from before the read below, so a commit in between makes it stale.
+            let turn = match self.known(|known| known.check(digest)) {
+                Some(Ok(caller)) => return Ok(Some(caller)),
+                Some(Err(turn)) => turn,
+                None => None,
+            };
+            let found = self.ask(|reply| Ask::Grants(*digest, reply)).await?;
+            if let (Some(turn), Some(caller)) = (turn, &found) {
+                self.known(|known| known.remember(turn, *digest, caller));
+            }
+            Ok(found)
+        })
+    }
+}
+
+impl SqliteKeys {
+    /// `None` if another request is in there. Nobody waits: the thread can answer too.
+    fn known<T>(&self, run: impl FnOnce(&mut Known) -> T) -> Option<T> {
+        match self.known.try_lock() {
+            Ok(mut known) => Some(run(&mut known)),
+            Err(TryLockError::Poisoned(broken)) => {
+                self.known.clear_poison();
+                let mut known = broken.into_inner();
+                known.open = None;
+                Some(run(&mut known))
+            }
+            Err(TryLockError::WouldBlock) => None,
+        }
+    }
+}
+
+/// Grants that the thread has read, and a connection of its own that proves they are current.
+struct Known {
+    path: PathBuf,
+    wal: PathBuf,
+    open: Option<Open>,
+    /// Counts how often the grants were forgotten.
+    turn: u64,
+}
+
+impl Known {
+    /// The caller if its grant is here and nothing was committed since it was read. Otherwise
+    /// the turn for [`remember`](Self::remember), or `None` if that can't be told without waiting.
+    fn check(&mut self, digest: &[u8; 32]) -> Result<Caller, Option<u64>> {
+        if self.current().is_err() {
+            self.open = None;
+            return Err(None);
+        }
+        match self.open.as_ref().and_then(|open| open.grants.get(digest)) {
+            Some(caller) => Ok(caller.clone()),
+            None => Err(Some(self.turn)),
+        }
+    }
+
+    fn current(&mut self) -> Result<(), Failed> {
+        let id = identity(&self.path)?;
+        if fs::symlink_metadata(&self.wal).is_ok() {
+            return Err(Failed { busy: false });
+        }
+        if self.open.as_ref().is_none_or(|open| open.id != id) {
+            self.open = None;
+            self.turn += 1;
+            let db = open(&self.path, false, Duration::ZERO)?;
+            self.open = Some(Open { db, id, version: 0, grants: HashMap::new() });
+        }
+        let Some(open) = self.open.as_mut() else { return Err(Failed { busy: false }) };
+        if open.renew()? {
+            self.turn += 1;
+        }
+        Ok(())
+    }
+
+    fn remember(&mut self, turn: u64, digest: [u8; 32], caller: &Caller) {
+        if let Some(open) = self.open.as_mut().filter(|_| self.turn == turn)
+            && open.grants.len() < MAX_CACHED
+        {
+            open.grants.insert(digest, caller.clone());
+        }
     }
 }
 
@@ -315,6 +399,20 @@ struct Open {
     version: i64,
     /// Grants read at `version` or later. Unknown keys are never kept: anyone can invent them.
     grants: HashMap<[u8; 32], Caller>,
+}
+
+impl Open {
+    /// Forget the grants if anything was committed. True if so.
+    fn renew(&mut self) -> Result<bool, Failed> {
+        let version =
+            self.db.prepare_cached("PRAGMA data_version")?.query_row([], |row| row.get(0))?;
+        let changed = self.version != version;
+        if changed {
+            self.grants.clear();
+            self.version = version;
+        }
+        Ok(changed)
+    }
 }
 
 struct Reader {
@@ -332,6 +430,14 @@ impl From<rusqlite::Error> for Failed {
         let busy = matches!(code, Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked));
         Self { busy }
     }
+}
+
+fn identity(path: &Path) -> Result<FileId, Failed> {
+    let info = fs::symlink_metadata(path).map_err(|_| Failed { busy: false })?;
+    if !info.is_file() || !owned_privately(&info) || info.mode() & 0o400 == 0 {
+        return Err(Failed { busy: false });
+    }
+    Ok(FileId::of(&info))
 }
 
 impl Reader {
@@ -360,17 +466,9 @@ impl Reader {
         }
     }
 
-    fn identity(&self) -> Result<FileId, Failed> {
-        let info = fs::symlink_metadata(&self.path).map_err(|_| Failed { busy: false })?;
-        if !info.is_file() || !owned_privately(&info) || info.mode() & 0o400 == 0 {
-            return Err(Failed { busy: false });
-        }
-        Ok(FileId::of(&info))
-    }
-
     /// Answers and removes asks from the batch. On an error the rest get no answer.
     fn answer(&mut self, batch: &mut Vec<Ask>) -> Result<(), Failed> {
-        let id = self.identity()?;
+        let id = identity(&self.path)?;
         if self.open.as_ref().is_none_or(|open| open.id != id) {
             self.open = None;
             let db = open(&self.path, false, BUSY)?;
@@ -379,12 +477,7 @@ impl Reader {
         let Some(open) = self.open.as_mut() else { return Err(Failed { busy: false }) };
         // This version is older than any row read below. If a commit lands in between,
         // the next check sees another version and forgets those rows.
-        let version =
-            open.db.prepare_cached("PRAGMA data_version")?.query_row([], |row| row.get(0))?;
-        if open.version != version {
-            open.grants.clear();
-            open.version = version;
-        }
+        open.renew()?;
         let mut found: HashMap<[u8; 32], Option<Caller>> = HashMap::new();
         for ask in batch.iter() {
             if let Ask::Grants(digest, reply) = ask
@@ -407,7 +500,7 @@ impl Reader {
             }
         }
         // Whatever was read must have come from the file that is still there.
-        let now = self.identity()?;
+        let now = identity(&self.path)?;
         let Some(open) = self.open.as_mut() else { return Err(Failed { busy: false }) };
         if now.file != id.file {
             return Err(Failed { busy: false });
@@ -464,4 +557,52 @@ fn read_active(
     let Some(row) = rows.next()? else { return Ok(Ok(None)) };
     let Ok(key_id) = column_text(row, 4).map(str::to_owned) else { return Ok(Err(INVALID)) };
     Ok(access(row).map(|access| Some(KeyInfo { key_id, access, blocked: false })))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[tokio::test]
+    async fn a_known_key_needs_no_other_thread_until_something_changes() {
+        let dir = std::env::temp_dir().join(format!("gw-known-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        fs::set_permissions(&dir, PermissionsExt::from_mode(0o700)).unwrap();
+        let path = dir.join("keys.db");
+        let registry = KeyRegistry::open(&path, true).unwrap();
+        let access = ClientAccess {
+            client_id: "a".into(),
+            models: ["m".to_owned()].into(),
+            operations: None,
+            expires_at: None,
+        };
+        let id = registry.register("key", &access).unwrap();
+        let key = digest("key");
+        let keys = SqliteKeys::open(&path, false).unwrap();
+        let known = || keys.known(|known| known.check(&key).is_ok()).unwrap();
+        assert!(!known());
+        assert!(keys.lookup(&key).await.unwrap().is_some());
+        assert!(known());
+        // A turn from before a commit is worthless afterwards.
+        let turn = keys.known(|known| known.turn).unwrap();
+        registry.set_blocked(&id, true).unwrap();
+        assert!(!known());
+        let caller = access.caller(key);
+        keys.known(|known| known.remember(turn, key, &caller)).unwrap();
+        assert!(!known());
+        assert!(keys.lookup(&key).await.unwrap().is_none());
+        registry.set_blocked(&id, false).unwrap();
+        assert!(keys.lookup(&key).await.unwrap().is_some() && known());
+        // Locked, or in WAL mode: only the thread may wait.
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch("BEGIN EXCLUSIVE").unwrap();
+        assert!(!known());
+        db.execute_batch("COMMIT; PRAGMA journal_mode = WAL; UPDATE client_keys SET blocked = 1")
+            .unwrap();
+        assert!(!known());
+        assert!(keys.lookup(&key).await.unwrap().is_none());
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }

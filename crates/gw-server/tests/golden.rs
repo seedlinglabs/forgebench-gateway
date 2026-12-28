@@ -670,17 +670,6 @@ fn explained(case: &Case, all: &[gw_golden::replay::Finding]) -> Option<&'static
     if every(&rounded) {
         return Some("audio seconds are rounded up in Call.units (no price uses them)");
     }
-    const CHECKED: [&str; 2] =
-        ["openai/chat/checked-stream/bad-json", "openai_compatible/chat/checked-stream/bad-json"];
-    let tiny = |f: &gw_golden::replay::Finding| f.split == gw_golden::Split::SingleBytes;
-    if CHECKED.contains(&&*case.id)
-        && all.iter().all(tiny)
-        && every(&|d| pending(d) || is(d, "outcome.state", "complete", "interrupted"))
-    {
-        return Some(
-            "known: single bytes use up the 128 reads after a refused stream (hold stays)",
-        );
-    }
     // Python sent a second request, as the gateway does. The recorder had no reply and crashed.
     const UNSCRIPTED: [&str; 2] = [
         "anthropic/messages/hosted/standalone-deployment-state-single-attempt-messages-never-retry-an-upstream-reje.1",

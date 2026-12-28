@@ -150,21 +150,42 @@ impl SseEvents {
 pub struct TailBudget {
     bytes: usize,
     chunks: u8,
+    /// The last two bytes of the unfinished event, and how many of them there are.
+    last: ([u8; 2], usize),
 }
 
 impl TailBudget {
     /// Time limit for the whole tail.
     pub const SECONDS: u64 = 1;
 
-    /// 64 KiB and 128 chunks.
+    /// 64 KiB and 128 chunks that end an event.
     pub fn new() -> Self {
-        Self { bytes: 64 * 1024, chunks: 128 }
+        Self { bytes: 64 * 1024, chunks: 128, last: ([0; 2], 0) }
     }
 
     /// Count one chunk that was read. False if no further one may be read.
-    pub fn take(&mut self, len: usize) -> bool {
-        self.bytes = self.bytes.saturating_sub(len);
-        self.chunks = self.chunks.saturating_sub(1);
+    ///
+    /// Python counts every chunk, and there one is nearly always a whole event. Here a chunk
+    /// without the end of an event costs only its bytes, so that a network which delivers
+    /// single bytes can't decide whether the usage at the end is found.
+    pub fn take(&mut self, chunk: &[u8]) -> bool {
+        // Even an empty chunk costs something, so that this ends.
+        self.bytes = self.bytes.saturating_sub(chunk.len().max(1));
+        let (last, length) = self.last;
+        let mut before = last.get(2 - length..).unwrap_or_default();
+        let mut rest = chunk;
+        let mut ended = false;
+        while let Some(end) = event_end(before, rest) {
+            (before, rest, ended) = (&[], rest.get(end..).unwrap_or_default(), true);
+        }
+        let mut last = [0; 2];
+        let length = (before.len() + rest.len()).min(2);
+        let bytes = before.iter().rev();
+        for (to, from) in last.iter_mut().rev().zip(rest.iter().rev().chain(bytes)) {
+            *to = *from;
+        }
+        self.last = (last, length);
+        self.chunks = self.chunks.saturating_sub(u8::from(ended));
         self.bytes > 0 && self.chunks > 0
     }
 }
@@ -223,9 +244,24 @@ mod tests {
 
     #[test]
     fn the_tail_is_bounded() {
+        let reads = |chunk: &[u8]| {
+            let mut tail = TailBudget::new();
+            (0..100_000).take_while(|_| tail.take(chunk)).count()
+        };
+        // Whole events, one or more in a chunk, are counted as in Python.
+        assert_eq!((reads(b"data: a\n\n"), reads(b"a\r\n\r\nb\n\nc")), (127, 127));
+        // Pieces of an event, and even nothing, cost bytes.
+        assert_eq!((reads(b"a"), reads(b"a\n"), reads(b"")), (65_535, 32_767, 65_535));
         let mut tail = TailBudget::new();
-        assert_eq!((0..200).take_while(|_| tail.take(1)).count(), 127);
-        let mut tail = TailBudget::new();
-        assert!(tail.take(65_535) && !tail.take(1));
+        assert!(tail.take(&[b'a'; 65_535]) && !tail.take(b"a"));
+        // 127 events still leave room for one more, however they are cut.
+        for event in [&b"data: a\n\n"[..], b"data: a\r\n\r\n", b"data: a\n\r\n"] {
+            for size in 1..=event.len() {
+                let mut tail = TailBudget::new();
+                let stream = event.repeat(128);
+                let went = stream.chunks(size).take_while(|chunk| tail.take(chunk)).count();
+                assert!((went + 1) * size > event.len() * 127, "{size}: {went}");
+            }
+        }
     }
 }

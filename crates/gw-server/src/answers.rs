@@ -2,7 +2,7 @@
 //! quotes and metrics. The answers come from `gw-discovery`. Here they get their caller, slot and
 //! minute.
 
-use crate::app::{Shared, Stop, bad_body, dialect, has_query, operation};
+use crate::app::{Shared, Stop, bad_body, body, dialect, has_query, operation};
 use crate::auth::Accept;
 use crate::build::balances;
 use gw_discovery::{Discovery, Estimate, Query};
@@ -181,7 +181,8 @@ impl Shared {
         let caller = self.authenticate(req, Accept::Usual, CHAT).await?;
         self.discovery.check_estimate(&caller, query, kind)?;
         let limit = kind.max_bytes() as u64;
-        let body = out.read_body(limit).await.map_err(|error| match error {
+        let room = self.memory.open(caller.client.as_deref());
+        let body = body(&room, limit, out).await?.map_err(|error| match error {
             gw_http_server::BodyError::TooLarge => kind.too_large().into(),
             other => bad_body(other),
         })?;

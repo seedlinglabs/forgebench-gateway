@@ -443,3 +443,58 @@ fn locked_side_stores_delay_paid_replies_by_seconds_at_most() {
     });
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// Refuses the first event, as a tool check behind the usage observer does.
+struct Refusing;
+struct Refused(Box<dyn StreamStage>);
+impl Shape for Refusing {
+    fn stream(&self, inner: Box<dyn StreamStage>) -> Box<dyn StreamStage> {
+        Box::new(Refused(inner))
+    }
+}
+impl StreamStage for Refused {
+    fn feed(&mut self, chunk: &[u8], out: &mut Vec<u8>) -> Result<(), GatewayError> {
+        let mut seen = Vec::new();
+        self.0.feed(chunk, &mut seen)?;
+        if seen.is_empty() {
+            return Ok(());
+        }
+        out.extend_from_slice(b"data: x\n\n");
+        Err(GatewayError::reply_rejected("Upstream stream failed"))
+    }
+    fn finish(&mut self, out: &mut Vec<u8>) -> Result<Outcome, GatewayError> {
+        self.0.finish(out)
+    }
+    fn failure(&mut self, error: &GatewayError, out: &mut Vec<u8>) {
+        self.0.failure(error, out);
+    }
+}
+
+/// How the network cuts the rest of a refused stream must not decide who pays for it.
+#[test]
+fn the_usage_after_a_refusal_counts_in_single_bytes_too() {
+    paused(async {
+        let more = EVENTS[0].repeat(10);
+        let long = EVENTS[0].repeat(200);
+        let cases = [
+            (EVENTS.concat(), true),
+            ([EVENTS[0], &more, EVENTS[1], EVENTS[2]].concat(), true),
+            // Python gives up after 128 events or 64 KiB. So does this.
+            ([EVENTS[0], &long, EVENTS[1], EVENTS[2]].concat(), false),
+        ];
+        for (text, charged) in cases {
+            for size in [1, 7, 60] {
+                let chunks: Vec<_> = text.as_bytes().chunks(size).collect();
+                let chunks: Vec<_> =
+                    chunks.iter().map(|c| std::str::from_utf8(c).unwrap()).collect();
+                let act = Act::events(&chunks, Last::Clean);
+                let world = world(act, Fault::None, [0; 3], Hooks::default(), Hooks::default());
+                let job = Job { shape: Arc::new(Refusing), ..job(true) };
+                world.attempts.serve(job, &mut Writer::new(Hooks::default())).await;
+                assert!(world.attempts.shutdown(Duration::ZERO, Attempts::DRAIN).await);
+                let counts = world.attempts.counts();
+                assert_eq!((counts.exact == 1, counts.pending == 0), (charged, charged), "{size}");
+            }
+        }
+    });
+}

@@ -16,6 +16,7 @@ use std::sync::Arc;
 pub struct JsonText {
     text: Bytes,
     ambiguous: bool,
+    values: usize,
     /// Without repeats: the first place with the last value.
     members: Arc<[Member]>,
 }
@@ -24,20 +25,31 @@ impl JsonText {
     /// Strict: UTF-8, no repeated key at any depth, no unpaired surrogate escape, no number that
     /// overflows a double, no integer above 4,300 digits, at most 512 levels.
     pub fn client(text: Bytes) -> Result<Self, JsonError> {
-        Self::check(text, true)
+        Self::check(text, true, usize::MAX)
+    }
+
+    /// Like `client`, but text with more than `most` values is refused. See
+    /// [`JsonError::too_many`].
+    pub fn client_within(text: Bytes, most: usize) -> Result<Self, JsonError> {
+        Self::check(text, true, most)
     }
 
     /// Like `client`, but the last of repeated keys wins and floats may overflow.
     pub fn provider(text: Bytes) -> Result<Self, JsonError> {
-        Self::check(text, false)
+        Self::check(text, false, usize::MAX)
     }
 
-    fn check(text: Bytes, strict: bool) -> Result<Self, JsonError> {
-        let mut report = scan::check(&text, strict)?;
+    fn check(text: Bytes, strict: bool, most: usize) -> Result<Self, JsonError> {
+        let mut report = scan::check(&text, strict, most)?;
         if report.repeated {
             report.members = last_wins(&text, report.members);
         }
-        Ok(Self { text, ambiguous: report.repeated, members: report.members.into() })
+        Ok(Self { text, ambiguous: report.repeated, values: report.values, members: report.members.into() })
+    }
+
+    /// How many values the text has, containers included. A tree of it takes memory for each.
+    pub fn values(&self) -> usize {
+        self.values
     }
 
     pub fn bytes(&self) -> &Bytes {

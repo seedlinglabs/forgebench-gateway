@@ -319,7 +319,7 @@ async fn drain(open: &mut Option<Open>, stage: &mut dyn StreamStage) -> Ending {
                 if open.watch.failed() {
                     return Ending::Failed;
                 }
-                if !budget.take(chunk.len()) {
+                if !budget.take(&chunk) {
                     return Ending::Cancelled;
                 }
             }

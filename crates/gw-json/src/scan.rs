@@ -38,6 +38,8 @@ pub struct Member {
 
 pub struct Report {
     pub members: Vec<Member>,
+    /// Values in the whole text, containers included.
+    pub values: usize,
     pub repeated: bool,
 }
 
@@ -463,13 +465,14 @@ struct Frame {
 }
 
 /// Checks the whole text. `strict` is the client's rule: no repeated key, no infinite number.
-pub fn check(b: &[u8], strict: bool) -> Res<Report> {
+/// Stops at the value after the first `most`, before it takes memory for the rest.
+pub fn check(b: &[u8], strict: bool, most: usize) -> Res<Report> {
     if b.len() > MAX_TEXT {
         return fail(MAX_TEXT, what::TOO_LARGE);
     }
     let mut s = Scanner::new(b);
     let mut keys = Keys { b, seed: process_seed(), list: Vec::with_capacity(32), table: Vec::new() };
-    let mut out = Report { members: Vec::new(), repeated: false };
+    let mut out = Report { members: Vec::new(), values: 0, repeated: false };
     // The containers around the current one, which `list` and `base` describe.
     let mut outer: Vec<Frame> = Vec::with_capacity(16);
     let (mut list, mut base) = (true, 0usize);
@@ -478,6 +481,10 @@ pub fn check(b: &[u8], strict: bool) -> Res<Report> {
     let mut i = s.space(0);
     'value: loop {
         // A value starts at `i`.
+        if out.values == most {
+            return fail(i, what::TOO_MANY);
+        }
+        out.values += 1;
         let c = s.at(i);
         let mut opened = false;
         if c == b'"' {

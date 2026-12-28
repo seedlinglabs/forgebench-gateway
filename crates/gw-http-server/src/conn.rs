@@ -548,7 +548,12 @@ impl Turn<'_> {
                 self.fill(BODY_READ).await?;
             }
             self.body = Body::Done;
-            return Ok(self.conn.buf.split_to(n).freeze());
+            let whole = self.conn.buf.split_to(n).freeze();
+            if self.conn.buf.is_empty() {
+                // The rest of its allocation would keep the body in memory while the reply streams.
+                self.conn.buf = BytesMut::new();
+            }
+            return Ok(whole);
         }
         let mut whole = BytesMut::new();
         while let Some(data) = self.piece().await? {

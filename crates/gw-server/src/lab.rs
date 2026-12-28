@@ -42,10 +42,18 @@ struct Lab {
     python_socket: Option<PathBuf>,
     #[serde(default)]
     python_only: bool,
+    #[serde(default = "most")]
+    max_body: u64,
+    max_body_memory: Option<u64>,
+    max_client_body_memory: Option<u64>,
 }
 
 fn four() -> usize {
     4
+}
+
+fn most() -> u64 {
+    16 << 20
 }
 
 #[derive(Deserialize)]
@@ -198,13 +206,16 @@ fn start(lab: &Lab, root: &Path, path: &str) -> Result<(), String> {
     let options = Options {
         listen: lab.listen.parse().map_err(|_| "listen must be IP:PORT")?,
         threads: lab.workers.clamp(1, 64),
-        max_body: 16 << 20,
+        max_body: lab.max_body,
+        body_memory: (lab.max_body_memory, lab.max_client_body_memory),
         python: lab.python_socket.clone(),
         python_only: lab.python_only,
         ..Options::default()
     };
     // Plain HTTP needs no certificates, and the benchmark image has none.
-    let client = Client::new(ClientOptions::new(Trust::empty())).map_err(|error| error.0)?;
+    let limits = crate::build::pools(options.threads);
+    let client = ClientOptions { limits, ..ClientOptions::new(Trust::empty()) };
+    let client = Client::new(client).map_err(|error| error.0)?;
     let client = Reroute::new(Arc::new(client), &lab.upstream);
     // Beside the configuration, because the directory above is removed at the end.
     let log = crate::serve::durable_log(Some(Path::new(&format!("{path}.gateway.log"))))?;

@@ -205,9 +205,10 @@ def sql(path, *statements):
 
 
 def dump(path):
-    """All rows and the schema text. The ledger's own ID differs between twins."""
+    """All rows and the schema text without its line breaks. The ledger's own ID differs between twins."""
     with closing(sqlite3.connect(path)) as db:
         schema = db.execute("SELECT type, name, sql FROM sqlite_master ORDER BY name").fetchall()
+        schema = [(kind, name, text and " ".join(text.split())) for kind, name, text in schema]
         return schema, {
             name: sorted(map(repr, db.execute(f"SELECT * FROM {name}")))
             for kind, name, _ in schema if kind == "table" and name != "budget_ledger"

@@ -6,11 +6,12 @@ use crate::auth::{Accept, Keys, granted};
 use crate::caches::{Caches, Free};
 use crate::checks::{self, Sent};
 use crate::managed::Objects;
+use crate::memory::{Memory, Room};
 use crate::owner::{Needs, Ownership};
 use crate::shape::{Bridged, Layers, check_reply};
 use crate::translators::CONVERTED;
 use crate::watched::Watched;
-use bytes::Bytes;
+use bytes::{Bytes, BytesMut};
 use gw_attempts::{Attempts, ClientHints, Idempotency, Job, Recheck, Route, fingerprint};
 use gw_bridges::google::{self, Method};
 use gw_discovery::{Discovery, Metrics, MetricsAccess};
@@ -52,6 +53,8 @@ pub(crate) struct Shared {
     pub metrics: Option<(Arc<Metrics>, MetricsAccess)>,
     pub clock: Arc<dyn Clock>,
     pub max_body: u64,
+    /// What all bodies together may take.
+    pub memory: Arc<Memory>,
     /// Clients can't name their own identity in a body.
     pub limited_clients: bool,
     pub max_upload: usize,
@@ -89,6 +92,39 @@ pub(crate) fn bad_body(error: BodyError) -> Stop {
     match error.refusal() {
         Some((status, text)) => Stop::Refuse(GatewayError::local(ErrorKind::Request, status, text)),
         None => Stop::Gone,
+    }
+}
+
+/// The whole body, with `room` for it. Refused before it is read if there is none.
+pub(crate) async fn body(
+    room: &Arc<Room>,
+    limit: u64,
+    out: &mut dyn Exchange,
+) -> Result<Result<Bytes, BodyError>, GatewayError> {
+    if let Some(length) = out.body_length() {
+        if length <= limit {
+            room.hold(length, 0)?;
+        }
+        return Ok(out.read_body(limit).await.map(|body| room.keep(body)));
+    }
+    // Nobody knows how long this gets.
+    let mut whole = BytesMut::new();
+    loop {
+        let piece = match out.next_body().await {
+            Ok(Some(piece)) => piece,
+            Ok(None) => return Ok(Ok(room.keep(whole.freeze()))),
+            Err(error) => return Ok(Err(error)),
+        };
+        let length = whole.len() + piece.len();
+        if length as u64 > limit {
+            return Ok(Err(BodyError::TooLarge));
+        }
+        if length > whole.capacity() {
+            let size = (length.max(32 << 10) as u64 * 2).min(limit);
+            room.hold(size, 0)?;
+            whole.reserve(usize::try_from(size).unwrap_or(length) - whole.len());
+        }
+        whole.extend_from_slice(&piece);
     }
 }
 
@@ -379,7 +415,7 @@ impl Shared {
             return Err(Stop::Python("managed_objects"));
         }
         // 5.
-        let (text, upload) = self.read(req, op, out).await?;
+        let (text, upload) = self.read(req, &caller, op, out).await?;
         if stored && text.value().as_object().is_none() {
             return Err(GatewayError::request("Expected JSON").into());
         }
@@ -393,6 +429,8 @@ impl Shared {
         }
         let asked = Asked { req, caller, path, op, google, unversioned };
         let job = self.check(asked, text, upload, out).await?;
+        // Python won't be asked any more. A long stream must not keep its request in memory.
+        req.body = Bytes::new();
         let costs = self.config.budget.as_ref().is_some_and(|budget| budget.response_cost_header);
         if job.cache.is_some() && costs {
             self.attempts.serve(job, &mut Free(out)).await;
@@ -406,6 +444,7 @@ impl Shared {
     async fn read(
         &self,
         req: &mut HttpRequest,
+        caller: &Caller,
         op: Option<Operation>,
         out: &mut dyn Exchange,
     ) -> Result<(JsonText, Option<Upload>), Stop> {
@@ -420,7 +459,8 @@ impl Shared {
             Some((_, true)) => self.max_body.min(self.max_upload as u64 + 1),
             _ => self.max_body,
         };
-        let body = out.read_body(limit).await;
+        let room = self.memory.open(caller.client.as_deref());
+        let body = body(&room, limit, out).await?;
         let empty = || JsonText::client(Bytes::from_static(b"{}"));
         let unreadable = || GatewayError::request("Expected JSON");
         if let Some((kind, audio)) = form {
@@ -439,7 +479,15 @@ impl Shared {
         }
         let body = body.map_err(bad_body)?;
         req.body = body.clone();
-        Ok((JsonText::client(body).map_err(|_| unreadable())?, None))
+        let length = body.len();
+        let text = JsonText::client_within(body, room.most_values());
+        let text = text.map_err(|error| match error.too_many() {
+            // With its tree it could take more than all that this client may use.
+            true => bad_body(BodyError::TooLarge),
+            false => unreadable().into(),
+        })?;
+        room.hold(length as u64, text.values())?;
+        Ok((text, None))
     }
 
     async fn check(
