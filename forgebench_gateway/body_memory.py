@@ -199,7 +199,10 @@ def hold_values(request: Request, raw: bytes) -> bool:
     """
     # Several times as fast as calls of count.
     marks = len(raw) - len(raw.translate(None, b",[{"))
-    suspect = marks > MAX_DEPTH and len(raw) - len(raw.translate(None, b"[{")) > MAX_DEPTH
+    # Walking a few thousand values takes less time than another look at the bytes.
+    suspect = marks > MAX_DEPTH and (
+        marks < 8192 or len(raw) - len(raw.translate(None, b"[{")) > MAX_DEPTH
+    )
     room = request.scope.get(ROOM)
     size = (marks + 1) * _VALUE
     if room is not None and room.memory is not None and size > room.bytes:
