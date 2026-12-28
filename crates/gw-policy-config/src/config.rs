@@ -264,6 +264,8 @@ pub struct BudgetConfig {
     pub text_prices: BTreeMap<(String, String), TextPrice>,
     /// Per input token.
     pub embedding_prices: BTreeMap<(String, String), Units>,
+    /// Embedding models whose hold covers every byte of the request.
+    pub strict_embeddings: BTreeSet<(String, String)>,
     /// Per character.
     pub speech_prices: BTreeMap<(String, String), Units>,
     /// Clients that may read their own balance. Empty turns the route off.
@@ -288,6 +290,84 @@ impl BudgetConfig {
     pub fn quote_scale(&self) -> Option<u64> {
         self.units_per_usd.filter(|_| !self.text_prices.is_empty())
     }
+}
+
+impl BudgetConfig {
+    /// What an operator should know about the holds, for the log at the start.
+    pub fn describe_holds(&self) -> Vec<String> {
+        let mut modes = [
+            ("strict", BTreeSet::new()),
+            ("strict, needs a limit in the request", BTreeSet::new()),
+            ("relaxed", BTreeSet::new()),
+        ];
+        let mut lowered = BTreeSet::new();
+        let mut searches = BTreeMap::<&str, BTreeSet<String>>::new();
+        for ((provider, model), price) in &self.text_prices {
+            let name = format!("{provider}/{model}");
+            let longest = price.max_output_tokens.or(price.limit_output_tokens);
+            let mode = match (price.reserve_max_output, longest) {
+                (false, _) => 2,
+                (true, Some(_)) => 0,
+                (true, None) => 1,
+            };
+            if let Some((_, names)) = modes.get_mut(mode) {
+                names.insert(name.clone());
+            }
+            if let Some(limit) = price.limit_output_tokens {
+                lowered.insert(format!("{name} ({limit} tokens)"));
+            }
+            let (mode, name) = match price.web_search_per_call {
+                None => ("web search refused, no price", name),
+                Some(units) if price.web_search_listed => {
+                    let mode = "web search at the list price of $10 per 1,000";
+                    (mode, format!("{name} ({units} units)"))
+                }
+                Some(units) => {
+                    ("web search at the policy's price", format!("{name} ({units} units)"))
+                }
+            };
+            searches.entry(mode).or_default().insert(name);
+        }
+        for key in self.embedding_prices.keys().filter(|key| !self.text_prices.contains_key(*key)) {
+            let mode = if self.strict_embeddings.contains(key) { 0 } else { 2 };
+            if let Some((_, names)) = modes.get_mut(mode) {
+                names.insert(format!("{}/{}", key.0, key.1));
+            }
+        }
+        let elsewhere = |key: &(String, String)| {
+            self.text_prices.contains_key(key) || self.embedding_prices.contains_key(key)
+        };
+        for key in self.speech_prices.keys().filter(|key| !elsewhere(key)) {
+            modes[0].1.insert(format!("{}/{}", key.0, key.1));
+        }
+        let mixed = !modes[2].1.is_empty() && modes[..2].iter().any(|(_, names)| !names.is_empty());
+        let relaxed = join(&modes[2].1);
+        let mut parts = Vec::new();
+        for (mode, names) in modes
+            .iter()
+            .map(|(mode, names)| (*mode, names))
+            .chain(searches.iter().map(|(mode, names)| (*mode, names)))
+        {
+            if !names.is_empty() {
+                parts.push(format!("{mode}: {}", join(names)));
+            }
+        }
+        let mut lines = vec![format!("Budget holds: {}", parts.join("; "))];
+        if !lowered.is_empty() {
+            lines.push(format!("Output limits of requests are lowered: {}", join(&lowered)));
+        }
+        if mixed {
+            lines.push(format!(
+                "Budgets can be passed: they also pay for models with relaxed holds ({relaxed}). \
+                 Remove \"reserve_max_output\": false there to make every budget strict."
+            ));
+        }
+        lines
+    }
+}
+
+fn join(names: &BTreeSet<String>) -> String {
+    names.iter().map(String::as_str).collect::<Vec<_>>().join(", ")
 }
 
 /// The ledger that holds the balances.
@@ -322,11 +402,22 @@ pub struct Caps {
 pub struct TextPrice {
     pub input: Units,
     pub output: Units,
-    /// Reserve the client's whole output limit instead of an estimate.
+    /// Hold the most that a call can cost, so that no burst can pass a budget. On unless the
+    /// policy turns it off. Off, an estimate is held.
     pub reserve_max_output: bool,
-    /// The longest reply the model can give. It stands in for a limit that a Responses client
-    /// leaves out.
+    /// The longest reply the model can give: the policy's, or else the model's published limit. It
+    /// stands in for a limit that a request leaves out.
     pub max_output_tokens: Option<u64>,
+    /// The most input the model can read. The largest of any model if this one isn't known.
+    pub context_window: u64,
+    /// Lower the output limit of every request to this, in what the provider gets.
+    pub limit_output_tokens: Option<u64>,
+    /// Price of a web search that the provider runs. `None` refuses them.
+    pub web_search_per_call: Option<Units>,
+    /// The search price is the provider's list price, not the policy's own.
+    pub web_search_listed: bool,
+    /// The limit for requests that set none.
+    pub max_web_searches: u64,
 }
 
 /// Tool rules and bridges, by alias.
@@ -420,6 +511,8 @@ pub struct BatchRoute {
     pub kind: BatchKind,
     pub input: Units,
     pub output: Units,
+    /// Hold one input token for each byte instead of an estimate.
+    pub strict: bool,
 }
 
 /// What a batch line may contain.

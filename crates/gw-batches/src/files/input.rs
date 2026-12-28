@@ -67,8 +67,9 @@ pub(crate) struct Upload {
     pub binding: Value,
 }
 
-/// The name of the model at the provider, and the endpoint of its alias.
-pub(crate) type Lookup<'a> = &'a dyn Fn(&str) -> Option<(&'a str, Endpoint)>;
+/// The name of the model at the provider, the endpoint of its alias, and whether its input must
+/// never be counted too low.
+pub(crate) type Lookup<'a> = &'a dyn Fn(&str) -> Option<(&'a str, Endpoint, bool)>;
 
 /// Check a new upload and rewrite it for the provider.
 pub(crate) fn upload(data: &[u8], models: Lookup<'_>, limits: Limits) -> Result<Upload> {
@@ -114,8 +115,8 @@ pub(crate) fn readback(
 ) -> Result<Totals> {
     let text = |name: &str| binding.get(name).and_then(Value::as_str).ok_or(EVIDENCE);
     evidence(digest(data) == text("digest")?)?;
-    let (upstream, endpoint) = models(text("model")?).ok_or(Error::Failed)?;
-    let own = |model: &str| (model == upstream).then_some((upstream, endpoint));
+    let (upstream, endpoint, strict) = models(text("model")?).ok_or(Error::Failed)?;
+    let own = |model: &str| (model == upstream).then_some((upstream, endpoint, strict));
     let expected = Endpoint::read(text("endpoint")?).ok_or(EVIDENCE)?;
     let mut encode = |row: Value, id: &str, body: Value| -> Result<String> {
         // Our own translation of our own output changes nothing.
@@ -181,7 +182,7 @@ fn read(
         valid(!blank(&id) && member("method")? == "POST" && !seen.contains(&id))?;
         let body = row.get("body").ok_or(INVALID)?;
         let alias = body.get("model").and_then(Value::as_str).ok_or(INVALID)?;
-        let (upstream, own) = models(alias).filter(|_| !blank(alias)).ok_or(INVALID)?;
+        let (upstream, own, strict) = models(alias).filter(|_| !blank(alias)).ok_or(INVALID)?;
         valid(expected.is_none_or(|endpoint| endpoint == url))?;
         if let Some((model, endpoint, _)) = &found {
             valid(alias == model && url == *endpoint)?;
@@ -198,7 +199,7 @@ fn read(
             }
             Endpoint::Embeddings => embeddings(body, upstream)?,
         };
-        let size = if own == url && !long { measure(&payload, url) } else { None };
+        let size = if own == url && !long { measure(&payload, url, strict) } else { None };
         let vector = shape(&payload, upstream).filter(|_| url == Endpoint::Embeddings);
         let key = encode(row, &id, payload)?;
         seen.insert(id);
@@ -323,15 +324,17 @@ fn shape(body: &Value, upstream: &str) -> Option<(String, u64)> {
     Some((encoding.to_owned(), size.map_or(width(upstream), |v| v.as_u64().unwrap_or(u64::MAX))))
 }
 
-/// Prompt tokens and the cap on output, or `None` if a batch doesn't support this line.
-fn measure(body: &Value, endpoint: Endpoint) -> Option<(u64, u64)> {
+/// Prompt tokens and the cap on output, or `None` if a batch doesn't support this line. `strict`
+/// never counts less input than the provider bills: one token for each byte.
+fn measure(body: &Value, endpoint: Endpoint, strict: bool) -> Option<(u64, u64)> {
     if endpoint == Endpoint::Embeddings {
         // One vector for each line, and no user of the client's choice.
         let input = body.get("input")?.as_str()?;
         let fine = only(body, &["input", "model", "encoding_format", "dimensions"])
             && !blank(input)
             && input.len() <= 8192;
-        return fine.then(|| (estimate_tokens(input).max(1), 0));
+        let tokens = || if strict { input.len() as u64 } else { estimate_tokens(input).max(1) };
+        return fine.then(|| (tokens(), 0));
     }
     const CAPS: [&str; 2] = ["max_completion_tokens", "max_tokens"];
     let mut caps = CAPS.iter().filter_map(|name| body.get(name));
@@ -351,6 +354,10 @@ fn measure(body: &Value, endpoint: Endpoint) -> Option<(u64, u64)> {
         && messages.iter().all(plain);
     if !fine {
         return None;
+    }
+    if strict {
+        let length = py_dumps(body, PyStyle::DefaultUnicode).ok()?.len() as u64;
+        return Some((gw_size::text_ceiling(length), cap));
     }
     Some((usage_from_messages(messages).ok()?, cap))
 }

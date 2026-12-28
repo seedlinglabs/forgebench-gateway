@@ -174,6 +174,10 @@ pub fn build(config: Config, extras: Extras) -> Result<App, ConfigError> {
             .process
             .voice_max_audio_seconds
             .map_or(gw_size::DEFAULT_MAX_AUDIO_SECONDS, |n| u64::try_from(n).unwrap_or(0)),
+        output_limits: Arc::new(config.budget.as_ref().map_or_else(HashMap::new, |budget| {
+            let limits = budget.text_prices.iter();
+            limits.filter_map(|(key, p)| Some((key.clone(), p.limit_output_tokens?))).collect()
+        })),
     };
     let counter = match &config.process.tokenizer_dir {
         Some(directory) => Some(Arc::new(
@@ -335,6 +339,8 @@ fn book(budget: &BudgetConfig) -> rules::PriceBook {
             input_per_token: price.input.0,
             output_per_token: price.output.0,
             reserve_max_output: price.reserve_max_output,
+            longest: price.max_output_tokens,
+            window: price.context_window,
         };
         (key.clone(), rules::TextPrice::Flat(rates))
     });
@@ -345,7 +351,12 @@ fn book(budget: &BudgetConfig) -> rules::PriceBook {
     let speech = each(&budget.speech_prices).into_iter();
     rules::PriceBook {
         text: text.collect(),
-        embeddings: embeddings.map(|(key, n)| (key, rules::EmbeddingPrice(n))).collect(),
+        embeddings: embeddings
+            .map(|(key, per_token)| {
+                let strict = budget.strict_embeddings.contains(&key);
+                (key, rules::EmbeddingPrice { per_token, strict })
+            })
+            .collect(),
         speech: speech.map(|(key, n)| (key, rules::SpeechPrice(n))).collect(),
     }
 }
@@ -357,12 +368,28 @@ struct Quoted(rules::PriceBook);
 impl Price for Quoted {
     fn estimate(&self, call: &Call) -> Result<Units, GatewayError> {
         self.0.estimate(call).map_err(|error| match error.status {
-            Some(400) => GatewayError { kind: ErrorKind::Unsupported, ..error },
+            Some(400) => GatewayError {
+                kind: ErrorKind::Unsupported,
+                provider_type: Some("invalid_request_error".into()),
+                ..error
+            },
             _ => error,
         })
     }
     fn charge(&self, call: &Call, outcome: &Outcome) -> Charge {
         self.0.charge(call, outcome)
+    }
+    fn is_free(&self, call: &Call) -> bool {
+        self.0.is_free(call)
+    }
+    fn remark(
+        &self,
+        call: &Call,
+        hold: Units,
+        outcome: &Outcome,
+        charge: Charge,
+    ) -> Option<String> {
+        self.0.remark(call, hold, outcome, charge)
     }
 }
 

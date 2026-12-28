@@ -325,6 +325,16 @@ async fn run(case: &Case, replies: &[Reply], state: &Path) -> Result<Observed, S
         env.remove("FORGEBENCH_GATEWAY_TOKEN");
     }
     let mut config = gw_policy_config::load(&|name| env.get(name).cloned()).map_err(|e| e.0)?;
+    let named =
+        case.policy.as_ref().is_some_and(|p| policy_text(p, "").contains("reserve_max_output"));
+    if !named
+        && !case.id.contains("/strict/")
+        && let Some(budget) = &mut config.budget
+    {
+        // Recorded when a policy that doesn't mention it had relaxed holds.
+        budget.text_prices.values_mut().for_each(|price| price.reserve_max_output = false);
+        budget.strict_embeddings.clear();
+    }
     let hooks = case.accounting == Accounting::Hooks && config.limits.gateway.is_none();
     if hooks {
         // Python's hooks have no equivalent. A limit that nobody reaches meters every call too.
@@ -405,8 +415,13 @@ async fn run(case: &Case, replies: &[Reply], state: &Path) -> Result<Observed, S
     let rows = rows(&ledger);
     let seen = seen.lock().unwrap().clone();
     // What the comparison can't show: money without a report, and our own addresses in a text.
-    if case.accounting == Accounting::Policy && rows.len() != seen.len() {
-        return Err(format!("{} ledger rows for {} settled sends", rows.len(), seen.len()));
+    let free = |call: &Call| {
+        call.op == Operation::CountTokens
+            || call.op == Operation::Moderations && call.family.0 == "openai"
+    };
+    let paid = seen.iter().filter(|(call, _)| !free(call)).count();
+    if case.accounting == Accounting::Policy && rows.len() != paid {
+        return Err(format!("{} ledger rows for {paid} sends that cost money", rows.len()));
     }
     if seen.is_empty() && !sent.is_empty() && case.accounting != Accounting::None {
         return Err("a request left without admission".into());
@@ -617,7 +632,52 @@ fn invented_ids(all: &[gw_golden::replay::Finding]) -> bool {
 /// Why a whole case may differ although no ruling lists it. Every condition is on the recording and
 /// on all of its differences at once, so one more difference makes the case a failure again.
 /// Each names the exact cases or the exact values.
+/// Where strict holds differ from Python on purpose, and nowhere else. Each entry names its cases.
+fn explained_strict(case: &Case, all: &[gw_golden::replay::Finding]) -> Option<&'static str> {
+    let name = case.id.split_once("/strict/")?.1;
+    let every =
+        |test: &dyn Fn(&gw_golden::Difference) -> bool| all.iter().all(|f| test(&f.difference));
+    let message = |d: &gw_golden::Difference| d.part == "response.body.error.message";
+    if ["modalities-audio", "n-float", "n-zero", "web-search"].contains(&name) && every(&message) {
+        return Some("strict: the translator refuses first, with 400 like Python");
+    }
+    if ["source", "trace-id"].contains(&name) && every(&|d| d.part == "held") {
+        return Some("strict: a removed operator field isn't sent, so the hold leaves it out");
+    }
+    let refused = case.response.status == 200 && case.accounting == Accounting::Policy;
+    if case.id == "anthropic/messages/strict/unknown" && refused {
+        return Some("strict: an option that nobody knows is refused, not passed on unpriced");
+    }
+    const BARE: [&str; 4] = [
+        "anthropic/count_tokens/strict/messages-empty",
+        "anthropic/messages/strict/messages-empty",
+        "anthropic/messages/strict/messages-string",
+        "anthropic/messages/strict/stream-null",
+    ];
+    let envelope = |d: &gw_golden::Difference| {
+        d.actual == "(absent)"
+            && ["response.body.type", "response.body.error.type"].contains(&&*d.part)
+    };
+    if BARE.contains(&&*case.id) && every(&envelope) {
+        return Some("next step: Anthropic's error envelope on a translator's 400");
+    }
+    if name == "unknown" && every(&|d| d.part == "attempts.count" && d.actual == "0") {
+        return Some("strict: refused before admission, as in the ruling of that name");
+    }
+    let not_stored = ["input-item-reference", "previous", "store-true"].contains(&name);
+    if not_stored && every(&message) {
+        return Some("next step: say that nothing is stored");
+    }
+    if case.id == "openai/responses/strict/input-image" {
+        return Some("next step: images in Responses");
+    }
+    None
+}
+
 fn explained(case: &Case, all: &[gw_golden::replay::Finding]) -> Option<&'static str> {
+    if case.id.contains("/strict/") {
+        return explained_strict(case, all);
+    }
     // Python serves these through the bridge. The owner hasn't decided whether native will.
     if case.id.starts_with("gemini/interactions/") {
         return Some("no native operation: Gemini Interactions");
@@ -638,6 +698,19 @@ fn explained(case: &Case, all: &[gw_golden::replay::Finding]) -> Option<&'static
     if every(&|d| is(d, "response.headers.x-should-retry", "false, false", "false")) {
         return Some("Python sends x-should-retry: false twice");
     }
+    // Under a budget, what nobody knows is refused. Python passes these on.
+    const UNKNOWN: [&str; 7] = [
+        "anthropic/messages/body/big-number",
+        "anthropic/messages/field/unknown",
+        "anthropic/messages/hosted/standalone-deployment-state-messages-references-require-a-fixed-target.7",
+        "anthropic/messages/hosted/standalone-deployment-state-messages-references-require-a-fixed-target.8",
+        "anthropic/messages/refusal/operator-team_id",
+        "anthropic/messages/stream-field/options",
+        "openai/chat/hosted/standalone-deployment-state-openai-references-require-a-fixed-target.1",
+    ];
+    if UNKNOWN.contains(&&*case.id) && every(&|d| !(d.part == "charged" && d.actual != "null")) {
+        return Some("a budget refuses an option or content that nobody knows");
+    }
     const AZURE: [&str; 4] = [
         "azure/responses/field/input-image",
         "azure/responses/pair/input-image+tool-choice-allowed",
@@ -648,14 +721,12 @@ fn explained(case: &Case, all: &[gw_golden::replay::Finding]) -> Option<&'static
         && case.provider.is_empty()
         && every(&|d| {
             let refused = "\"Unsupported Azure Responses request\"";
-            is(d, "response.status", "400", "503")
-                || is(d, "response.body.error.message", refused, "\"Text pricing unavailable\"")
-                || is(d, "response.body.error.type", "(absent)", "\"api_error\"")
-                || is(d, "response.body.error.code", "(absent)", "null")
-                || is(d, "response.body.error.param", "(absent)", "null")
+            d.part == "response.body.error.message"
+                && d.expected == refused
+                && d.actual.contains("no price for this operation")
         })
     {
-        return Some("known: Azure Responses without a price is 503 before 400 (no money)");
+        return Some("known: Azure Responses without a price is refused for that first (no money)");
     }
     const HUGE: [&str; 2] =
         ["anthropic/chat/reply/usage-huge-count", "anthropic/messages/reply/usage-huge-count"];
@@ -716,12 +787,23 @@ fn skipped(case: &Case) -> Option<&'static str> {
 
 #[test]
 fn recorded_cases_pass_through_the_whole_gateway() {
+    replay_all("corpus");
+}
+
+/// The same kinds of requests under a policy that doesn't mention `reserve_max_output`, so each
+/// hold is the most that the call can cost.
+#[test]
+fn strict_holds_are_what_python_holds() {
+    replay_all("strict");
+}
+
+fn replay_all(corpus: &str) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../gw-golden");
     let env = |name: &str| std::env::var(name).ok();
     let only = env("P14_ONLY").unwrap_or_else(|| "*".into());
     let mut cases = Vec::new();
     for pattern in only.split(',') {
-        cases.extend(load_all(&root.join("corpus"), pattern).unwrap());
+        cases.extend(load_all(&root.join(corpus), pattern).unwrap());
     }
     if let Some((i, n)) = env("P14_SHARD").as_deref().and_then(|s| s.split_once('/')) {
         let (i, n): (usize, usize) = (i.parse().unwrap(), n.parse().unwrap());
@@ -758,7 +840,7 @@ fn recorded_cases_pass_through_the_whole_gateway() {
                 let runtime =
                     tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
                 let state = std::env::temp_dir()
-                    .join(format!("p14-golden-{}-{worker}", std::process::id()));
+                    .join(format!("p14-{corpus}-{}-{worker}", std::process::id()));
                 let mut subject =
                     |case: &Case, replies: &[Reply]| runtime.block_on(run(case, replies, &state));
                 while let Some(case) = cases.get(next.fetch_add(1, SeqCst)) {

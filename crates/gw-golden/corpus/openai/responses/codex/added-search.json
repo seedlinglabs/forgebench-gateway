@@ -1,6 +1,6 @@
 {
   "id": "openai/responses/codex/added-search",
-  "python": "6aa28ef91805aab2702f2daafeb355204c298013b604ac72f16c33793a438433",
+  "python": "805187aa7dafac302362ef65960c954f3c55213b826a2030094858ba81921eaf",
   "now": 1797336000,
   "env": {
     "FORGEBENCH_GATEWAY_MODELS": "{\"public-alias\": \"openai/gpt-4o-mini\"}",
@@ -16,8 +16,9 @@
     "model_prices": {
       "openai": {
         "gpt-4o-mini": {
-          "text": {"input_per_token": 3, "output_per_token": 15, "reserve_max_output": false},
+          "text": {"input_per_token": 3, "output_per_token": 15},
           "embeddings_input_per_token": 2,
+          "reserve_max_output": false,
           "speech_per_character": 7
         }
       }
@@ -34,7 +35,7 @@
   "response": {
     "status": 400,
     "headers": [["content-type", "application/json"], ["x-request-id", "<gen:0:hex32>"]],
-    "body": "{\"error\":{\"message\":\"A budget covers text tokens only. Remove web search, images, audio and files from the request\"}}"
+    "body": "{\"error\":{\"message\":\"Web search has no price here, so it is unavailable with a budget. Turn it off in your client (Codex: web_search = \\\"disabled\\\"), or ask the operator to set web_search_per_call in this model's price\"}}"
   },
   "call": null,
   "held": null,

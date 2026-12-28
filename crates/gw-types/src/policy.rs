@@ -91,6 +91,21 @@ pub trait Price: Send + Sync {
     fn estimate(&self, call: &Call) -> Result<Units, GatewayError>;
     /// Amount after the send.
     fn charge(&self, call: &Call, outcome: &Outcome) -> Charge;
+    /// The provider doesn't charge for this kind of call, so it needs no budget.
+    fn is_free(&self, _call: &Call) -> bool {
+        false
+    }
+    /// What the operator must know about this charge, without a leading capital. The attempt's ID
+    /// goes in front of it in the log.
+    fn remark(
+        &self,
+        _call: &Call,
+        _hold: Units,
+        _outcome: &Outcome,
+        _charge: Charge,
+    ) -> Option<String> {
+        None
+    }
 }
 
 #[cfg(test)]

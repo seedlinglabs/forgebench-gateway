@@ -305,6 +305,7 @@ fn team_groups() {
 #[derive(Default, Debug)]
 struct Money {
     refused: u64,
+    free: u64,
     charged: u64,
     pending: u64,
     too_large_to_hold: u64,
@@ -315,7 +316,12 @@ struct Money {
 
 impl Money {
     /// Returns true if the call was admitted.
-    fn estimate(&mut self, case: &Json, ours: Result<Units, GatewayError>) -> bool {
+    fn estimate(&mut self, case: &Json, ours: Result<Units, GatewayError>, free: bool) -> bool {
+        assert_eq!(case["free"] == true, free, "{case}");
+        if free {
+            self.free += 1;
+            return false;
+        }
         let estimate = case["estimate"].as_str();
         match ours {
             Ok(Units(amount)) => {
@@ -342,10 +348,6 @@ impl Money {
     fn charge(&mut self, case: &Json, ours: Charge) {
         match (case["charge"].as_str(), ours) {
             (None, Charge::Pending) => self.pending += 1,
-            // Python leaves a charge that its stores can't hold for the operator.
-            (None, Charge::Exact(Units(amount))) if amount >= 1 << 53 => {
-                self.too_large_to_charge += 1;
-            }
             (Some(text), Charge::Exact(Units(amount))) => {
                 assert_eq!(text, amount.to_string(), "{case}");
                 self.charged += 1;
@@ -395,12 +397,10 @@ fn text_prices() {
                     input_per_token: normal,
                     output_per_token: output,
                     reserve_max_output: kind != "flat",
+                    longest: (kind == "capped").then_some(1000),
+                    window: 1 << 21,
                 };
-                if kind == "capped" {
-                    TextPrice::Capped(rates, 1000)
-                } else {
-                    TextPrice::Flat(rates)
-                }
+                TextPrice::Flat(rates)
             }
             "messages" => TextPrice::Messages(MessagesRates {
                 normal,
@@ -412,7 +412,7 @@ fn text_prices() {
             "chat" => TextPrice::OpenAiChat(cached),
             _ => TextPrice::OpenAiResponses(cached),
         };
-        let (json, bound) = (&case["call"], &case["bound"]);
+        let (json, bound, extent) = (&case["call"], &case["bound"], &case["extent"]);
         let provider = json["provider"].as_str().unwrap();
         let call = Call {
             stream: json["stream"].as_bool().unwrap(),
@@ -424,6 +424,16 @@ fn text_prices() {
                 unbounded: bound["unbounded"].as_bool().unwrap(),
                 has_media: bound["media"].as_bool().unwrap(),
                 cache_writes: bound["cache_writes"].as_bool().unwrap(),
+                extent: Some(Extent {
+                    input: extent["input"].as_u64().unwrap(),
+                    images: extent["images"].as_u64(),
+                    images_estimated: extent["images_estimated"].as_u64().unwrap(),
+                    choices: extent["choices"].as_u64(),
+                    surcharge: (bound["media"] == true).then_some(Surcharge::Content),
+                    cache: None,
+                    most_input: extent["most"][0].as_u64().unwrap(),
+                    most_output: extent["most"][1].as_u64().unwrap(),
+                }),
             },
             ..call(json["path"].as_str().unwrap(), provider)
         };
@@ -439,7 +449,7 @@ fn text_prices() {
         } else {
             book.estimate(&call)
         };
-        if !money.estimate(case, ours) {
+        if !money.estimate(case, ours, book.is_free(&call)) {
             return;
         }
         let raw = &case["outcome"];
@@ -474,7 +484,7 @@ fn text_prices() {
     });
     println!("{money:#?}");
     assert!(money.charged > 20_000 && money.pending > 20_000 && money.refused > 1000);
-    assert!(money.too_large_to_hold > 0 && money.too_large_to_charge > 0);
+    assert!(money.too_large_to_hold > 0);
 }
 
 fn counter(json: &Json) -> Counter {
@@ -500,6 +510,19 @@ fn unit_prices() {
         };
         let call = Call {
             units: case["amount"].as_u64().map(|amount| (kind, amount)),
+            bound: PromptBound {
+                extent: Some(Extent {
+                    input: case["input"].as_u64().unwrap(),
+                    images: Some(0),
+                    images_estimated: 0,
+                    choices: Some(1),
+                    surcharge: None,
+                    cache: None,
+                    most_input: case["most"].as_u64().unwrap(),
+                    most_output: case["most"].as_u64().unwrap(),
+                }),
+                ..PromptBound::default()
+            },
             ..call(path, provider)
         };
         let mut book = PriceBook::default();
@@ -507,9 +530,16 @@ fn unit_prices() {
         if case["priced"] == true && call.op == Operation::Speech {
             book.speech.insert(key, SpeechPrice(units));
         } else if case["priced"] == true {
-            book.embeddings.insert(key, EmbeddingPrice(units));
+            let strict = case["strict"].as_bool().unwrap();
+            book.embeddings.insert(
+                key,
+                EmbeddingPrice {
+                    per_token: units,
+                    strict,
+                },
+            );
         }
-        if !money.estimate(case, book.estimate(&call)) {
+        if !money.estimate(case, book.estimate(&call), book.is_free(&call)) {
             return;
         }
         let raw = &case["outcome"];
@@ -833,12 +863,25 @@ fn money_never_wraps() {
             input_per_token: input,
             output_per_token: output,
             reserve_max_output: reserve,
+            longest: None,
+            window: 1 << 21,
         })
     };
     let mut call = call("/v1/chat/completions", "openai");
     call.prompt_tokens = u64::MAX;
     call.completion_tokens = u64::MAX;
     call.requested_output = Some(u64::MAX);
+    // Here the prices must hold by themselves, without the check for impossible usage.
+    call.bound.extent = Some(Extent {
+        input: u64::MAX,
+        images: Some(0),
+        images_estimated: 0,
+        choices: Some(1),
+        surcharge: None,
+        cache: None,
+        most_input: u64::MAX,
+        most_output: u64::MAX,
+    });
     let usage = TokenUsage {
         prompt: u64::MAX,
         completion: u64::MAX,
@@ -854,8 +897,26 @@ fn money_never_wraps() {
     let half = u128::from(u64::MAX) / 2;
     let exact = u128::from(u64::MAX) * half * 2;
     assert_eq!(status(flat(half, half, false)), Ok(Units(exact)));
-    let price = flat(half, half, false);
-    assert_eq!(price.charge(&call, &outcome), Charge::Exact(Units(exact)));
+    // No store keeps a charge above 2^53 exactly, so it waits for the operator.
+    let most = (1u64 << 53) - 1;
+    for (prompt, charge) in [
+        (most, Charge::Exact(Units(u128::from(most)))),
+        (most + 1, Charge::Pending),
+    ] {
+        let usage = TokenUsage {
+            prompt,
+            ..TokenUsage::default()
+        };
+        let outcome = Outcome {
+            proof: Proof::Final(usage),
+            ..outcome
+        };
+        assert_eq!(flat(1, 0, false).charge(&call, &outcome), charge);
+    }
+    assert_eq!(
+        flat(half, half, false).charge(&call, &outcome),
+        Charge::Pending
+    );
     for price in [
         flat(u128::MAX, 0, false),
         flat(0, u128::MAX, false),
@@ -903,4 +964,82 @@ fn repeated_keys_in_replies() {
     let none = BTreeSet::new();
     assert!(check_response_tools(&reply("user", "assistant"), &none).is_ok());
     assert!(check_response_tools(&reply("assistant", "user"), &none).is_err());
+}
+
+/// What is not measured, or not known to be free of other charges, never passes a budget.
+#[test]
+fn strict_prices_fail_closed() {
+    let strict = TextPrice::Flat(TextRates {
+        input_per_token: 1,
+        output_per_token: 1000,
+        reserve_max_output: true,
+        longest: Some(500),
+        window: 200_000,
+    });
+    let mut call = call("/v1/chat/completions", "azure");
+    let refused = |call: &Call| strict.estimate(call).unwrap_err().status;
+    assert_eq!(refused(&call), Some(400));
+    let extent = Extent {
+        input: 1300,
+        images: Some(0),
+        images_estimated: 0,
+        choices: Some(2),
+        surcharge: None,
+        cache: None,
+        most_input: 1 << 24,
+        most_output: 1 << 24,
+    };
+    call.bound.extent = Some(extent);
+    assert_eq!(
+        strict.estimate(&call).unwrap(),
+        Units(1300 + 2 * 500 * 1000)
+    );
+    for wrong in [
+        Surcharge::Search,
+        Surcharge::Tool,
+        Surcharge::Tier,
+        Surcharge::Content,
+        Surcharge::Option,
+    ] {
+        call.bound.extent = Some(Extent {
+            surcharge: Some(wrong),
+            ..extent
+        });
+        assert_eq!(refused(&call), Some(400), "{wrong:?}");
+    }
+    for unknown in [
+        Extent {
+            images: None,
+            ..extent
+        },
+        Extent {
+            choices: None,
+            ..extent
+        },
+    ] {
+        call.bound.extent = Some(unknown);
+        assert_eq!(refused(&call), Some(400));
+    }
+    // Above the hold, but within what the model can do: the bill counts, and the log says so.
+    call.bound.extent = Some(extent);
+    let (hold, reported) = (strict.estimate(&call).unwrap(), |prompt, completion| {
+        Outcome {
+            state: State::Complete,
+            status: Some(200),
+            proof: Proof::Final(TokenUsage {
+                prompt,
+                completion,
+                ..TokenUsage::default()
+            }),
+        }
+    });
+    let real = reported(200_000, 1000);
+    assert_eq!(strict.charge(&call, &real), Charge::Exact(Units(1_200_000)));
+    let remark = strict.remark(&call, hold, &real, strict.charge(&call, &real));
+    assert!(remark.unwrap().contains("It is charged as 1200000"));
+    for impossible in [reported(200_001, 5), reported(5, 1001)] {
+        assert_eq!(strict.charge(&call, &impossible), Charge::Pending);
+        let remark = strict.remark(&call, hold, &impossible, Charge::Pending);
+        assert!(remark.unwrap().starts_with("stays pending"));
+    }
 }

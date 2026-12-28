@@ -6,6 +6,7 @@ case and compare. Large integers and floats travel as text.
 
 import asyncio
 import contextlib
+import dataclasses
 import json
 import random
 import sys
@@ -14,10 +15,10 @@ from math import inf, nan
 
 from forgebench_gateway.gateway_core import (
     budget_evidence, budget_policy, cost_estimate, deployment_pool, deployment_state, error_context,
-    errors, text_pricing, tool_permissions,
+    errors, media_sizing, rate_limit, text_pricing, tool_permissions,
 )
 from forgebench_gateway.prompt_sizing import PromptBound
-from forgebench_gateway.providers import deployment_config, execution, unit_execution
+from forgebench_gateway.providers import deployment_config, execution, plausible, unit_execution
 from forgebench_gateway.standalone_deployments import DeploymentGroups
 
 import httpx
@@ -261,6 +262,8 @@ def admission(admit, store, call, outcome):
         finish = run(admit("client", call))
     except errors.GatewayError as exc:
         return {"refused": [exc.status_code, exc.detail, exc.code]}
+    if finish is rate_limit.keep_estimate:
+        return {"free": True}
     run(finish(outcome))
     actual = store.actual
     return {"estimate": str(store.hold.estimate), "charge": None if actual is None else str(actual)}
@@ -288,7 +291,10 @@ def wide(value):
     return type(value) is int and value > MASK
 
 
-def text_case(kind, values, call, bound, outcome, *, priced=True):
+PLAIN = {"input": 1300, "choices": 1, "most": [1 << 24, 1 << 24]}
+
+
+def text_case(kind, values, call, bound, outcome, *, priced=True, extent=PLAIN):
     rates = make_rates(kind, values)
     provider, model = call["provider"], "model"
     prices = {(provider, model): rates} if priced else {}
@@ -299,17 +305,29 @@ def text_case(kind, values, call, bound, outcome, *, priced=True):
         admit = text_pricing.scoped_text_budget_admit({"client": store}, prices, lambda _: "id")
     python_call = execution.Call(
         call["path"], "alias", provider, model, call["stream"], call["prompt"], call["completion"],
-        PromptBound(1.0, **bound), None, call["requested"],
+        PromptBound(1.0, **bound), None, call["requested"], *extent["most"],
+        input_ceiling=extent["input"], choices=extent["choices"],
     )
+    images = bound.get("images", 0)
+    billed = media_sizing.billed_image_tokens(
+        provider, model, images, bound.get("low_detail_images", 0), bound.get("image_dims", ())) if images else 0
+    # Python counts every image once more in the estimate.
+    extent = extent | {
+        "images": None if billed == float("inf") else billed,
+        "images_estimated": images * (media_sizing.CLAUDE_IMAGE_TOKENS if provider == "anthropic" else 1500),
+    }
     fields = dict(outcome)
     delivered = fields.pop("delivered", None)
     if delivered is None:
         python_outcome = execution.Outcome("complete", status=200, **fields)
     else:
         python_outcome = execution.ChatReplayOutcome("complete", status=200, delivered_tokens=delivered, **fields)
-    media = any(value for name, value in bound.items() if name not in ("unbounded", "cache_writes"))
+    if not outcome["unsent"]:  # Nothing that was never sent reports usage.
+        python_outcome = plausible.checked(python_call, python_outcome)
+    media = any(value for name, value in bound.items()
+                if name not in ("unbounded", "cache_writes", "images", "low_detail_images", "image_dims"))
     emit({
-        "kind": kind, "rates": [str(v) for v in values], "priced": priced, "call": call, "outcome": outcome,
+        "kind": kind, "extent": extent, "rates": [str(v) for v in values], "priced": priced, "call": call, "outcome": outcome,
         "bound": {"unbounded": bound.get("unbounded", False), "media": media,
                   "cache_writes": bound.get("cache_writes", False)},
         "wide": any(map(wide, outcome.values())),
@@ -416,7 +434,7 @@ def text(r, count):
         bound = {}
         if r.random() < 0.15:
             bound = r.choice([
-                {"unbounded": True}, {"images": 1}, {"pdf_pages": (None,)}, {"audio_seconds": (1.0,)},
+                {"unbounded": True}, {"images": 1}, {"images": 2, "low_detail_images": 1, "image_dims": ((1000, 900), None)}, {"pdf_pages": (None,)}, {"audio_seconds": (1.0,)},
                 {"audio_tokens": 3}, {"audio_out": True}, {"cache_writes": True},
             ])
         values = [rate(r) for _ in range(5)]
@@ -434,7 +452,10 @@ def text(r, count):
         text_case(kind, values, {
             "path": path, "provider": provider, "stream": r.random() < 0.5, "prompt": r.randint(0, size),
             "completion": r.randint(0, size), "requested": r.choice([None, r.randint(1, size), r.randint(1, 99)]),
-        }, bound, outcome, priced=r.random() > 0.02)
+        }, bound, outcome, priced=r.random() > 0.02, extent={
+            "input": r.randint(0, size), "choices": r.choice([1, 1, 1, 2, None]),
+            "most": [r.choice([1 << 24, r.randint(1 << 17, 1 << 24)]) for _ in range(2)],
+        })
 
 
 def units(r, count):
@@ -451,7 +472,8 @@ def units(r, count):
         amount = Decimal(n)
         if r.random() < 0.05:
             amount = r.choice([Decimal("1.5"), Decimal("NaN"), Decimal("Infinity"), Decimal(-3), Decimal("2E+3")])
-        call = unit_execution.UnitCall(path, "alias", provider, "model", unit, amount, None)
+        length, strict = r.randint(0, 10**6), r.random() < 0.5
+        call = unit_execution.UnitCall(path, "alias", provider, "model", unit, amount, None, input_ceiling=length)
         prompt = r.choice([n, n, n, 0, r.randint(0, 50)])
         actual = Decimal(prompt) if natural == "tokens" else amount
 
@@ -465,14 +487,18 @@ def units(r, count):
             pick(prompt, None, prompt + 1, True), pick(None, 1), r.random() < 0.05,
             r.choice([None, None, 0, 3]), r.random() < 0.05,
         )
+        most = plausible.embedding_ceiling(n)
+        if path == "/v1/embeddings" and not outcome.unsent and any(type(c) is int and c > most for c in (outcome.prompt_tokens, outcome.completion_tokens, outcome.total_tokens)):
+            outcome = dataclasses.replace(outcome, usage_unverified=True, implausible=True)
         price, priced, store = rate(r), r.random() > 0.03, Store()
         key = {(provider, "model"): price} if priced else {}
         speech = path == "/v1/audio/speech"
         admit = budget_policy.priced_hooks(
-            {"client": store}, {}, {} if speech else key, lambda _: "id", speech_prices=key if speech else {})[1]
+            {"client": store}, {}, {} if speech else key, lambda _: "id", speech_prices=key if speech else {},
+            strict_embeddings=frozenset(key) if strict else frozenset())[1]
         emit({
             "path": path, "provider": provider, "unit": unit, "amount": whole(amount), "price": str(price),
-            "priced": priced,
+            "priced": priced, "strict": strict, "input": length, "most": most,
             "outcome": {
                 "state": outcome.state, "status": outcome.status, "unsent": outcome.unsent,
                 "usage_unverified": outcome.usage_unverified,

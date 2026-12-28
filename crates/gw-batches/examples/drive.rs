@@ -205,6 +205,7 @@ fn gateway(c: &Value) -> Gateway {
         alias: text(r, "alias").into(),
         endpoint: if text(r, "kind") == "chat" { Endpoint::Chat } else { Endpoint::Embeddings },
         rates: Rates::new(units(r, "input").unwrap(), units(r, "output").unwrap()).unwrap(),
+        strict: r.get("strict").and_then(Value::as_bool) == Some(true),
         target: Target {
             family: Family("openai"),
             model: text(r, "model").into(),

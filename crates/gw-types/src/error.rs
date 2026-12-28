@@ -45,7 +45,8 @@ pub struct GatewayError {
     pub code: Option<String>,
     /// The request field at fault.
     pub param: Option<&'static str>,
-    /// The provider's own `type`, already checked against the allowed pattern.
+    /// The provider's own `type`, already checked against the allowed pattern. An
+    /// [`ErrorKind::Unsupported`] with one shows it to Anthropic clients, whose SDK looks for it.
     pub provider_type: Option<String>,
     /// Already checked: seconds or an HTTP date.
     pub retry_after: Option<String>,
@@ -171,7 +172,7 @@ pub struct Rendered {
 /// | --- | --- |
 /// | `Request`, `Auth`, `Permission`, `NotFound` | Error object with a type, plus `detail` |
 /// | `Limit`, `Unavailable` | Error object with a type |
-/// | `Unsupported`, `Transport`, `ReplyRejected` | Message only |
+/// | `Unsupported`, `Transport`, `ReplyRejected` | Message only. `Unsupported` with a type: both, for Anthropic clients |
 /// | `Provider` | Message, and the provider's `code` and `type` if it sent them |
 /// | code `tool_response_blocked` | Code and message, plus a type for Anthropic clients |
 ///
@@ -229,6 +230,10 @@ fn body(error: &GatewayError, status: u16, anthropic: bool) -> Value {
                 inner.set("type", "api_error".into());
             }
             wrap(inner)
+        }
+        ErrorKind::Unsupported if anthropic && error.provider_type.is_some() => {
+            let kind = error.provider_type.as_deref().map_or(Value::Null, Value::from);
+            wrap(object([("type", kind), ("message", message)]))
         }
         ErrorKind::Unsupported | ErrorKind::Transport | ErrorKind::ReplyRejected => {
             object([("error", object([("message", message)]))])

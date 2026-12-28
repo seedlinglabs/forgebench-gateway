@@ -11,8 +11,8 @@ use gw_types::{Charge, Price};
 use crate::{
     json::{get, object},
     types::{
-        Call, ErrorKind, GatewayError, Operation, Outcome, Proof, State, TokenUsage, UnitKind,
-        Units, Value,
+        Call, ErrorKind, GatewayError, Operation, Outcome, Proof, State, Surcharge, TokenUsage,
+        UnitKind, Units, Value,
     },
 };
 
@@ -22,28 +22,40 @@ pub const MAX_SPEECH_CHARACTERS: u64 = 40_000;
 /// Maximum-output holds stay representable in both budget stores.
 const MAX_FULL_HOLD: u128 = (1 << 53) - 1;
 
-/// Clients retry a 503, and such a request will never fit.
-const NOT_ONLY_TOKENS: &str =
-    "A budget covers text tokens only. Remove web search, images, audio and files from the request";
+const NOT_ONLY_TOKENS: &str = "A budget covers tokens at the model's normal price and web searches. \
+                               Remove other tools that the provider runs, faster service tiers, \
+                               audio and files from the request";
+const NO_SEARCH_PRICE: &str = "Web search has no price here, so it is unavailable with a budget. \
+                               Turn it off in your client (Codex: web_search = \"disabled\"), or ask \
+                               the operator to set web_search_per_call in this model's price";
+const NO_PRICE: &str =
+    "This model has no price for this operation, so it is unavailable with a budget";
+const NO_IMAGE_RULE: &str =
+    "No rule is known for how this model bills images, so they are unavailable with a budget";
+const NO_LIMIT: &str = "Provide one positive output limit and a valid choice count";
+const NO_LONGEST: &str = "Set an output limit in the request, or ask the operator to set \
+                          max_output_tokens in this model's price";
+/// More than any model writes in one reply.
+const LARGEST_REPLY: u64 = 1 << 21;
 
 const FREE: Charge = Charge::Exact(Units::ZERO);
 
+/// Every store keeps an amount up to this exactly. A larger one waits for the operator.
 fn settled(amount: Option<u128>) -> Charge {
-    amount.map_or(Charge::Pending, |amount| Charge::Exact(Units(amount)))
+    amount
+        .filter(|amount| *amount <= MAX_FULL_HOLD)
+        .map_or(Charge::Pending, |amount| Charge::Exact(Units(amount)))
+}
+
+/// Clients repeat a 503, and such a request will never fit. So it is a 400.
+fn refused(message: &str) -> GatewayError {
+    GatewayError::local(ErrorKind::Request, 400, message)
 }
 
 fn cost(terms: &[(u64, u128)]) -> Option<u128> {
     terms.iter().try_fold(0u128, |sum, &(count, rate)| {
         sum.checked_add(rate.checked_mul(u128::from(count))?)
     })
-}
-
-fn unavailable(message: &str) -> GatewayError {
-    GatewayError::local(ErrorKind::Unavailable, 503, message)
-}
-
-fn refused(message: &str) -> GatewayError {
-    GatewayError::local(ErrorKind::Request, 400, message)
 }
 
 fn exceeded() -> GatewayError {
@@ -64,8 +76,13 @@ fn quote(terms: &[(u64, u128)]) -> Result<Units, GatewayError> {
 pub struct TextRates {
     pub input_per_token: u128,
     pub output_per_token: u128,
-    /// Hold the client's whole output limit instead of an estimate.
+    /// Hold the most that a call can cost instead of an estimate.
     pub reserve_max_output: bool,
+    /// The longest reply the model can give, if it is known. Some clients, like Codex, send no
+    /// limit of their own.
+    pub longest: Option<u64>,
+    /// The most input the model can read.
+    pub window: u64,
 }
 
 /// Native Anthropic Messages. Short writes last 5 minutes, long writes an hour.
@@ -89,9 +106,6 @@ pub struct CachedRates {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum TextPrice {
     Flat(TextRates),
-    /// `Flat` for a model whose longest reply is known. With `reserve_max_output`, a Responses
-    /// request without a limit holds that much. Codex never sends a limit.
-    Capped(TextRates, u64),
     /// Only for Messages at `anthropic`.
     Messages(MessagesRates),
     /// Only for Chat at `openai`.
@@ -345,8 +359,11 @@ impl TextPrice {
             Verified::Unknown => return Charge::Pending,
             Verified::Counts(usage, prompt, completion) => (usage, prompt, completion),
         };
+        if !self.possible(call, prompt, completion) {
+            return Charge::Pending;
+        }
         settled(match self {
-            Self::Flat(rates) | Self::Capped(rates, _) => rates.cost(prompt, completion),
+            Self::Flat(rates) => rates.cost(prompt, completion),
             Self::Messages(rates) => anthropic_cache(usage, prompt, outcome.messages_evidence)
                 .and_then(|(read, writes)| match writes {
                     Writes::Split { short, long } => {
@@ -369,7 +386,7 @@ impl TextPrice {
     fn supports(&self, call: &Call) -> bool {
         let family = call.family.0;
         match self {
-            Self::Flat(_) | Self::Capped(..) => true,
+            Self::Flat(_) => true,
             Self::Messages(_) => call.op == Operation::Messages && family == "anthropic",
             Self::OpenAiChat(_) => call.op == Operation::Chat && family == "openai",
             Self::OpenAiResponses(_) => {
@@ -380,9 +397,77 @@ impl TextPrice {
 }
 
 impl TextPrice {
+    fn strict(&self) -> Option<&TextRates> {
+        match self {
+            Self::Flat(rates) if rates.reserve_max_output => Some(rates),
+            _ => None,
+        }
+    }
+
+    /// Whether reported usage can be charged. A strict hold covers all that we know of, so usage
+    /// above it means that a rule is missing here. If the model can have it, it is real, and a
+    /// balance that looks fine while the bill grows helps nobody.
+    fn possible(&self, call: &Call, prompt: u64, completion: u64) -> bool {
+        let Some(rates) = self.strict() else {
+            return call.allows(&TokenUsage {
+                prompt,
+                completion,
+                ..TokenUsage::default()
+            });
+        };
+        let choices = call
+            .bound
+            .extent
+            .and_then(|extent| extent.choices)
+            .unwrap_or(1);
+        let longest = rates.longest.or(call.requested_output).filter(|n| *n > 0);
+        let longest = longest.map_or(LARGEST_REPLY, |each| each.saturating_mul(choices));
+        prompt <= rates.window && completion <= longest
+    }
+
+    /// The input to hold, with images at the largest size that their provider bills.
+    fn prompt(&self, call: &Call) -> Result<u64, GatewayError> {
+        let bound = &call.bound;
+        let Some(extent) = bound.extent else {
+            // Nobody looked at the request, so nobody knows what else is in it.
+            if bound.unbounded || bound.has_media || self.strict().is_some() {
+                return Err(refused(NOT_ONLY_TOKENS));
+            }
+            return Ok(call.prompt_tokens);
+        };
+        match extent.surcharge {
+            Some(Surcharge::Search) => return Err(refused(NO_SEARCH_PRICE)),
+            Some(_) => return Err(refused(NOT_ONLY_TOKENS)),
+            None if bound.unbounded => return Err(refused(NOT_ONLY_TOKENS)),
+            None => {}
+        }
+        let images = extent.images.ok_or_else(|| refused(NO_IMAGE_RULE))?;
+        let larger = images.saturating_sub(extent.images_estimated);
+        let estimate = call
+            .prompt_tokens
+            .checked_add(larger)
+            .ok_or_else(exceeded)?;
+        if self.strict().is_none() {
+            return Ok(estimate);
+        }
+        Ok(estimate.max(extent.input.checked_add(images).ok_or_else(exceeded)?))
+    }
+
+    /// The output to hold: the client's own limit, or else the longest reply of the model.
+    fn longest_reply(rates: &TextRates, call: &Call) -> Result<u64, GatewayError> {
+        if let Some(limit) = call.requested_output {
+            return Ok(limit);
+        }
+        let choices = call.bound.extent.and_then(|extent| extent.choices);
+        let choices = choices.ok_or_else(|| refused(NO_LIMIT))?;
+        let longest = rates.longest.ok_or_else(|| refused(NO_LONGEST))?;
+        longest.checked_mul(choices).ok_or_else(exceeded)
+    }
+
+    /// The highest amount for these counts, whatever part of them came from a cache.
     fn highest(&self, prompt: u64, completion: u64) -> Option<u128> {
         let (input, output) = match self {
-            Self::Flat(r) | Self::Capped(r, _) => (r.input_per_token, r.output_per_token),
+            Self::Flat(r) => (r.input_per_token, r.output_per_token),
             Self::Messages(r) => (r.normal.max(r.read).max(r.short).max(r.long), r.output),
             Self::OpenAiChat(r) | Self::OpenAiResponses(r) => (r.normal.max(r.read), r.output),
         };
@@ -396,34 +481,18 @@ impl Price for TextPrice {
             call.op,
             Operation::Chat | Operation::Messages | Operation::Responses | Operation::Compact
         );
-        if !self.supports(call) {
-            return Err(unavailable("Text pricing unavailable"));
+        if !self.supports(call) || !text {
+            return Err(refused(NO_PRICE));
         }
-        if !text {
-            return Err(refused("This operation is unavailable with a budget"));
-        }
-        if call.bound.unbounded || call.bound.has_media {
-            return Err(refused(NOT_ONLY_TOKENS));
-        }
-        let (prompt, completion) = (call.prompt_tokens, call.completion_tokens);
+        let prompt = self.prompt(call)?;
+        let completion = call.completion_tokens;
         match self {
-            Self::Flat(rates) | Self::Capped(rates, _) if rates.reserve_max_output => {
-                let longest = match self {
-                    Self::Capped(_, longest) if call.op == Operation::Responses => Some(*longest),
-                    _ => None,
-                };
-                let Some(completion) = call.requested_output.or(longest) else {
-                    return Err(refused(
-                        "Provide one positive output limit and a valid choice count",
-                    ));
-                };
-                rates
-                    .cost(prompt, completion)
-                    .filter(|&amount| amount <= MAX_FULL_HOLD)
-                    .map(Units)
-                    .ok_or_else(exceeded)
-            }
-            Self::Flat(rates) | Self::Capped(rates, _) => quote(&[
+            Self::Flat(rates) if rates.reserve_max_output => rates
+                .cost(prompt, Self::longest_reply(rates, call)?)
+                .filter(|&amount| amount <= MAX_FULL_HOLD)
+                .map(Units)
+                .ok_or_else(exceeded),
+            Self::Flat(rates) => quote(&[
                 (prompt, rates.input_per_token),
                 (completion, rates.output_per_token),
             ]),
@@ -438,17 +507,51 @@ impl Price for TextPrice {
         }
     }
 
-    fn charge(&self, _: &Call, outcome: &Outcome) -> Charge {
+    fn remark(
+        &self,
+        call: &Call,
+        hold: Units,
+        outcome: &Outcome,
+        charge: Charge,
+    ) -> Option<String> {
+        let Proof::Final(usage) = outcome.proof else {
+            return None;
+        };
+        let reported = format!(
+            "prompt_tokens {}, completion_tokens {}",
+            usage.prompt, usage.completion
+        );
+        match charge {
+            Charge::Exact(amount) if self.strict().is_some() && amount > hold => Some(format!(
+                "was {hold}, but the provider reported {reported}. It is charged as {amount}. \
+                 Compare the invoice"
+            )),
+            Charge::Pending if !self.possible(call, usage.prompt, usage.completion) => {
+                Some(format!(
+                    "stays pending. The provider reported more usage than the request allows: \
+                     {reported}"
+                ))
+            }
+            _ => None,
+        }
+    }
+
+    fn charge(&self, call: &Call, outcome: &Outcome) -> Charge {
         let usage = match outcome.proof {
             Proof::Unsent | Proof::LocalReplay { .. } => return FREE,
             Proof::Final(usage) => usage,
             // Nobody knows which part came from a cache, so all input has its highest rate.
-            Proof::Estimated(usage) => return settled(self.highest(usage.prompt, usage.completion)),
+            Proof::Estimated(usage) => {
+                return settled(self.highest(usage.prompt, usage.completion));
+            }
             Proof::FinalUnits(_) | Proof::Unknown => return Charge::Pending,
         };
         let (prompt, completion) = (usage.prompt, usage.completion);
+        if !self.possible(call, prompt, completion) {
+            return Charge::Pending;
+        }
         settled(match self {
-            Self::Flat(rates) | Self::Capped(rates, _) => rates.cost(prompt, completion),
+            Self::Flat(rates) => rates.cost(prompt, completion),
             Self::Messages(rates) => match (usage.cache_read, usage.cache_write) {
                 (Some(read), Some(writes)) if writes == 0 || rates.short == rates.long => {
                     rates.cost(prompt, completion, read, writes, 0)
@@ -549,29 +652,64 @@ pub fn speech_proof(call: &Call, outcome: &UnitOutcome) -> Proof {
     }
 }
 
-/// Units per input token.
+/// Embeddings by their input tokens.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct EmbeddingPrice(pub u128);
+pub struct EmbeddingPrice {
+    pub per_token: u128,
+    /// Hold one token for each byte of the request instead of the estimate.
+    pub strict: bool,
+}
 
 impl Price for EmbeddingPrice {
     fn estimate(&self, call: &Call) -> Result<Units, GatewayError> {
-        match (call.op, call.units) {
-            (Operation::Embeddings, Some((UnitKind::Tokens, tokens))) if tokens > 0 => {
-                quote(&[(tokens, self.0)])
-            }
-            _ => Err(unavailable("Embeddings pricing unavailable")),
-        }
+        let (Operation::Embeddings, Some((UnitKind::Tokens, tokens @ 1..))) = (call.op, call.units)
+        else {
+            return Err(refused(NO_PRICE));
+        };
+        let tokens = match call.bound.extent {
+            Some(extent) if self.strict => tokens.max(extent.input),
+            None if self.strict => return Err(refused(NO_PRICE)),
+            _ => tokens,
+        };
+        quote(&[(tokens, self.per_token)])
     }
 
-    fn charge(&self, _: &Call, outcome: &Outcome) -> Charge {
+    fn charge(&self, call: &Call, outcome: &Outcome) -> Charge {
         match outcome.proof {
             Proof::Unsent | Proof::LocalReplay { .. } => FREE,
             Proof::Final(usage)
-                if usage.completion == 0 && succeeded(outcome.state, outcome.status) =>
+                if usage.completion == 0
+                    && succeeded(outcome.state, outcome.status)
+                    && call.allows(&usage) =>
             {
-                settled(cost(&[(usage.prompt, self.0)]))
+                settled(cost(&[(usage.prompt, self.per_token)]))
             }
             _ => Charge::Pending,
+        }
+    }
+
+    fn remark(
+        &self,
+        call: &Call,
+        hold: Units,
+        outcome: &Outcome,
+        charge: Charge,
+    ) -> Option<String> {
+        let Proof::Final(usage) = outcome.proof else {
+            return None;
+        };
+        match charge {
+            Charge::Exact(amount) if self.strict && amount > hold => Some(format!(
+                "was {hold}, but the provider reported prompt_tokens {}. It is charged as \
+                 {amount}. Compare the invoice",
+                usage.prompt
+            )),
+            Charge::Pending if !call.allows(&usage) => Some(format!(
+                "stays pending. The provider reported more usage than the request allows: \
+                 prompt_tokens {}",
+                usage.prompt
+            )),
+            _ => None,
         }
     }
 }
@@ -588,7 +726,7 @@ impl Price for SpeechPrice {
                 "openai" | "elevenlabs",
                 Some((UnitKind::Characters, length @ 1..=MAX_SPEECH_CHARACTERS)),
             ) => quote(&[(length, self.0)]),
-            _ => Err(unavailable("Speech pricing unavailable")),
+            _ => Err(refused(NO_PRICE)),
         }
     }
 
@@ -622,12 +760,11 @@ impl PriceBook {
         fn find<'a, P: Price>(
             prices: &'a HashMap<(String, String), P>,
             call: &Call,
-            missing: &str,
         ) -> Result<&'a dyn Price, GatewayError> {
             prices
                 .get(&(call.family.0.to_owned(), call.upstream_model.to_string()))
                 .map(|price| price as &dyn Price)
-                .ok_or_else(|| unavailable(missing))
+                .ok_or_else(|| refused(NO_PRICE))
         }
         match call.op {
             Operation::Chat
@@ -635,10 +772,10 @@ impl PriceBook {
             | Operation::CountTokens
             | Operation::Responses
             | Operation::InputTokens
-            | Operation::Compact => find(&self.text, call, "Text pricing unavailable"),
-            Operation::Speech => find(&self.speech, call, "Speech pricing unavailable"),
+            | Operation::Compact => find(&self.text, call),
+            Operation::Speech => find(&self.speech, call),
             // Every other route needs a price that a policy cannot express.
-            _ => find(&self.embeddings, call, "Embeddings pricing unavailable"),
+            _ => find(&self.embeddings, call),
         }
     }
 }
@@ -650,5 +787,23 @@ impl Price for PriceBook {
     fn charge(&self, call: &Call, outcome: &Outcome) -> Charge {
         self.price(call)
             .map_or(Charge::Pending, |price| price.charge(call, outcome))
+    }
+    /// Anthropic: "Token counting is free to use". OpenAI: "The moderation endpoint is free to
+    /// use". OpenAI's guide says nothing about the price of counting input tokens.
+    fn is_free(&self, call: &Call) -> bool {
+        match call.op {
+            Operation::CountTokens => true,
+            Operation::Moderations => call.family.0 == "openai",
+            _ => false,
+        }
+    }
+    fn remark(
+        &self,
+        call: &Call,
+        hold: Units,
+        outcome: &Outcome,
+        charge: Charge,
+    ) -> Option<String> {
+        self.price(call).ok()?.remark(call, hold, outcome, charge)
     }
 }

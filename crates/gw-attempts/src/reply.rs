@@ -2,9 +2,9 @@
 
 use bytes::Bytes;
 use gw_types::{
-    Call, ClaimAnswer, Dialect, ErrorKind, Family, GatewayError, JsonText, Operation, Proof,
-    PyStyle, Rendered, State, StoredReply, StreamStage, TOOL_RESPONSE_BLOCKED, UnitKind, Value,
-    py_dumps, render,
+    Call, ClaimAnswer, Dialect, Family, GatewayError, JsonText, Operation, Proof, PyStyle,
+    Rendered, State, StoredReply, StreamStage, TOOL_RESPONSE_BLOCKED, UnitKind, Value, py_dumps,
+    render,
 };
 use gw_wire::observe::{Observed, buffered};
 
@@ -207,7 +207,9 @@ fn seen(op: Operation, family: Family, body: &Value) -> Observed {
     buffered(op, family, body)
 }
 
-/// The refusal for operations that only a priced policy may serve.
+/// The refusal for operations that only a priced policy may serve. Clients would repeat a 503.
 pub(crate) fn unpriced() -> GatewayError {
-    GatewayError::local(ErrorKind::Unavailable, 503, "Text pricing unavailable")
+    GatewayError::unsupported(
+        "This model has no price for this operation, so it is unavailable with a budget",
+    )
 }

@@ -5,12 +5,15 @@
 
 use crate::json::{self, Json};
 use crate::text;
+use crate::whole::to_u64;
 use gw_types::{ConfigError, Family};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
 /// The bundled model catalog, byte for byte.
 pub const CATALOG_JSON: &str = include_str!("../data/provider_catalog.json");
+/// The longest reply and the context window of each model whose provider publishes them.
+const LIMITS_JSON: &str = include_str!("../data/max_output_tokens.json");
 const TABLES_JSON: &str = include_str!("../data/tables.json");
 
 type Set = BTreeSet<&'static str>;
@@ -65,17 +68,27 @@ pub(crate) struct Tables {
     unicode: Unicode,
 }
 
+type ModelLimits = BTreeMap<String, BTreeMap<String, (u64, u64)>>;
+
 struct Data {
     tables: Tables,
+    limits: ModelLimits,
     catalog: Catalog,
     complete: bool,
 }
 
 fn data() -> &'static Data {
     static DATA: OnceLock<Data> = OnceLock::new();
-    DATA.get_or_init(|| match (read_tables(), read_catalog()) {
-        (Some(tables), Some(catalog)) => Data { tables, catalog, complete: true },
-        _ => Data { tables: Tables::default(), catalog: Catalog::default(), complete: false },
+    DATA.get_or_init(|| match (read_tables(), read_limits(), read_catalog()) {
+        (Some(tables), Some(limits), Some(catalog)) => {
+            Data { tables, limits, catalog, complete: true }
+        }
+        _ => Data {
+            tables: Tables::default(),
+            limits: ModelLimits::default(),
+            catalog: Catalog::default(),
+            complete: false,
+        },
     })
 }
 
@@ -98,6 +111,30 @@ pub(crate) fn check() -> Result<(), ConfigError> {
         return Ok(());
     }
     Err(ConfigError("Missing or invalid bundled model catalog".into()))
+}
+
+/// The longest reply and the context window of a model. Azure's names say nothing about the model.
+pub(crate) fn model_limits(provider: &str, model: &str) -> Option<(u64, u64)> {
+    let provider = match provider {
+        "vertex" | "vertex_express" => "gemini",
+        other => other,
+    };
+    data().limits.get(provider)?.get(model).copied()
+}
+
+fn read_limits() -> Option<ModelLimits> {
+    let root = json::parse(LIMITS_JSON, false).ok()?;
+    let mut providers = BTreeMap::new();
+    for (provider, models) in root.as_object()? {
+        let mut limits = BTreeMap::new();
+        for (model, pair) in models.as_object()? {
+            let [reply, window] = pair.as_array()? else { return None };
+            let number = |value: &Json| to_u64(value, "").ok();
+            limits.insert(model.get()?.to_owned(), (number(reply)?, number(window)?));
+        }
+        providers.insert(provider.get()?.to_owned(), limits);
+    }
+    Some(providers)
 }
 
 fn read_catalog() -> Option<Catalog> {

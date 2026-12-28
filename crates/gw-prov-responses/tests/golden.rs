@@ -74,12 +74,14 @@ fn elsewhere(case: &Case) -> bool {
     let admission = [
         "Provide one positive output limit",
         "Gateway budget exceeded",
-        "Text pricing unavailable",
+        "Set an output limit in the request",
         "unavailable with a budget",
         "A budget covers",
     ];
-    case.provider.is_empty()
-        && (body.contains("\"detail\":") || admission.iter().any(|text| body.contains(text)))
+    // Holds the most that the call can cost, which the price decides.
+    case.id.ends_with("/money/reserve-max")
+        || case.provider.is_empty()
+            && (body.contains("\"detail\":") || admission.iter().any(|text| body.contains(text)))
 }
 
 /// The recorder had no reply for the call that Python made, so what it recorded after admission is

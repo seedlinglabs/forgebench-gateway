@@ -19,12 +19,12 @@ fn shown(headers: &[(&str, &str)], body: &str) -> String {
 }
 
 const PLAIN: &str = r#"{"error":{"message":"no"}}"#;
-const NOTHING: &str = r#"[] {"error":{"message":"no"}}"#;
+const NOTHING: &str = r#"[] {"type":"error","error":{"message":"no"}}"#;
 
 #[test]
 fn retry_after() {
     for good in ["7", "0000000017", "Wed, 21 Oct 2015 07:28:00 GMT"] {
-        let want = format!(r#"[("retry-after", "{good}")] {{"error":{{"message":"no"}}}}"#);
+        let want = format!(r#"[("retry-after", "{good}")] {{"type":"error","error":{{"message":"no"}}}}"#);
         assert_eq!(shown(&[("retry-after", good)], PLAIN), want);
     }
     for bad in [KEY, "17, 23", "-1", "1.5", "12345678901", "Bearer abcdefgh1", ""] {
@@ -54,7 +54,7 @@ fn error_type_and_code() {
         let with = |value: &str| {
             shown(&[], &format!(r#"{{"error":{{"message":"no","{name}":"{value}"}}}}"#))
         };
-        let want = format!(r#"[] {{"error":{{"message":"no","{name}":"overloaded_error"}}}}"#);
+        let want = format!(r#"[] {{"type":"error","error":{{"message":"no","{name}":"overloaded_error"}}}}"#);
         assert_eq!(with("overloaded_error"), want);
         let long = "a".repeat(65);
         let around = format!("x{KEY}x");

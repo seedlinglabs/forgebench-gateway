@@ -438,8 +438,8 @@ fn priced_only_operations_need_a_budget() {
         let provider = Provider::new(vec![], Hooks::default());
         let attempts = Attempts::new(support::settings(), support::parts(&provider));
         let got = serve(&attempts, job(Operation::Compact, r#"{"model":"m","input":"x"}"#)).await;
-        assert_eq!(got.status, Some(503));
-        assert!(got.text().contains("Text pricing unavailable"));
+        assert_eq!(got.status, Some(400));
+        assert!(got.text().contains("no price for this operation"));
     });
 }
 

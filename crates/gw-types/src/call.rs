@@ -59,6 +59,56 @@ pub struct PromptBound {
     pub has_media: bool,
     /// The request may write to a provider cache at another price.
     pub cache_writes: bool,
+    /// What a budget needs to know beyond the estimate. `None` if nobody measured it.
+    pub extent: Option<Extent>,
+}
+
+/// The most that a request can use, measured on the request itself. `gw_size::measure` makes it.
+///
+/// An estimate can be too low. These ceilings can't, as far as providers publish their rules.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Extent {
+    /// No fewer than the input tokens that the provider bills, images apart.
+    pub input: u64,
+    /// The most that all images are billed as. `None` if no rule is published for this model.
+    pub images: Option<u64>,
+    /// What the estimate already holds for the images.
+    pub images_estimated: u64,
+    /// How many replies the client asks for. `None` if its number of them is invalid.
+    pub choices: Option<u64>,
+    /// Something in the request that can cost more than its tokens at the normal price.
+    pub surcharge: Option<Surcharge>,
+    /// The longest-lived cache that the request asks to write.
+    pub cache: Option<CacheLife>,
+    /// Reported input above this can't be true for an ordinary request.
+    pub most_input: u64,
+    /// The same for output.
+    pub most_output: u64,
+}
+
+/// How long a provider keeps what it writes to its cache. Longer costs more.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum CacheLife {
+    /// Five minutes, which is what a request gets that names no time.
+    Short,
+    /// An hour.
+    Long,
+}
+
+/// Why tokens at the normal price don't cover a request. Whatever isn't known to be free of
+/// other charges counts as one of these.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Surcharge {
+    /// A web search that the provider runs.
+    Search,
+    /// Another tool that the provider runs, or a tool that nobody here knows.
+    Tool,
+    /// A faster or regional service tier.
+    Tier,
+    /// Audio, a PDF, a stored file or a kind of content that nobody here knows.
+    Content,
+    /// Any other option of the request that isn't on the list.
+    Option,
 }
 
 /// One planned send, as admission sees it.
@@ -86,6 +136,19 @@ pub struct Call {
     pub full_input: Option<u64>,
     /// Set for embeddings, speech, images, audio and OCR.
     pub units: Option<(UnitKind, u64)>,
+}
+
+impl Call {
+    /// Whether this request can have used that much. Counts that can't be true prove nothing. The
+    /// ceilings are far above real usage, so that none of it ends up here.
+    #[must_use]
+    pub fn allows(&self, usage: &TokenUsage) -> bool {
+        /// More than any model's context window.
+        const MOST: u64 = 1 << 24;
+        let (input, output) =
+            self.bound.extent.map_or((MOST, MOST), |e| (e.most_input, e.most_output));
+        usage.prompt <= input && usage.completion <= output
+    }
 }
 
 /// Verified token counters of one reply.

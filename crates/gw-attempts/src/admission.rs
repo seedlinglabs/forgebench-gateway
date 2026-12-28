@@ -291,6 +291,9 @@ impl Shared {
         call: &Call,
     ) -> Result<Option<Money>, GatewayError> {
         let Some(budget) = &self.budget else { return Ok(None) };
+        if budget.price.is_free(call) {
+            return Ok(None);
+        }
         let caps = client.and_then(|client| budget.caps.get(client));
         let caps = caps.ok_or_else(|| denied("Gateway budget unavailable"))?.clone();
         let estimate = budget.price.estimate(call)?;
@@ -379,6 +382,13 @@ impl Money {
             (_, Some(budget)) => budget.price.charge(call, &outcome),
         };
         let Self { store, hold } = self;
+        let remark = shared
+            .budget
+            .as_ref()
+            .and_then(|budget| budget.price.remark(call, hold.estimate, &outcome, charge));
+        if let Some(remark) = remark {
+            (shared.log)(&format!("Budget hold {} {remark}", hold.attempt.0));
+        }
         match charge {
             Charge::Exact(actual) => {
                 let policy = shared.budget.as_ref().map(|budget| budget.unsettled);
@@ -438,7 +448,9 @@ impl Open {
         counted: Option<u64>,
     ) -> Result<Settled, GatewayError> {
         let busy = turned_away(cx.as_deref(), &outcome);
-        let outcome = settled_outcome(&self.call, cx.as_deref(), outcome);
+        let outcome = settled_outcome(cx.as_deref(), outcome);
+        // Counts that can't be true move no minute. The price decides what they mean for money.
+        let believed = !matches!(&outcome.proof, Proof::Final(usage) if !self.call.allows(usage));
         let (shared, call) = (self.shared.clone(), self.call.clone());
         let attempt = self.money.as_ref().map(|money| money.hold.attempt.0.clone());
         self.settling = true;
@@ -446,7 +458,8 @@ impl Open {
         // The minute gets its tokens back. The request itself still counts, which is what keeps a
         // client from hammering a busy provider for nothing.
         let returned = (busy && rate_tokens(&call) > 0).then_some(0);
-        let actual = returned.or(actual_tokens(&call, &outcome.proof)).or(counted);
+        let reported = actual_tokens(&call, &outcome.proof).filter(|_| believed);
+        let actual = returned.or(reported).or(counted);
         let correction = shared.minutes.clone().zip(self.receipt.take()).zip(actual);
         let minutes = async {
             let Some(((store, receipt), actual)) = correction else { return };
@@ -496,6 +509,7 @@ impl Open {
             Ok(None) => (&shared.counters.exact, None),
         };
         counter.fetch_add(1, SeqCst);
+        let outcome = if believed { outcome } else { Outcome { proof: Proof::Unknown, ..outcome } };
         if let Some(report) = &shared.on_settled {
             report(&call, &outcome, charged);
         }

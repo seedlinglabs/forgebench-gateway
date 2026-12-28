@@ -661,3 +661,28 @@ cases = [
 ]
 when = { accounting = "policy" }
 expect = { "attempts[0].outcome.proof" = "unsent", "attempts[0].charged" = "0", "attempts[1].outcome.proof" = "unsent", "attempts[1].charged" = "0" }
+
+[[ruling]]
+id = "impossible-usage"
+source = "Python da69989, forgebench_gateway/providers/plausible.py"
+reason = "The provider reports 2^63 input tokens, which no request can use. Such a count proves nothing, so the hold stays and a line in the log names it. Recorded before Python had this rule."
+cases = [
+    "azure/chat/reply/usage-huge-count",
+    "azure/responses/reply/usage-huge-count",
+    "azureai/chat/reply/usage-huge-count",
+    "bedrock_mantle/responses/reply/usage-huge-count",
+    "gemini/chat/reply/usage-huge-count",
+    "groq/chat/reply/usage-huge-count",
+    "mistral/chat/reply/usage-huge-count",
+    "openai/chat/reply/usage-huge-count",
+    "openai/messages_via_chat/reply/usage-huge-count-body",
+    "openai/responses/reply/usage-huge-count",
+    "openai_compatible/chat/reply/usage-huge-count",
+    "openrouter/chat/reply/usage-huge-count",
+    "openrouter/responses/reply/usage-huge-count",
+    "vertex/chat/reply/usage-huge-count",
+    "vertex_express/chat/reply/usage-huge-count",
+    "xai/responses/reply/usage-huge-count",
+]
+when = { accounting = "policy" }
+expect = { "outcome.proof" = "unknown", charged = "null" }

@@ -264,7 +264,8 @@ def ask_scan(raw, claude):
         if kind == "unsupported": unsupported[got] += 1; return None
         if kind == "invalid": return got if body is None else "valid"
         if not isinstance(body, dict): return "refused"
-        call = execution.Call.from_request(MESSAGES if claude else CHAT, "m", "anthropic" if claude else "openai", False, {"model": "m", **body})
+        try: call = execution.Call.from_request(MESSAGES if claude else CHAT, "m", "anthropic" if claude else "openai", False, {"model": "m", **body})
+        except TypeError: return None  # Newer versions can't look into tools that aren't a list.
         nulls = 0 if claude else sum(type(m) is dict and "content" in m and m["content"] is None for m in body["messages"])
         tools = body.get("tools"); tools = len(tools) if isinstance(tools, list) else 0
         return "ok " + show(call.estimated_prompt_tokens, call.estimated_completion_tokens, call.prompt_bound) + f"|{len(body)} {nulls} {tools} true true"

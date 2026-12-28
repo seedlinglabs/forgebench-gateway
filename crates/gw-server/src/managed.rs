@@ -181,6 +181,7 @@ fn open_batches(
             target: single(config, alias).filter(|target| target.model == route.model)?.clone(),
             endpoint,
             rates: Rates::new(route.input, route.output)?,
+            strict: route.strict,
         })
     });
     let routes = routes.collect::<Option<Vec<_>>>().ok_or_else(missing)?;

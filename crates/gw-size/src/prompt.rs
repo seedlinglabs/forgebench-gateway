@@ -133,6 +133,7 @@ impl From<&Bound> for PromptBound {
             unbounded: bound.unbounded,
             has_media: bound.has_media(),
             cache_writes: bound.cache_writes,
+            extent: None,
         }
     }
 }

@@ -320,7 +320,9 @@ pub fn elsewhere(case: &Case) -> Option<&'static str> {
     [
         "Gateway budget exceeded",
         "Operation is not permitted",
-        "Text pricing unavailable",
+        "with a budget",
+        "A budget covers",
+        "Set an output limit in the request",
         "Provide one positive output limit and a valid choice count",
         "Model is not configured",
         "Invalid gateway token",

@@ -18,7 +18,8 @@ pub fn check(name: &str, data: &[u8], with: &Value) -> Result<Value> {
     let models = |alias: &str| {
         let [model, kind] = with.get("models")?.get(alias)?.as_array()? else { return None };
         let chat = kind.as_str() == Some("chat");
-        Some((model.as_str()?, if chat { Endpoint::Chat } else { Endpoint::Embeddings }))
+        let strict = with.get("strict").and_then(Value::as_bool) == Some(true);
+        Some((model.as_str()?, if chat { Endpoint::Chat } else { Endpoint::Embeddings }, strict))
     };
     let limits = || -> Result<Limits> {
         let size = |name| usize::try_from(number(name)?).map_err(|_| Error::Failed);
@@ -38,7 +39,7 @@ pub fn check(name: &str, data: &[u8], with: &Value) -> Result<Value> {
         }
         "freeze" => {
             let totals: Totals = readback(data, given("binding")?, &models, limits()?)?;
-            let (upstream, _) = models(text("alias")?).ok_or(Error::Failed)?;
+            let (upstream, ..) = models(text("alias")?).ok_or(Error::Failed)?;
             let price = |name| Ok::<_, Error>(Units(number(name)?.into()));
             let rates = Rates::new(price("input")?, price("output")?).ok_or(Error::Failed)?;
             freeze(given("binding")?, totals, upstream, rates)

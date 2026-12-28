@@ -49,6 +49,12 @@ class Terminal(io.StringIO):
         return True
 
 
+def without_holds(text):
+    """Leave out what a start says about budget holds. Only newer versions say it, and at different moments."""
+    starts = ("Budget holds: ", "Output limits of requests are lowered: ", "Budgets can be passed: ")
+    return "".join(line for line in text.splitlines(True) if not line.startswith(starts))
+
+
 def run_python(argv, stdin, env):
     """`stdin` is bytes, or None for a terminal."""
     if argv[:2] == ["ledger", "report"]:
@@ -77,7 +83,7 @@ def run_python(argv, stdin, env):
         sys.argv, sys.stdin = saved[:2]
         os.environ.clear()
         os.environ.update(saved[2])
-    return code, out.getvalue(), err.getvalue()
+    return code, out.getvalue(), without_holds(err.getvalue())
 
 
 def run_rust(argv, stdin, env):
@@ -92,7 +98,7 @@ def run_rust(argv, stdin, env):
             os.close(child)
     else:
         done = subprocess.run(args, input=stdin, **options)
-    return done.returncode, done.stdout.decode(), done.stderr.decode()
+    return done.returncode, done.stdout.decode(), without_holds(done.stderr.decode())
 
 
 def report(argv=None):

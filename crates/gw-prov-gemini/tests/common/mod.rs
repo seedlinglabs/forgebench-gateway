@@ -92,4 +92,7 @@ pub fn failed(case: &Case) -> bool {
     let message = error.get("message").and_then(Value::as_str).unwrap();
     error.get("type").is_some()
         || message == "Provide one positive output limit and a valid choice count"
+        || ["with a budget", "A budget covers", "Set an output limit in the request"]
+            .iter()
+            .any(|text| message.contains(text))
 }

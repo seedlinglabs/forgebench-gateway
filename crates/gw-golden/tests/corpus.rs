@@ -175,7 +175,11 @@ fn rulings_demand_the_ruled_behaviour() {
                     ("outcome.proof", "unsent") => {
                         attempts[at].outcome.as_mut().unwrap().proof = Proof::Unsent
                     }
+                    ("outcome.proof", "unknown") => {
+                        attempts[at].outcome.as_mut().unwrap().proof = Proof::Unknown
+                    }
                     ("charged", "0") => attempts[at].charged = Some(0),
+                    ("charged", "null") => attempts[at].charged = None,
                     ("attempts.count", "0") => attempts.clear(),
                     ("provider.count", "0") => seen.provider.as_mut().unwrap().clear(),
                     ("response.status", status) => {
@@ -241,7 +245,7 @@ fn splits_keep_every_byte() {
 
 #[test]
 fn nothing_looks_like_a_key() {
-    for directory in ["corpus", "python"] {
+    for directory in ["corpus", "strict", "python"] {
         assert_eq!(scan::directory(&root().join(directory)).unwrap(), []);
     }
 }

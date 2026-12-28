@@ -19,10 +19,10 @@ from provider import KEY as PROVIDER_KEY  # noqa: E402
 DRIVE = os.environ.get("DRIVE", "/target/debug/examples/drive")
 STORAGE_KEY = base64.urlsafe_b64encode(bytes(range(32))).decode()
 ROUTES = [
-    dict(alias="chat", model="gpt-4.1-mini", kind="chat", input=2, output=7),
-    dict(alias="chat2", model="gpt-4o", kind="chat", input=3, output=9),
-    dict(alias="vec", model="text-embedding-3-small", kind="embeddings", input=3, output=0),
-    dict(alias="vec2", model="text-embedding-3-large", kind="embeddings", input=5, output=0),
+    dict(alias="chat", model="gpt-4.1-mini", kind="chat", input=2, output=7, strict=True),
+    dict(alias="chat2", model="gpt-4o", kind="chat", input=3, output=9, strict=True),
+    dict(alias="vec", model="text-embedding-3-small", kind="embeddings", input=3, output=0, strict=True),
+    dict(alias="vec2", model="text-embedding-3-large", kind="embeddings", input=5, output=0, strict=True),
 ]
 DAILY, MONTHLY = 400_000, 9_000_000
 CLIENTS = {"a": "t1", "b": "t1", "c": "t2"}

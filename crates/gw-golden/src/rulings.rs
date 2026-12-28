@@ -97,10 +97,12 @@ impl Rulings {
         Self::parse(&text)
     }
 
-    /// For the test of a translator alone. Whether a busy provider's answer releases the hold is
-    /// decided where the call is settled, in `gw-attempts`, which replays those rulings.
+    /// For the test of a translator alone. Whether a busy provider's answer releases the hold, and
+    /// whether reported usage can be true, is decided where the call is settled, in `gw-attempts`,
+    /// which replays those rulings.
     pub fn without_runner(mut self) -> Self {
-        self.list.retain(|ruling| !ruling.id.starts_with("busy-"));
+        self.list
+            .retain(|ruling| !ruling.id.starts_with("busy-") && ruling.id != "impossible-usage");
         self
     }
 

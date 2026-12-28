@@ -305,6 +305,9 @@ async fn serve(config: Config, options: &Options, extras: Extras) -> Result<(), 
     for line in &config.notices {
         log(line);
     }
+    for line in config.budget.iter().flat_map(|budget| budget.describe_holds()) {
+        log(&line);
+    }
     if !options.unused.is_empty() {
         log(&format!("Without effect in this gateway: {}", options.unused.join(", ")));
     }

@@ -49,6 +49,10 @@ fn tables_match_python() {
     let find =
         "from forgebench_gateway import provider_snapshot as p; print(end=p.PATH.read_text())";
     assert!(python(&["-c", find]) == CATALOG_JSON.as_bytes(), "Copy provider_catalog.json");
+    let find = "from pathlib import Path; from forgebench_gateway.gateway_core import policy; \
+                print(end=(Path(policy.__file__).parent.parent / 'routing/max_output_tokens.json').read_text())";
+    let ours = std::fs::read(format!("{root}/data/max_output_tokens.json")).unwrap();
+    assert!(python(&["-c", find]) == ours, "Copy max_output_tokens.json");
 }
 
 /// Differences that README.md declares: the native types can't hold the value.
@@ -161,7 +165,11 @@ fn compare(count: u64, seed: u64) {
 fn same_refusal(ours: &str, python: &str) -> bool {
     // Python goes through an unordered set here, so its choice between two fields is random.
     let teams = "Missing team entry in ";
-    declared(ours) || from_a_store(python) || (ours.starts_with(teams) && python.starts_with(teams))
+    // Only this gateway can lower a request's output limit.
+    ours.replace(" limit_output_tokens,", "") == python
+        || declared(ours)
+        || from_a_store(python)
+        || (ours.starts_with(teams) && python.starts_with(teams))
 }
 
 /// Compare numbers by value: Python prints `30.0` where Rust has `30`.
@@ -290,10 +298,17 @@ fn budget(budget: &BudgetConfig) -> Value {
                 big(p.input),
                 big(p.output),
                 p.reserve_max_output,
-                p.max_output_tokens
+                p.max_output_tokens,
+                p.web_search_per_call.map(big),
+                p.max_web_searches,
+                p.context_window
             ])
         })
         .collect();
+    // Python lists the kinds of search prices in the order of the policy file.
+    let lines = budget.describe_holds();
+    let mut holds: Vec<_> = lines[0].trim_start_matches("Budget holds: ").split("; ").collect();
+    holds.sort_unstable();
     json!({
         "store": match &budget.store {
             BudgetLocation::Sqlite { path, .. } => json!([path]),
@@ -303,6 +318,7 @@ fn budget(budget: &BudgetConfig) -> Value {
         },
         "clients": caps(&budget.clients), "teams": caps(&budget.teams), "members": budget.membership,
         "self_usage": budget.self_usage, "text": text, "embeddings": flat(&budget.embedding_prices),
+        "strict_embeddings": budget.strict_embeddings, "holds": holds,
         "speech": flat(&budget.speech_prices),
         "header": budget.units_per_usd.filter(|_| budget.response_cost_header),
         "quotes": budget.quote_scale().map(|scale| json!([[scale], budget.accounts()])),

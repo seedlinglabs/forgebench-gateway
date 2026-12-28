@@ -1,6 +1,6 @@
 {
   "id": "anthropic/messages/hosted/standalone-gateway-messages-feature-betas.13",
-  "python": "2a92e11563d11b9b06efae61feec25b6f2d7952135634e6a6e00c29a9b7154d8",
+  "python": "805187aa7dafac302362ef65960c954f3c55213b826a2030094858ba81921eaf",
   "now": 1797336000,
   "env": {
     "FORGEBENCH_GATEWAY_MODELS": "{\"public-alias\": \"anthropic/claude-opus-4-8\"}",
@@ -15,7 +15,11 @@
     "client_budgets": {"client-a": {"daily": 1000000000000000}},
     "model_prices": {
       "anthropic": {
-        "claude-opus-4-8": {"text": {"input_per_token": 3, "output_per_token": 15}, "embeddings_input_per_token": 2}
+        "claude-opus-4-8": {
+          "text": {"input_per_token": 3, "output_per_token": 15},
+          "embeddings_input_per_token": 2,
+          "reserve_max_output": false
+        }
       }
     }
   },
@@ -30,61 +34,19 @@
     ],
     "body": "{\"model\":\"public-alias\",\"messages\":[{\"role\":\"user\",\"content\":\"hello\",\"output_config\":{\"effort\":\"low\"}}],\"stream\":false,\"max_tokens\":20,\"context_management\":{\"edits\":[{\"type\":\"compact_20260112\"},{\"type\":\"clear_tool_uses_20250919\"}]},\"tools\":[{\"type\":\"advisor_20260301\",\"name\":\"advisor\",\"model\":\"test-advisor\"}]}"
   },
-  "provider": [
-    {
-      "expect": {
-        "method": "POST",
-        "url": "https://api.anthropic.com/v1/messages",
-        "headers": [
-          ["accept", "*/*"],
-          ["accept-encoding", "gzip, deflate"],
-          ["user-agent", "python-httpx/0.28.1"],
-          ["anthropic-version", "2023-06-01"],
-          ["content-type", "application/json"],
-          [
-            "anthropic-beta",
-            "advisor-tool-2026-03-01,compact-2026-01-12,context-management-2025-06-27,per-turn-control-2026-07-01,prompt-caching-2024-07-31"
-          ],
-          ["x-api-key", "golden-key-anthropic"]
-        ],
-        "body": "{\"model\":\"claude-opus-4-8\",\"messages\":[{\"role\":\"user\",\"content\":\"hello\",\"output_config\":{\"effort\":\"low\"}}],\"stream\":false,\"max_tokens\":20,\"context_management\":{\"edits\":[{\"type\":\"compact_20260112\"},{\"type\":\"clear_tool_uses_20250919\"}]},\"tools\":[{\"type\":\"advisor_20260301\",\"name\":\"advisor\",\"model\":\"test-advisor\"}]}"
-      },
-      "reply": {
-        "status": 200,
-        "headers": [["content-type", "application/json"]],
-        "chunks": ["{\"model\":\"upstream\",\"choices\":[{\"message\":{\"content\":\"hi\"}}]}"],
-        "end": "clean"
-      }
-    }
-  ],
+  "provider": [],
   "response": {
-    "status": 200,
+    "status": 400,
     "headers": [
       ["content-type", "application/json"],
       ["x-request-id", "<gen:0:hex32>"],
       ["request-id", "<gen:0:hex32>"]
     ],
-    "body": "{\"model\":\"public-alias\",\"choices\":[{\"message\":{\"content\":\"hi\"}}]}"
+    "body": "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"A budget covers tokens at the model's normal price and web searches. Remove other tools that the provider runs, faster service tiers, audio and files from the request\"}}"
   },
-  "call": {
-    "op": "messages",
-    "alias": "public-alias",
-    "family": "anthropic",
-    "upstream_model": "claude-opus-4-8",
-    "stream": false,
-    "prompt_tokens": 19,
-    "completion_tokens": 16,
-    "bound": {"text": 1139, "unbounded": false, "cache_writes": false, "has_media": false},
-    "requested_output": 20,
-    "python": {"max_output_tokens": 20, "prompt_bound": {"text": 1139, "extra_text_tokens": 17}}
-  },
-  "held": 297,
-  "outcome": {
-    "state": "complete",
-    "status": 200,
-    "proof": "unknown",
-    "python": {"state": "complete", "status": 200}
-  },
+  "call": null,
+  "held": null,
+  "outcome": null,
   "charged": null,
   "note": "tests/test_standalone_gateway.py::test_messages_feature_betas"
 }

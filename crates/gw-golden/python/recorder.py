@@ -120,6 +120,8 @@ class Case:
     operations: tuple | None = None  # endpoint grants of the client key, None for all ordinary ones
     method: str = "POST"
     note: str = ""
+    # Hold the most a call can cost, as a policy without reserve_max_output does.
+    strict: bool = False
 
 
 _FAILURES = {
@@ -192,7 +194,7 @@ class Money:
         return admit
 
 
-def default_policy(env):
+def default_policy(env, strict=False):
     prices = {}
     for route in json.loads(env["FORGEBENCH_GATEWAY_MODELS"]).values():
         targets = [route] if isinstance(route, str) else route if isinstance(route, list) else [route["model"]]
@@ -201,6 +203,8 @@ def default_policy(env):
             if isinstance(route, list):
                 model = model.partition("/")[2]
             rate = {"text": {"input_per_token": 3, "output_per_token": 15}, "embeddings_input_per_token": 2}
+            if not strict:
+                rate["reserve_max_output"] = False
             if family in ("openai", "elevenlabs"):
                 rate["speech_per_character"] = 7
             prices.setdefault(family, {})[model] = rate
@@ -276,7 +280,7 @@ class Recorder:
         self.digest = source_digest()
 
     async def host(self, case):
-        usual = default_policy(case.env) if case.accounting == "policy" else None
+        usual = default_policy(case.env, case.strict) if case.accounting == "policy" else None
         policy = None if usual is None else {**usual, **case.policy}
         plain = all(isinstance(r, str) for r in json.loads(case.env["FORGEBENCH_GATEWAY_MODELS"]).values())
         key = json.dumps([case.env, policy, case.accounting, case.operations], sort_keys=True)

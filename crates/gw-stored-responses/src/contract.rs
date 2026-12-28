@@ -9,7 +9,7 @@ use crate::json::{
     is_word, only, text,
 };
 use gw_size::{Extra, token_sizes};
-use gw_types::Value;
+use gw_types::{PyStyle, Value, py_dumps};
 use std::collections::{HashMap, HashSet};
 
 /// Models without reasoning. They alone take sampling settings, and their text can be replayed.
@@ -418,7 +418,9 @@ pub(crate) fn prepare(body: &Value, model: &str, key: &str) -> Option<Wire> {
     if !supported(&request, model, &[key]) {
         return None;
     }
-    let prompt = prompt_ceiling(&messages(&request), &request)?;
+    // The body holds only text. Its length covers fields that the ceiling of the messages leaves out.
+    let length = py_dumps(&request, PyStyle::CompactUnicode).ok()?.len() as u64;
+    let prompt = prompt_ceiling(&messages(&request), &request)?.max(gw_size::text_ceiling(length));
     if prompt == 0 || i128::from(prompt) > MAX_TOTAL_TOKENS - output {
         return None;
     }

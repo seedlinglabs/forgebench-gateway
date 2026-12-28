@@ -1090,6 +1090,52 @@ STAGES = {
 }
 
 
+# --- strict holds ---------------------------------------------------------------------------------
+_BIG_IMAGE = "data:image/png;base64," + base64.b64encode(PNG).decode()
+_STRICT_ROUTES = [("openai", CHAT), ("anthropic", CHAT), ("gemini", CHAT), ("openrouter", CHAT), ("mistral", CHAT), ("anthropic", MESSAGES),
+                  ("openai", RESPONSES), ("azure", RESPONSES), ("openai", COMPACT), ("openai", EMBEDDINGS), ("openai", SPEECH), ("openai", MODERATIONS), ("anthropic", COUNT)]
+
+
+def strict():
+    """The same requests without reserve_max_output in the policy. In a corpus of their own (record.py --strict)."""
+    for key in _STRICT_ROUTES:
+        route = ROUTES[key]
+        path = key[1]
+        for name, value in FIELDS[path].items():
+            case = _field_case(route, name, value, "strict")
+            case.accounting = "policy" if route.accounting == "policy" else case.accounting
+            yield case
+        if path in STREAMING:
+            yield route.case("strict/stream", stream=True)
+    openai, claude, items = ROUTES["openai", CHAT], ROUTES["anthropic", MESSAGES], ROUTES["openai", RESPONSES]
+    for name, body in CODEX.items():
+        yield items.case(f"strict/codex-{name}", {**items.body, **body}, accounting="policy")
+    for name, options in {
+        "two-choices": {"n": 2, "max_tokens": 9}, "choices-zero": {"n": 0, "max_tokens": 9}, "tier-priority": {"service_tier": "priority"}, "tier-flex": {"service_tier": "flex", "max_tokens": 9},
+        "image": {"messages": [{"role": "user", "content": [_text, {"type": "image_url", "image_url": {"url": _BIG_IMAGE}}]}]},
+        "image-in-schema": {"tools": [{"type": "function", "function": {"name": TOOL, "description": _BIG_IMAGE, "parameters": SCHEMA}}]},
+    }.items():
+        yield openai.case(f"strict/{name}", {**openai.body, **options}, accounting="policy")
+    for name, options in {
+        "tier-priority": {"service_tier": "priority"}, "speed-fast": {"speed": "fast"}, "geo-us": {"inference_geo": "us"}, "code-execution": {"tools": [{"type": "code_execution_20250825", "name": "code_execution"}]},
+        "bash": {"tools": [{"type": "bash_20250124", "name": "bash"}]}, "mcp": {"mcp_servers": [{"type": "url", "url": "https://mcp.golden.example", "name": "m"}]},
+        "compaction": {"context_management": {"edits": [{"type": "compact_20260112"}]}}, "image-in-arguments": {"messages": [
+            USER, {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_1", "name": TOOL, "input": {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": _BIG_IMAGE[22:]}}}]},
+            {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_1", "content": [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": _BIG_IMAGE[22:]}}]}]}]},
+    }.items():
+        yield claude.case(f"strict/{name}", {**claude.body, **options}, accounting="policy")
+    # Usage above the hold: possible for the model, and impossible.
+    for name, prompt, completion in (("usage-above", 90_000, 9), ("usage-impossible", 3_000_000, 9), ("usage-long-answer", 11, 400_000)):
+        reply = openai.format.buffered(openai.model)
+        reply["usage"] = {"prompt_tokens": prompt, "completion_tokens": completion, "total_tokens": prompt + completion}
+        yield openai.case(f"strict/{name}", {**openai.body, "max_tokens": 9}, [Reply([dumps(reply)])], accounting="policy")
+
+
 def all_cases(stages=None):
+    if stages == ["strict"]:
+        for case in strict():
+            case.strict = True
+            yield case
+        return
     for name in stages or STAGES:
         yield from STAGES[name]()

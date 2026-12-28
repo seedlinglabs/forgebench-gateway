@@ -167,6 +167,7 @@ async fn a_busy_provider_costs_nothing_and_leaves_a_line() {
             },
             endpoint: Endpoint::Chat,
             rates: Rates::new(Units(2), Units(7)).unwrap(),
+            strict: false,
         }],
         limits: Limits { max_file_bytes: 1 << 20, max_lines: 10 },
         poll_seconds: 0,

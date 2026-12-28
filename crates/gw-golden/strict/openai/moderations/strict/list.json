@@ -1,0 +1,65 @@
+{
+  "id": "openai/moderations/strict/list",
+  "python": "805187aa7dafac302362ef65960c954f3c55213b826a2030094858ba81921eaf",
+  "now": 1797336000,
+  "env": {
+    "FORGEBENCH_GATEWAY_MODELS": "{\"public-alias\": \"openai/omni-moderation-latest\"}",
+    "FORGEBENCH_GATEWAY_TOKEN": "golden-gateway-token",
+    "OPENAI_API_KEY": "golden-key-openai"
+  },
+  "accounting": "hooks",
+  "policy": null,
+  "clients": [],
+  "request": {
+    "method": "POST",
+    "path": "/v1/moderations",
+    "headers": [["content-type", "application/json"], ["authorization", "Bearer golden-gateway-token"]],
+    "body": "{\"model\":\"public-alias\",\"input\":[\"hello\"]}"
+  },
+  "provider": [
+    {
+      "expect": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/moderations",
+        "headers": [
+          ["accept", "*/*"],
+          ["accept-encoding", "gzip, deflate"],
+          ["user-agent", "python-httpx/0.28.1"],
+          ["authorization", "Bearer golden-key-openai"],
+          ["content-type", "application/json"]
+        ],
+        "body": "{\"model\":\"omni-moderation-latest\",\"input\":[\"hello\"]}"
+      },
+      "reply": {
+        "status": 200,
+        "headers": [["content-type", "application/json"]],
+        "chunks": [
+          "{\"id\":\"modr-up1\",\"model\":\"omni-moderation-latest\",\"results\":[{\"flagged\":false,\"categories\":{\"hate\":false,\"violence\":false},\"category_scores\":{\"hate\":0.001,\"violence\":0.0002}}]}"
+        ],
+        "end": "clean"
+      }
+    }
+  ],
+  "response": {
+    "status": 200,
+    "headers": [["content-type", "application/json"], ["x-request-id", "<gen:0:hex32>"]],
+    "body": "{\"id\":\"modr-up1\",\"model\":\"public-alias\",\"results\":[{\"flagged\":false,\"categories\":{\"hate\":false,\"violence\":false},\"category_scores\":{\"hate\":0.001,\"violence\":0.0002}}]}"
+  },
+  "call": {
+    "op": "moderations",
+    "alias": "public-alias",
+    "family": "openai",
+    "upstream_model": "omni-moderation-latest",
+    "stream": false,
+    "units": ["tokens", "2"],
+    "python": {"n_documents": null}
+  },
+  "held": null,
+  "outcome": {
+    "state": "complete",
+    "status": 200,
+    "proof": "unknown",
+    "python": {"state": "complete", "status": 200}
+  },
+  "charged": null
+}

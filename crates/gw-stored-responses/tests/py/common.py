@@ -232,7 +232,8 @@ def dump(path, cipher):
                     text = type(error).__name__
                 else:
                     text = [text[1] == attempt, text[2] == digest, text[3] == owner, text[4] == binding,
-                            text[5] == expires, *text[6:]]
+                            # An envelope moved here from another row only fits if both were made in the same second.
+                            text[5] == expires if text[1] == attempt else None, *text[6:]]
             objects.append((attempts[attempt], owner, binding, state, text))
         found["objects"] = sorted(objects, key=str)
         assert rows("PRAGMA integrity_check") == [("ok",)]

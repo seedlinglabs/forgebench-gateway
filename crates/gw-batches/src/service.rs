@@ -50,6 +50,8 @@ pub struct RouteSettings {
     pub endpoint: Endpoint,
     /// Fixed for each batch when it is submitted.
     pub rates: Rates,
+    /// Hold one input token for each byte instead of an estimate.
+    pub strict: bool,
 }
 
 /// Everything from the configuration.
@@ -97,6 +99,7 @@ pub(crate) struct Route {
     pub target: Target,
     pub endpoint: Endpoint,
     pub rates: Rates,
+    strict: bool,
     /// Names this combination in the database. A job is never sent on with another key or model,
     /// even if the alias now means something else.
     pub binding: String,
@@ -174,13 +177,14 @@ impl Batches {
     pub fn new(settings: Settings, stores: Stores) -> Option<Self> {
         let mut routes = HashMap::new();
         for route in &settings.routes {
-            let RouteSettings { alias, target, endpoint, rates } = route.clone();
+            let RouteSettings { alias, target, endpoint, rates, strict } = route.clone();
             if target.family.0 != "openai" || !target.replicas.is_empty() || !rates.fits(endpoint) {
                 return None;
             }
             let parts = ["openai", &alias, &target.model, endpoint.path(), target.key.expose()];
             let binding = fingerprint(&parts);
-            let route = Arc::new(Route { alias: alias.clone(), target, endpoint, rates, binding });
+            let route =
+                Arc::new(Route { alias: alias.clone(), target, endpoint, rates, strict, binding });
             if routes.insert(alias, route).is_some() {
                 return None;
             }
@@ -387,8 +391,8 @@ impl Inner {
     }
 
     /// The model at the provider and the endpoint of an alias.
-    fn model(&self, alias: &str) -> Option<(&str, Endpoint)> {
-        self.routes.get(alias).map(|route| (&*route.target.model, route.endpoint))
+    fn model(&self, alias: &str) -> Option<(&str, Endpoint, bool)> {
+        self.routes.get(alias).map(|route| (&*route.target.model, route.endpoint, route.strict))
     }
 
     async fn hold_minute(

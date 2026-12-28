@@ -337,6 +337,7 @@ impl Lab {
                 target,
                 endpoint: Endpoint::Chat,
                 rates: Rates::new(Units(2), Units(7)).unwrap(),
+                strict: false,
             }],
             limits: Limits { max_file_bytes: 20_000, max_lines: 6 },
             poll_seconds: 0,

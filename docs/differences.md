@@ -21,6 +21,9 @@ The full reasons are in [PORT_MAP.md](../PORT_MAP.md), section 5. The owner stil
 | A request that a translated provider can't serve | Uses up one request of the minute limit | Refused first, uses up nothing |
 | A provider reports more than 2^64 tokens | Charged | Stays pending |
 | A client leaves a stream before its end | The reserved money stays pending | What had arrived is charged, the rest is released. See [budgets.md](budgets.md) |
+| A budgeted request with an option or a kind of content that nobody knows | Passed on, without a price | 400. See [budgets.md](budgets.md) |
+| Images with `"detail": "low"` through another provider than OpenAI | Holds 2,833 tokens for OpenAI models | Holds the largest size |
+| A field that only the gateway reads, such as `trace_id` | Counts toward the strict hold | Isn't sent and doesn't count |
 
 ## Requests that are refused now
 

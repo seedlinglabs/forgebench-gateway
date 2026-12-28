@@ -238,6 +238,7 @@ fn lab(name: &str) -> Lab {
             target,
             endpoint: Endpoint::Chat,
             rates: Rates::new(Units(2), Units(7)).unwrap(),
+            strict: false,
         }],
         limits: Limits { max_file_bytes: 4 << 20, max_lines: 10 },
         poll_seconds: 0,

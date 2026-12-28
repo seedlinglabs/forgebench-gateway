@@ -169,3 +169,45 @@ fn a_policy_from_rc5_loads_and_names_the_pipeline_setting() {
     std::fs::remove_dir_all(&root).unwrap();
     assert_eq!(config.notices, ["valkey_pipeline has no effect. You can remove it."]);
 }
+
+#[test]
+fn holds_are_strict_and_a_mix_is_named() {
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    let root = std::env::temp_dir().join(format!("gw-policy-holds-{}", std::process::id()));
+    std::fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+    let keys = root.join("keys.db");
+    std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&keys).unwrap();
+    let policy = root.join("policy.json");
+    let load = |prices: &str| {
+        let text = format!(
+            r#"{{"version": 1, "key_db": {keys:?}, "budget_db": "{}/spend.db",
+                 "client_budgets": {{"a": {{"daily": 5}}}}, "model_prices": {{"openai": {{{prices}}}}}}}"#,
+            root.display()
+        );
+        std::fs::write(&policy, text).unwrap();
+        let policy = policy.to_str().unwrap();
+        let env = [("FORGEBENCH_GATEWAY_TOKEN", ""), ("FORGEBENCH_GATEWAY_POLICY", policy)];
+        load_from(&env).map(|config| config.budget.unwrap())
+    };
+    let plain = r#""gpt-5": {"text": {"input_per_token": 1, "output_per_token": 2}}"#;
+    let budget = load(plain).unwrap();
+    let price = &budget.text_prices[&("openai".to_owned(), "gpt-5".to_owned())];
+    assert!(price.reserve_max_output);
+    assert_eq!((price.max_output_tokens, price.context_window), (Some(128_000), 272_000));
+    assert_eq!(price.limit_output_tokens, None);
+    assert_eq!(
+        budget.describe_holds(),
+        ["Budget holds: strict: openai/gpt-5; web search refused, no price: openai/gpt-5"]
+    );
+    let more = r#", "own": {"text": {"input_per_token": 1, "output_per_token": 2,
+        "reserve_max_output": false, "limit_output_tokens": 32000}}"#;
+    let lines = load(&format!("{plain}{more}")).unwrap().describe_holds();
+    assert_eq!(lines[1], "Output limits of requests are lowered: openai/own (32000 tokens)");
+    assert!(lines[2].starts_with("Budgets can be passed") && lines[2].contains("openai/own"));
+    for wrong in ["0", "-1", "true", "1.5", "9007199254740992"] {
+        let more = more.replace("32000", wrong);
+        let error = load(&format!("{plain}{more}")).unwrap_err();
+        assert_eq!(error, "Expected a positive integer for limit_output_tokens");
+    }
+    std::fs::remove_dir_all(&root).unwrap();
+}

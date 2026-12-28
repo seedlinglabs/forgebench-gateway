@@ -59,6 +59,7 @@ Then:
 ```sh
 cd python
 python3 record.py                 # write the corpus
+python3 record.py --stage strict  # strict holds, in strict/. Only gw-server replays them
 python3 record.py --check         # record again in memory and list what changed
 python3 record.py --only 'cohere/*' --check --ignore-digest
 python3 prove.py                  # change one byte of Python and show that it is caught
@@ -66,7 +67,7 @@ python3 prove.py                  # change one byte of Python and show that it i
 
 `cases.py` lists the cases in stages. Recording is repeatable: identifiers, the clock and random choices are fixed, and each case starts with an empty ledger. No socket is opened.
 
-`hosted_inputs.json` holds requests and provider replies that the hosted product's tests use. `harvest.py` collected them as a pytest plugin while those tests ran offline from a read-only mount, and `merge_harvest.py` removed repeats. Only inputs were taken. The recorded behaviour always comes from `../src`.
+`hosted_inputs.json` holds requests and provider replies that the hosted product's tests use. `harvest.py` collected them as a pytest plugin while those tests ran offline from a read-only mount, and `merge_harvest.py` removed repeats. Only inputs were taken. `python/sources.txt` names every Python source that cases were recorded from.
 
 ## Command line
 

@@ -67,26 +67,16 @@ pub(crate) fn turned_away(cx: Option<&AttemptCx>, outcome: &Outcome) -> bool {
 /// This is the only place that releases an attempt which was sent, see [`turned_away`]. Otherwise
 /// `Unsent` stands only while the client agrees that it wrote nothing. A mistake in a caller can
 /// therefore keep a hold too long, but never release one that may have been billed.
-pub(crate) fn settled_outcome(call: &Call, cx: Option<&AttemptCx>, outcome: Outcome) -> Outcome {
+pub(crate) fn settled_outcome(cx: Option<&AttemptCx>, outcome: Outcome) -> Outcome {
     if turned_away(cx, &outcome) {
         return Outcome { proof: Proof::Unsent, ..outcome };
     }
     let sent = cx.is_some_and(|cx| cx.sent() == Sent::Maybe);
     let proof = match outcome.proof {
         Proof::Unsent | Proof::LocalReplay { .. } if sent => Proof::Unknown,
-        proof => accept_reported_usage(call, proof),
+        proof => proof,
     };
     Outcome { proof, ..outcome }
-}
-
-/// **The place for a plausibility check on reported usage.**
-///
-/// Python charges verified counters at face value, however large, and so does this function. The
-/// ruling requested in PORT_MAP.md ("implausible provider usage") would return
-/// [`Proof::Unknown`] here when `proof` is far above the bounds in `call`. The hold then stays
-/// pending, the minute estimate stands and no cost header is sent, without any other change.
-pub(crate) fn accept_reported_usage(_call: &Call, proof: Proof) -> Proof {
-    proof
 }
 
 /// The proof in a complete Chat reply that broke the reply contract.

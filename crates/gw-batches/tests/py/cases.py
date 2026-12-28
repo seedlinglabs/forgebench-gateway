@@ -50,6 +50,10 @@ class Setup:
         return self.site.sql("SELECT DISTINCT estimate, actual FROM budget_attempts")
 
 
+# Three lines of 91 bytes with 1,280 tokens for each, at 2 units, and 27 tokens of output at 7.
+HELD = str(3 * (91 + 1280) * 2 + 27 * 7)
+
+
 def another_key_sees_nothing():
     with Setup() as s:
         file = s.upload()
@@ -104,7 +108,7 @@ def nothing_was_sent_so_the_money_returns():
         file = s.upload()
         status = create_with_fault(s, file, "connect")
         assert status == 503, status
-        assert s.spent() == [("195", "0")] and s.provider.jobs == {}
+        assert s.spent() == [(HELD, "0")] and s.provider.jobs == {}
         assert s.create(file)[0] == 200, "the file can be used again"
         assert len(s.provider.jobs) == 1
 
@@ -113,7 +117,7 @@ def an_answer_was_lost_so_the_money_stays():
     with Setup() as s:
         file = s.upload()
         assert create_with_fault(s, file, "cut") == 503
-        assert s.spent() == [("195", None)] and len(s.provider.jobs) == 1
+        assert s.spent() == [(HELD, None)] and len(s.provider.jobs) == 1
         assert s.create(file)[0] == 409, "never a second submission"
         assert s.get("/v1/batches")[1]["data"] == []
         ledger = dict(ledger_id=s.site.ledger_id)
@@ -208,12 +212,12 @@ def the_poller_settles_after_the_key_ended():
 
 def the_budget_is_not_passed():
     for side in (Native, Python):
-        with Setup(side, daily=300) as s:
+        with Setup(side, daily=9000) as s:
             one, two = s.upload(), s.upload()
             assert s.create(one)[0] == 200
             status, body = s.create(two)
             assert (status, body["error"]["code"]) == (429, "rate_limit_exceeded")
-            assert s.spent() == [("195", None)] and len(s.provider.jobs) == 1
+            assert s.spent() == [(HELD, None)] and len(s.provider.jobs) == 1
             assert s.create(two)[0] == 429, "the file is not used up"
 
 

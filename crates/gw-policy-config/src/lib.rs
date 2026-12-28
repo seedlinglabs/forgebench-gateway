@@ -619,23 +619,24 @@ fn batch_config(
             return refuse("Managed batches require a supported single direct OpenAI target");
         };
         let key = ("openai".to_owned(), model.to_owned());
-        let (input, output) = match kind {
+        let (input, output, strict) = match kind {
             BatchKind::Chat => {
                 let price = budget.and_then(|budget| budget.text_prices.get(&key));
                 let Some(price) = price.filter(|price| price.output.0 != 0) else {
                     return refuse("Managed chat batches require positive text prices");
                 };
-                (price.input, price.output)
+                (price.input, price.output, price.reserve_max_output)
             }
             BatchKind::Embeddings => {
                 let price = budget.and_then(|budget| budget.embedding_prices.get(&key));
-                (price.copied().unwrap_or_default(), Units::default())
+                let strict = budget.is_some_and(|budget| budget.strict_embeddings.contains(&key));
+                (price.copied().unwrap_or_default(), Units::default(), strict)
             }
         };
         if input.0 == 0 || input > MAX_BATCH_RATE || output > MAX_BATCH_RATE {
             return refuse("Invalid batch rates");
         }
-        out.insert(alias, BatchRoute { model: key.1, kind, input, output });
+        out.insert(alias, BatchRoute { model: key.1, kind, input, output, strict });
     }
     Ok(BatchConfig {
         key: batches.key,

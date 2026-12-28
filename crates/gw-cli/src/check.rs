@@ -79,6 +79,9 @@ pub(crate) fn run(args: &[OsString], io: &mut Io<'_>, verify: Option<Verify>) ->
             match open_local(&config, io, verify.is_none()) {
                 Err(problem) => problems.push(problem),
                 Ok(()) => {
+                    for line in config.budget.iter().flat_map(|budget| budget.describe_holds()) {
+                        io.note(&line);
+                    }
                     problems.extend(check_valkey(&config, &mut prints));
                     if let Some(verify) = verify {
                         problems.extend(verify(&config, &mut |line| io.note(line)));

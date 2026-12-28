@@ -1,6 +1,6 @@
 {
   "id": "bedrock/chat/money/reserve-max",
-  "python": "2a92e11563d11b9b06efae61feec25b6f2d7952135634e6a6e00c29a9b7154d8",
+  "python": "805187aa7dafac302362ef65960c954f3c55213b826a2030094858ba81921eaf",
   "now": 1797336000,
   "env": {
     "FORGEBENCH_GATEWAY_MODELS": "{\"public-alias\": \"bedrock/us.anthropic.claude-sonnet-4-5-20250929-v1:0\"}",
@@ -31,7 +31,7 @@
   "response": {
     "status": 400,
     "headers": [["content-type", "application/json"], ["x-request-id", "<gen:0:hex32>"]],
-    "body": "{\"error\":{\"message\":\"Provide one positive output limit and a valid choice count\"}}"
+    "body": "{\"error\":{\"message\":\"Set an output limit in the request, or ask the operator to set max_output_tokens in this model's price\"}}"
   },
   "call": null,
   "held": null,

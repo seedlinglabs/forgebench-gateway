@@ -2,6 +2,7 @@
 
     python record.py                  write every case under ../corpus
     python record.py --only GLOB      write matching cases only
+    python record.py --stage strict   write the cases with strict holds under ../strict
     python record.py --check          re-record in memory and report what changed
 """
 
@@ -18,13 +19,18 @@ ROOT = Path(__file__).resolve().parent.parent
 SAFE_ID = re.compile(r"[a-z0-9_]+(/[a-zA-Z0-9_.@+-]+)+")
 
 
+def folder(stages):
+    """Cases with strict holds have a corpus of their own, which only the whole gateway replays."""
+    return ROOT / ("strict" if stages == ["strict"] else "corpus")
+
+
 def _work(job):
     index, count, only, stages = job
     import cases
     from recorder import Recorder, Writer
 
     async def run():
-        recorder, writer, texts, problems = Recorder(), Writer(ROOT / "corpus"), {}, []
+        recorder, writer, texts, problems = Recorder(), Writer(folder(stages)), {}, []
         try:
             chosen = [c for c in cases.all_cases(stages) if fnmatch.fnmatchcase(c.id, only)]
             seen = set()
@@ -66,7 +72,7 @@ def main():
             problems += bad
     for problem in problems:
         print("FAILED", problem, file=sys.stderr)
-    corpus = ROOT / "corpus"
+    corpus = folder(args.stage)
     whole = args.only == "*" and not args.stage
     if args.check:
         sys.exit(check(corpus, texts, blobs, whole, args.ignore_digest, len(problems)) or bool(problems))

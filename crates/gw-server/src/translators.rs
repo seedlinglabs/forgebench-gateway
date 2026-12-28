@@ -1,5 +1,6 @@
 //! Every translator of this build, and the rules that no single one of them can know.
 
+use crate::ceiling;
 use bytes::Bytes;
 use gw_prov_gemini::Host;
 use gw_prov_units::Metering;
@@ -7,7 +8,7 @@ use gw_types::{
     ApiRequest, Clock, Family, GatewayError, Operation, Prepared, Registry, Secret, Target,
     Translator,
 };
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 /// Marks a Chat request that a Messages client wrote. It travels in [`ApiRequest::headers`], which
@@ -22,6 +23,17 @@ pub(crate) struct Rules {
     /// Aliases of pools that limit tokens or input.
     pub limited: Arc<HashSet<String>>,
     pub max_audio_seconds: u64,
+    /// `limit_output_tokens` by provider and upstream model.
+    pub output_limits: Arc<HashMap<(String, String), u64>>,
+}
+
+impl Rules {
+    fn output_limit(&self, target: &Target) -> Option<u64> {
+        if self.output_limits.is_empty() {
+            return None;
+        }
+        self.output_limits.get(&(target.family.0.to_owned(), target.model.clone())).copied()
+    }
 }
 
 struct Ruled {
@@ -66,7 +78,12 @@ impl Translator for Ruled {
                  Responses requests",
             );
         }
+        let lower = self.rules.output_limit(target).and_then(|most| ceiling::lowered(req, most));
+        let req = lower.as_ref().unwrap_or(req);
         let mut prepared = self.inner()?.prepare(req, target)?;
+        if self.rules.metered {
+            prepared.call.bound.extent = gw_size::measure(&req.text, &prepared.call);
+        }
         if req.headers.iter().any(|(name, _)| name == CONVERTED) {
             gw_bridges::require_preserved(&req.text, &prepared.out.body)?;
         }
@@ -177,7 +194,12 @@ mod tests {
     #[test]
     fn the_registry_holds_exactly_the_table() {
         let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
-        let rules = Rules { metered: true, limited: Arc::default(), max_audio_seconds: 1 };
+        let rules = Rules {
+            metered: true,
+            limited: Arc::default(),
+            max_audio_seconds: 1,
+            output_limits: Arc::default(),
+        };
         let mut wanted: Vec<_> = TABLE.iter().map(|(f, op, _)| (Family(f), *op)).collect();
         wanted.sort_unstable();
         let all = registry(&clock, &rules);

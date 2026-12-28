@@ -211,6 +211,11 @@ fn unrelated(case: &Case) -> Option<&'static str> {
     if case.provider.is_empty() && error.get("type").is_some() {
         return Some("refused by the pipeline");
     }
+    let message = error["message"].as_str().unwrap_or_default();
+    let priced = ["with a budget", "A budget covers", "Set an output limit in the request"];
+    if case.provider.is_empty() && priced.iter().any(|text| message.contains(text)) {
+        return Some("refused by the budget");
+    }
     if error["code"] == "tool_response_blocked" {
         return Some("reply blocked by the pipeline");
     }

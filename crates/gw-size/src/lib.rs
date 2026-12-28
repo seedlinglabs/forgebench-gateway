@@ -16,6 +16,7 @@ mod audio;
 mod base64;
 mod counter;
 mod document;
+mod extent;
 mod json_size;
 mod masks;
 mod media;
@@ -30,9 +31,10 @@ mod unicode_tables;
 pub use audio::{AudioError, DEFAULT_MAX_AUDIO_SECONDS, Seconds, looks_like_audio, probe_seconds};
 pub use counter::{CountError, CountRequest, MAX_COUNT_BYTES, TokenCounter};
 pub use document::{Inline, inline_bytes, pdf_pages};
+pub use extent::{measure, text_ceiling};
 pub use media::{
-    AUDIO_TOKENS_PER_SECOND, CLAUDE_IMAGE_TOKENS, Dims, MAX_SPEECH_CHARACTERS, image_dims,
-    inline_image_dims,
+    AUDIO_TOKENS_PER_SECOND, CLAUDE_IMAGE_TOKENS, Dims, MAX_SPEECH_CHARACTERS, billed_image_tokens,
+    image_dims, inline_image_dims,
 };
 pub use prompt::{
     Bound, Ceiling, Extra, SizeError, Sizes, claude_media_sizes, completion_size,

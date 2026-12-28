@@ -19,6 +19,7 @@ mod app;
 mod auth;
 mod build;
 mod caches;
+mod ceiling;
 mod checks;
 mod feed;
 #[cfg(feature = "lab")]

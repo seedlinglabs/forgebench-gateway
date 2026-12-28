@@ -1,6 +1,24 @@
-# Interrupted replies
+# Budgets
 
 What this gateway does with a budget that the Python gateway doesn't do in the same way. The rest is in Python's `docs/budgets.md`.
+
+## What is held before a call
+
+By default the most that the call can cost, so that no burst can pass a budget. `"reserve_max_output": false` turns that off, in a `text` price for that price or next to the prices of a model for all of them. At the start, one line in the log names the mode of every model. A second one warns if strict and relaxed models spend from the same budgets, because the relaxed ones can push them over.
+
+**What we don't know is refused.** Under a budget, a tool, an option or a kind of content passes only if it is known to cost nothing beyond its tokens. Everything else gets a 400, also when a provider adds it later. That covers other tools that the provider runs, web search without a price, faster or regional tiers, PDFs and audio. Python passes unknown options on.
+
+**An image is held at its largest size**, even with `"detail": "low"`. On some OpenAI models `low` costs more than `high`.
+
+### Smaller holds for small budgets
+
+Claude Code asks for up to 32,000 tokens of output and more, and each call holds that much until it ends. `limit_output_tokens` in a `text` price lowers the limit in the request itself:
+
+```json
+"text": {"input_per_token": 200, "output_per_token": 1000, "limit_output_tokens": 16000}
+```
+
+The provider enforces it, so the smaller hold is still the most that a call can cost. A request with a lower limit keeps it, one without any gets this one. A fixed thinking budget in Messages is lowered with it. **An answer that reaches the limit ends early**, with `max_tokens` or `length` as its reason. The setting is off unless you write it. It doesn't apply to batches, stored responses and compaction.
 
 ## When a client leaves a stream
 

@@ -9,7 +9,9 @@ mod common;
 use common::{headers, json, request, target, translator};
 use gw_golden::case::{Accounting, End, header};
 use gw_golden::{Attempt, Case, Observed, Options, Reply, Rulings, Sent, load_all, replay};
-use gw_types::{Dialect, JsonText, Proof, ReplyHead, State, Translator, UnitKind, Value, render};
+use gw_types::{
+    Dialect, JsonText, Operation, Proof, ReplyHead, State, Translator, UnitKind, Value, render,
+};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -75,7 +77,9 @@ fn run(case: &Case, replies: &[Reply], seen: &mut &'static str) -> Result<Observ
     let refused = case.response.status != 200 && case.provider.is_empty();
     let outer = refused && case.attempts.is_empty() && {
         let shown = JsonText::client(case.response.body.clone().into()).unwrap();
-        case.response.status != 400 || shown.member("detail").is_some()
+        // A price that is missing is the budget's refusal.
+        let priced = String::from_utf8_lossy(&case.response.body).contains("with a budget");
+        case.response.status != 400 || shown.member("detail").is_some() || priced
     };
     let (Ok(body), true, false) = (body, known, outer) else {
         *seen = "pipeline";
@@ -117,7 +121,9 @@ fn run(case: &Case, replies: &[Reply], seen: &mut &'static str) -> Result<Observ
     let call = &prepared.call;
     let (kind, quantity) = call.units.ok_or("no units")?;
     let unit = if kind == UnitKind::Pages { "pages" } else { "tokens" };
-    let priced = case.accounting == Accounting::Policy;
+    // OpenAI's moderation is free, so no money is held for it.
+    let free = call.op == Operation::Moderations && call.family.0 == "openai";
+    let priced = case.accounting == Accounting::Policy && !free;
     let mut attempt = Attempt {
         call: gw_golden::Call {
             op: format!("{:?}", call.op).to_lowercase(),

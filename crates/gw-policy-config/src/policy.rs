@@ -367,9 +367,22 @@ struct Prices {
     text: ByModel<TextPrice>,
     embeddings: ByModel<Units>,
     speech: ByModel<Units>,
+    strict_embeddings: BTreeSet<(String, String)>,
 }
 
-fn prices(data: &Data) -> Result<Prices, ConfigError> {
+/// More than the context window of any model.
+const LARGEST_WINDOW: u64 = 1 << 21;
+/// Anthropic lets some models read this much if a request asks for it.
+const LONG_CONTEXT: u64 = 1_000_000;
+
+/// OpenAI and Anthropic both list $10 for 1,000 searches. Budgets have no currency without
+/// `cost_estimate_units_per_usd`.
+fn listed_search_price(provider: &str, units_per_usd: Option<u64>) -> Option<Units> {
+    let units = units_per_usd.filter(|_| matches!(provider, "openai" | "anthropic"))?;
+    Some(Units(u128::from(units.div_ceil(100))))
+}
+
+fn prices(data: &Data, units_per_usd: Option<u64>) -> Result<Prices, ConfigError> {
     const FIELD: &str = "model_prices";
     let mut out = Prices::default();
     let providers = data.mapping(FIELD)?.unwrap_or_default();
@@ -382,19 +395,30 @@ fn prices(data: &Data) -> Result<Prices, ConfigError> {
         };
         for (model, by_type) in models {
             let by_type = by_type.as_object().unwrap_or_default();
-            let types = ["text", "embeddings_input_per_token", "speech_per_character"];
-            if by_type.is_empty() || !json::only(by_type, &types) {
+            let mode = "reserve_max_output";
+            let types = ["text", "embeddings_input_per_token", "speech_per_character", mode];
+            // The mode alone prices nothing.
+            let priced = by_type.iter().any(|(name, _)| name.get() != Some(mode));
+            if !priced || !json::only(by_type, &types) {
                 return refuse("Expected text, embeddings or speech prices in model_prices");
             }
+            // Next to the prices it applies to all of them. In a text price it applies to that one.
+            let Some(strict) = json::member(by_type, mode).map_or(Some(true), Json::as_bool) else {
+                return refuse("Expected a boolean for reserve_max_output");
+            };
             let key = (provider.clone(), model);
             if let Some(rate) = json::member(by_type, "text") {
-                out.text.insert(key.clone(), text_price(rate)?);
+                let listed = listed_search_price(&key.0, units_per_usd);
+                out.text.insert(key.clone(), text_price(&key, rate, strict, listed)?);
             }
             if let Some(rate) = json::member(by_type, "embeddings_input_per_token") {
                 if !is_nonnegative(rate) {
                     return refuse("Expected a nonnegative integer embeddings price");
                 }
                 out.embeddings.insert(key.clone(), to_units(rate, FIELD)?);
+                if strict {
+                    out.strict_embeddings.insert(key.clone());
+                }
             }
             if let Some(rate) = json::member(by_type, "speech_per_character") {
                 if !matches!(provider.as_str(), "openai" | "elevenlabs") || !is_nonnegative(rate) {
@@ -409,45 +433,77 @@ fn prices(data: &Data) -> Result<Prices, ConfigError> {
     Ok(out)
 }
 
-fn text_price(rate: &Json) -> Result<TextPrice, ConfigError> {
+fn text_price(
+    (provider, model): &(String, String),
+    rate: &Json,
+    strict: bool,
+    listed_search: Option<Units>,
+) -> Result<TextPrice, ConfigError> {
     let rate = rate.as_object().unwrap_or_default();
     let get = |name: &str| json::member(rate, name);
     let known = json::only(
         rate,
-        &["input_per_token", "output_per_token", "reserve_max_output", "max_output_tokens"],
+        &[
+            "input_per_token",
+            "output_per_token",
+            "reserve_max_output",
+            "max_output_tokens",
+            "limit_output_tokens",
+            "web_search_per_call",
+            "max_web_searches",
+        ],
     );
     let (Some(input), Some(output), true) =
         (get("input_per_token"), get("output_per_token"), known)
     else {
         return refuse(
-            "Expected input_per_token, output_per_token and optional reserve_max_output or \
-             max_output_tokens",
+            "Expected input_per_token, output_per_token and optional reserve_max_output, \
+             max_output_tokens, limit_output_tokens, web_search_per_call or max_web_searches",
         );
     };
     if !is_nonnegative(input) || !is_nonnegative(output) {
         return refuse("Use nonnegative whole units per token in the ledger's pricing unit.");
     }
-    let Some(reserve_max_output) = get("reserve_max_output").map_or(Some(false), Json::as_bool)
+    let field = "model_prices";
+    let given = |name: &str| get(name).filter(|value| !matches!(value, Json::Null));
+    let own_search = match given("web_search_per_call") {
+        None => None,
+        Some(price) if is_nonnegative(price) => Some(to_units(price, field)?),
+        Some(_) => return refuse("Expected a nonnegative integer for web_search_per_call"),
+    };
+    let max_web_searches = match get("max_web_searches") {
+        None => 10,
+        Some(most) => match to_u64(most, "").ok().filter(|n| (1..=1000).contains(n)) {
+            Some(count) if is_positive(most) => count,
+            _ => return refuse("Expected 1 to 1000 for max_web_searches"),
+        },
+    };
+    let Some(reserve_max_output) = get("reserve_max_output").map_or(Some(strict), Json::as_bool)
     else {
         return refuse("Expected a boolean for reserve_max_output");
     };
-    let max_output_tokens = match get("max_output_tokens") {
-        None | Some(Json::Null) => None,
-        Some(longest) if is_positive(longest) => {
-            let longest = to_u64(longest, "max_output_tokens").ok().filter(|n| *n < 1 << 53);
-            if longest.is_none() {
-                return refuse("Expected a positive integer for max_output_tokens");
-            }
-            longest
+    let tokens = |name: &str| match given(name) {
+        None => Ok(None),
+        Some(value) => {
+            let count = Some(value).filter(|value| is_positive(value));
+            let count = count.and_then(|value| to_u64(value, "").ok()).filter(|n| *n < 1 << 53);
+            count.map(Some).ok_or(format!("Expected a positive integer for {name}"))
         }
-        Some(_) => return refuse("Expected a positive integer for max_output_tokens"),
     };
-    let field = "model_prices";
+    let published = crate::tables::model_limits(provider, model);
+    let max_output_tokens = tokens("max_output_tokens").map_err(ConfigError)?;
+    let limit_output_tokens = tokens("limit_output_tokens").map_err(ConfigError)?;
+    let window = published.map_or(LARGEST_WINDOW, |(_, window)| window);
     Ok(TextPrice {
         input: to_units(input, field)?,
         output: to_units(output, field)?,
         reserve_max_output,
-        max_output_tokens,
+        max_output_tokens: max_output_tokens.or(published.map(|(reply, _)| reply)),
+        context_window: if provider == "anthropic" { window.max(LONG_CONTEXT) } else { window },
+        limit_output_tokens,
+        web_search_per_call: own_search.or(listed_search),
+        web_search_listed: own_search.is_none() && listed_search.is_some(),
+        max_web_searches,
     })
 }
 
@@ -805,7 +861,7 @@ pub(crate) fn load(path: &str, env: Env<'_>, external: bool) -> Result<Policy, C
 
     let mut membership = has_teams.then(|| members.clone());
     if budgets {
-        let prices = prices(&data)?;
+        let prices = prices(&data, units_per_usd)?;
         if response_cost_header && prices.text.is_empty() && prices.embeddings.is_empty() {
             return refuse("response_cost_header requires text or embeddings prices");
         }
@@ -837,6 +893,7 @@ pub(crate) fn load(path: &str, env: Env<'_>, external: bool) -> Result<Policy, C
             membership: members,
             text_prices: prices.text,
             embedding_prices: prices.embeddings,
+            strict_embeddings: prices.strict_embeddings,
             speech_prices: prices.speech,
             self_usage,
             units_per_usd,

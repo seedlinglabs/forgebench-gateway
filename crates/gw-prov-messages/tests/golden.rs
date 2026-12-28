@@ -78,7 +78,8 @@ fn skip(case: &Case) -> Option<&'static str> {
     if matches!(group, "limits" | "pool" | "settings" | "retry") {
         return Some("limits, pools, routes and retries");
     }
-    let unpriced = ["Text pricing unavailable", "unavailable with a budget"];
+    let unpriced =
+        ["unavailable with a budget", "A budget covers", "Set an output limit in the request"];
     if status == 429 && text.contains("Gateway") || unpriced.iter().any(|t| text.contains(t)) {
         return Some("budget");
     }

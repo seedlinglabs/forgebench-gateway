@@ -100,12 +100,14 @@ class Compare:
 
 def round_of(rng, compare, provider):
     limits = BatchLimits(20_000, 6)
-    sizes = dict(max_bytes=20_000, max_lines=6)
+    strict = rng.random() < 0.5
+    sizes = dict(max_bytes=20_000, max_lines=6, strict=strict)
+    ceilings = frozenset(NAMES) if strict else frozenset()
     data = file_data(rng)
 
     def upload():
         wire, _, binding = batch_contract.prepare(
-            data, NAMES, limits=limits, embedding_models=EMBEDDINGS, bind_vectors=True, private_rows=True)
+            data, NAMES, limits=limits, embedding_models=EMBEDDINGS, bind_vectors=True, private_rows=True, strict=ceilings)
         return dict(wire=wire.decode(), binding=binding, public=_public_input(wire, binding, 1 << 30).decode())
 
     made = compare("upload", upload, data, models=NATIVE_MODELS, **sizes)
@@ -119,7 +121,7 @@ def round_of(rng, compare, provider):
     def freeze(binding, wire=wire):
         def run():
             _, summary, again = batch_contract.prepare(
-                wire, NAMES, expected=binding, limits=limits, embedding_models=EMBEDDINGS, bind_vectors=True)
+                wire, NAMES, expected=binding, limits=limits, embedding_models=EMBEDDINGS, bind_vectors=True, strict=ceilings)
             return batch_pricing.freeze(summary, again, route["model"], rates)
         return run
 

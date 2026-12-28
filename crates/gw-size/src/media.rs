@@ -145,6 +145,32 @@ pub(crate) fn image_tokens_bound(
     Some(each.iter().take(cap).sum())
 }
 
+/// The dearest of OpenAI's two size rules. Images are only ever made smaller: patches of 32 pixels
+/// cost up to 2.46 tokens each, and tile models take at most 8 tiles.
+fn openai_image_tokens(dims: Option<Dims>) -> u64 {
+    let Some((w, h)) = dims else { return 73_800 };
+    let patches = (u64::from(w.div_ceil(32)) * u64::from(h.div_ceil(32))).min(30_000);
+    (patches * 246).div_ceil(100).max(1445)
+}
+
+/// The most tokens that all images of a request are billed as. `None` if no rule is published.
+///
+/// The family decides where it can, because the operator chooses Azure's deployment names. What a
+/// client asks for with `detail` doesn't count: on patch models `low` can cost more than `high`.
+/// Python's `billed_image_tokens` believes `low` for OpenAI models at other providers.
+#[must_use]
+pub fn billed_image_tokens(family: &str, model: &str, dims: &[Option<Dims>]) -> Option<u64> {
+    if family == "azure" || (family == "openai" && model.contains("gpt-4o-mini")) {
+        return (dims.len() as u64).checked_mul(73_800);
+    }
+    if family == "openai" {
+        return dims.iter().try_fold(0_u64, |sum, d| sum.checked_add(openai_image_tokens(*d)));
+    }
+    let model = if family == "anthropic" { "claude" } else { model };
+    let total = image_tokens_bound(Some(model), dims.len(), 0, dims, None)?;
+    u64::try_from(total).ok()
+}
+
 /// Every PDF of a request. `None` is unbounded.
 pub(crate) fn pdf_tokens_bound(
     model: Option<&str>,
