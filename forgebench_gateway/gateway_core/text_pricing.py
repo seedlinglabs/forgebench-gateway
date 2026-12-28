@@ -341,7 +341,7 @@ def _text_admit(
                     raise GatewayError(400, NO_SEARCH_PRICE)
                 block = web_search.block_tokens(call.upstream_model)
                 searched = call.searches * (rate.web_search_per_call + block * rate.input_per_token)
-                prompt += 0 if block else web_search.FOUND_TOKENS
+                prompt += web_search.FOUND_TOKENS
             estimate = rate.cost(prompt, completion) + searched
             # Keep maximum-output holds representable across both policy stores.
             if reserve_max and estimate > 2**53 - 1:
@@ -386,9 +386,10 @@ def _text_admit(
             if call.searches != 0:
                 if outcome.searches is None:
                     return None
-                total += outcome.searches * (
-                    rate.web_search_per_call + web_search.block_tokens(call.upstream_model) * rate.input_per_token
-                )
+                total += outcome.searches * rate.web_search_per_call
+                block = outcome.searches * web_search.block_tokens(call.upstream_model)
+                if prompt < block:  # So the reported input cannot contain it.
+                    total += block * rate.input_per_token
             return total
 
         finish = await budget_admit(store, quote, measure)(call)

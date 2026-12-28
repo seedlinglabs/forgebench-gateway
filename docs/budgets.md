@@ -155,7 +155,9 @@ and publish no limit for it. The hold includes 128,000 tokens for it. What a req
 finds beyond that is charged too, so the budget can be passed by that difference.
 
 For `gpt-4o-mini` and `gpt-4.1-mini` OpenAI bills 8,000 input tokens per search. Its
-documents don't say whether the reported usage contains them, so the gateway adds them.
+documents don't say whether the reported usage contains them. The gateway adds them only
+if the reported input is smaller than the searches alone would be. The hold has both the
+8,000 for each allowed search and the 128,000 for found text.
 
 Other tools that a provider runs stay unavailable with a budget. Each would need a
 price, a limit that the provider enforces and a count in the reply:

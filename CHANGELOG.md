@@ -88,6 +88,8 @@
 
 ### Fixes
 
+- A web search on `gpt-4o-mini` and `gpt-4.1-mini` is charged its fixed 8,000 input
+  tokens once, and the hold also covers found text.
 - With `aiohttp`, events that arrive just before a malformed chunk always count.
 - Lists, objects and infinite numbers where a role, a type, `choices` or a token
   count belongs no longer cause a 500.

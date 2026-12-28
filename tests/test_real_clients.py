@@ -239,6 +239,35 @@ class RealClientsTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(json.loads(self.sent[0].content)["max_tool_calls"], 300)
         self.assertGreater((await self.budget.snapshot()).held, 300 * 1000 + 128_000)
 
+    async def test_a_fixed_block_per_search_is_held_and_charged_once(self):
+        price = TextRates(2, 8, reserve_max_output=True, web_search_per_call=1000)
+        call = {"type": "web_search_call", "id": "ws", "status": "completed", "action": {"type": "search"}}
+        for model in ("gpt-4o-mini", "gpt-4.1-mini", "gpt-4o-mini-2024-07-18"):
+            for searches in (1, 4, 10):
+                block = 8000 * searches
+                # Without the block, with it, and with found text besides it.
+                for reported, billed in (
+                    (10, 10 + block), (block - 1, 2 * block - 1), (block, block), (block + 10, block + 10),
+                    (block + 100_000, block + 100_000),
+                ):
+                    with self.subTest(model=model, searches=searches, reported=reported):
+                        await self.start(price=price, models={"mini": f"openai/{model}"})
+                        self.reply = 200, {
+                            "id": "r", "object": "response", "status": "completed", "model": "m", "error": None,
+                            "output": [call] * searches,
+                            "usage": {"input_tokens": reported, "output_tokens": 1, "total_tokens": reported + 1},
+                        }
+                        reply = await self.api.post(RESPONSES, json={
+                            "model": "mini", "input": "Hi", "max_output_tokens": 16, "tools": [SEARCH],
+                            "max_tool_calls": searches,
+                        })
+                        self.assertEqual(reply.status_code, 200, reply.text)
+                        ((held, charged),) = self.budget._entries.values()
+                        self.assertEqual(charged, 2 * billed + 8 + 1000 * searches)
+                        self.assertGreaterEqual(held, 2 * (128_000 + block) + 1000 * searches)
+                        self.assertLessEqual(held, 2 * (128_000 + block + 2000) + 8 * 16 + 1000 * searches)
+                        self.assertLessEqual(charged, held)
+
     async def test_search_results_raise_the_input_of_a_streamed_answer(self):
         price = TextRates(1, 1, reserve_max_output=True, web_search_per_call=1000)
         ran = {"type": "content_block_start", "index": 0, "content_block": {"type": "server_tool_use", "id": "s", "name": "web_search", "input": {}}}
