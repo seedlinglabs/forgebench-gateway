@@ -530,6 +530,7 @@ class Load:
         self.rng, self.limit = rng, limit
         self.rows = {}  # attempt: [estimate, actual, reserve, settle]
         self.days = set()
+        self.crossed = []  # Reserved while the day ended.
 
     async def request(self, reserver, settler, hold_for=.02):
         rng = self.rng
@@ -538,6 +539,8 @@ class Load:
         name, estimate = attempt(day), rng.choice((0, 5, 100, 900))
         row = self.rows[name] = [estimate, rng.randint(0, estimate), "lost", "none"]
         row[2] = await self.call(reserver, "reserve", "b", hexed(name), estimate)
+        if now().date() != day:
+            self.crossed.append(name)
         if row[2] == "true":
             await asyncio.sleep(rng.uniform(0, hold_for))
             row[3] = await self.call(settler, "settle", "b", hexed(name), estimate, row[1])
@@ -551,11 +554,11 @@ class Load:
         except Refused as error:
             return "lost" if str(error) == "Unavailable" else str(error)
 
-    async def run(self, seconds, pick, width=40, pause=0.0, hold_for=.02):
+    async def run(self, seconds, pick, width=40, pause=0.0, hold_for=.02, until=None):
         end = time.monotonic() + seconds
 
         async def loop():
-            while time.monotonic() < end:
+            while time.monotonic() < end and not (until and until.is_set()):
                 await self.request(*pick(), hold_for=hold_for)
                 if pause:
                     await asyncio.sleep(self.rng.uniform(0, pause))
@@ -781,49 +784,101 @@ async def case_frozen(rng):
 
 
 async def case_rollover(rng):
-    """Day and month ends under load, with every clock shifted alike."""
+    """Day and month ends under load, with every clock shifted alike.
+
+    The clocks jump only once everything runs, and each side of midnight lasts until enough has
+    happened there. So a slow machine makes this longer, and never different.
+    """
     if "CLOCK_OFFSET_FILE" not in os.environ:
         with tempfile.TemporaryDirectory() as folder:
-            library, offset = f"{folder}/clock.so", f"{folder}/offset"
+            library = f"{folder}/clock.so"
             subprocess.run(["gcc", "-shared", "-fPIC", "-O2", "-o", library, HERE / "clock.c"], check=True)
-            for start in (datetime(2027, 1, 30, 23, 59, 56), datetime(2027, 1, 31, 23, 59, 56), datetime(2028, 2, 28, 23, 59, 24)):
-                Path(offset).write_text(str(int(start.replace(tzinfo=timezone.utc).timestamp() - time.time())))
-                env = os.environ | {"LD_PRELOAD": library, "CLOCK_OFFSET_FILE": offset}
+            for number, (day, pooled) in enumerate(((date(2027, 1, 30), False), (date(2027, 1, 31), False), (date(2028, 2, 28), True))):
+                env = os.environ | {"LD_PRELOAD": library, "CLOCK_OFFSET_FILE": f"{folder}/{number}", "ROLLOVER_POOLED": "1" * pooled}
+                shift(env["CLOCK_OFFSET_FILE"], datetime(day.year, day.month, day.day, 12))
                 done = await asyncio.create_subprocess_exec(
                     sys.executable, __file__, DRIVE, "rollover", str(rng.randrange(10**6)), env=env,
                 )
                 assert await done.wait() == 0
         return
-    start = now()
-    pooled = start.second < 30  # The last start leaves time for allowances on both sides of midnight.
+    first, pooled = now().date(), bool(os.environ["ROLLOVER_POOLED"])
+    second = first + timedelta(1)
     async with Server() as server, Peers(pooled=pooled) as peers, Peer("rust") as other:
         await other.open("b")
-        for month in {start.strftime("%Y-%m"), (start + timedelta(1)).strftime("%Y-%m")}:
+        for month in {first.strftime("%Y-%m"), second.strftime("%Y-%m")}:
             await other("provision", "b", hexed(month))
-        load = Load(rng)
+        load, done, tally = Load(rng), asyncio.Event(), {}
         if pooled:
-            tally = await pooled_load(load, peers, 42)
+            running = asyncio.create_task(pooled_load(load, peers, 10**6, until=done, local=tally))
+        else:
+            running = asyncio.create_task(load.run(10**6, lambda: (rng.choice([*peers]), rng.choice([*peers])), hold_for=.5, until=done))
+
+        async def enough(day):
+            """Both languages have admitted requests on this day, from allowances if those are on."""
+            def seen():
+                if pooled:
+                    return all(tally.get(peer.language, {}).get(day, 0) >= 50 for peer in peers)
+                return sum(row[3] == "ok" for name, row in load.rows.items() if name.startswith(label(day))) >= 200
+            try:
+                async with asyncio.timeout(240):  # Seconds on an idle machine.
+                    while not seen():
+                        assert not running.done(), running.result()
+                        await asyncio.sleep(.02)
+            except TimeoutError:
+                raise AssertionError(f"Too few requests or allowances on {day}: {tally or len(load.rows)}") from None
+        try:
+            await enough(first)
+            # Held on the first day and settled on the second, by the other language. Without
+            # allowances, which must be over before the day is.
+            sleepers = []
+            for reserver, settler in ((peers.rust, peers.python), (peers.python, peers.rust)) if not pooled else ():
+                for _ in range(10):
+                    name = attempt(first)
+                    load.rows[name] = [100, rng.randint(0, 100), "true", "ok"]
+                    sleepers.append((settler, name))
+                    assert await reserver("reserve", "b", hexed(name), 100) == "true"
+            # Allowances stop 30 seconds before midnight, so they need a moment before that.
+            shift(os.environ["CLOCK_OFFSET_FILE"], datetime(first.year, first.month, first.day, 23, 59, 28 if pooled else 58))
+            while now().date() == first:
+                await asyncio.sleep(.02)
+            assert now().date() == second
+            for settler, name in sleepers:
+                assert await settler("settle", "b", hexed(name), 100, load.rows[name][1]) == "ok"
+            await enough(second)
+        finally:
+            done.set()  # The load would never end, also after a failure.
+        await running
+        # The store refuses a reservation that arrives after the day in its ID. Nothing else may fail.
+        crossed = [name for name in load.crossed if load.rows[name][2] == "lost"]
+        failed = [name for name, row in load.rows.items() if row[2] == "lost" and name not in crossed]
+        assert not failed, (len(failed), failed[:3])
+        if pooled:
             for peer in peers:
                 await peer("close", "b")
             await reconcile_pooled(load, server.redis, other)
-            assert min(len(pools) for pools in tally.values()) == 2, tally  # Allowances on both days.
         else:
-            count = await load.run(9, lambda: (rng.choice([*peers]), rng.choice([*peers])), hold_for=3)
             count = await load.reconcile(server.redis, other)
-            assert count.keys() == {"true/ok"}, count
-        assert len(load.days) == 2
+            assert count.keys() <= {"true/ok", "lost/none"}, count
+        assert load.days == {first, second}
         await same_reports(peers, server.redis, load.days)
-        for peer in peers if not pooled and start.month != now().month else ():
-            month = start.strftime("%Y-%m")
+        for peer in peers if not pooled and first.month != second.month else ():
+            month = first.strftime("%Y-%m")
             assert await peer("seal", "b", hexed(month)) == f"test:month:{month}"
             assert (await ledger(server.redis, month=month))["budget:month:v1"].startswith("sealed:")
-            assert await outcome(peer("reserve", "b", hexed(attempt(start.date())), 1)) == "Unavailable"
-        print(start.isoformat(), "to", now().isoformat(), len(load.rows), "requests, allowances:", pooled)
+            assert await outcome(peer("reserve", "b", hexed(attempt(first)), 1)) == "Unavailable"
+        print(first, "to", now().isoformat(), len(load.rows), "requests,", len(crossed), "arrived a day late, allowances:", pooled)
 
 
-async def pooled_load(load, peers, seconds, dead=()):
+def shift(path, moment):
+    """Set every clock to this moment. In one step, because the clocks read the file all the time."""
+    real = time.time() - int(Path(path).read_text() if Path(path).exists() else 0) * (os.environ.get("CLOCK_OFFSET_FILE") == path)
+    Path(path + ".new").write_text(str(round(moment.replace(tzinfo=timezone.utc).timestamp() - real)))
+    os.replace(path + ".new", path)
+
+
+async def pooled_load(load, peers, seconds, dead=(), until=None, local=None):
     """Allowances live in one process, so each request stays in the one that admitted it."""
-    rng, local = load.rng, {}
+    rng, local = load.rng, {} if local is None else local
 
     async def request(peer):
         day = now().date()
@@ -833,6 +888,8 @@ async def pooled_load(load, peers, seconds, dead=()):
         row = load.rows[name] = [estimate, None if rng.random() < .01 else actual, "lost", "none", peer]
         reply = await load.call(peer, "reserve", "b", hexed(name), estimate)
         row[2], _, held = reply.partition(" ")
+        if now().date() != day:
+            load.crossed.append(name)
         if row[2] == "true":
             if held == "true":
                 local.setdefault(peer.language, {}).setdefault(day, 0)
@@ -842,7 +899,7 @@ async def pooled_load(load, peers, seconds, dead=()):
 
     async def loop(peer):
         end = time.monotonic() + seconds
-        while time.monotonic() < end and not peer.dead:
+        while time.monotonic() < end and not peer.dead and not (until and until.is_set()):
             await request(peer)
             await asyncio.sleep(rng.uniform(0, .03))
     await asyncio.gather(*(loop(peer) for peer in peers for _ in range(20)))
@@ -1056,7 +1113,8 @@ if __name__ == "__main__":
         print(case, "seed", seed, flush=True)
         async def main():
             try:
-                async with asyncio.timeout(100):
+                # This one waits for things to happen, however slow the machine is.
+                async with asyncio.timeout(900 if case == "rollover" else 100):
                     await globals()["case_" + case](random.Random(seed))
             except TimeoutError:
                 sys.exit("Timed out")

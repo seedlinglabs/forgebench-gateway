@@ -203,14 +203,17 @@ If two halves disagree on one character, an idempotency key stops matching and a
 
 ## 5. Rulings needed on behaviour differences
 
-The prototype and Python differ here. The recommended column is what the plan assumes until the owner says otherwise.
+The prototype and Python differ here. The recommended column is what the native gateway does now. The owner decided 9.2 and 8.14 on 28 December. Everything else holds until the owner says otherwise. "Python today" is the frozen last commit da69989.
 
 | Check | Python today | Prototype | Recommended |
 | --- | --- | --- | --- |
 | 9.1, 9.6, 9.14: provider answers with an error | Hold stays pending | Hold released | Keep Python. The guide promises that a provider's 400 alone never releases money |
-| 9.2, 9.16: provider is too busy (429, 529, or OpenAI's own 503 with the code `server_is_overloaded`; complete, without usage) | Hold stays pending | Hold released | **Release at once, charge nothing.** The owner's decision of 28 December, for Python too. Exact answers in blood/SPEC.md rule 9. Tokens go back to the minute limit and the request stays counted, so request limits still bound a client that provokes such answers |
+| 9.2, 9.16: provider is too busy (429, 529, or OpenAI's own 503 with the code `server_is_overloaded`; a complete JSON object that names no usage) | The same as recommended | Hold released | **Release at once, charge nothing.** The owner's decision of 28 December. Exact answers in blood/SPEC.md rule 9. Also for the creation of a stored response and the submission of a batch. Tokens go back to the minute limit and the request stays counted, so request limits still bound a client that provokes such answers |
 | 9.4, 9.5: connection failed before any byte left | Hold stays pending | Released | Release. The new client can prove that nothing was sent. Announce it |
 | 9.3: client leaves a buffered call | Call finishes and settles | Call cancelled, hold pending | Keep Python. Cancelling creates holds someone must reconcile |
+| 8.14: client leaves a stream | Hold stays pending | Hold stays pending | **Charge what arrived, release the rest at once.** The owner's decision of 28 December. The provider's counters so far win; without them the estimated input and the output that arrived are charged. Bedrock Chat is read to its end first, because Bedrock goes on and bills all of it. The hold stays if the provider broke the stream, if it was already ending with an error, or if the gateway stops. Details in crates/gw-attempts/README.md |
+| Stream order: a stream that the gateway ends as broken, with usage in it | By network reads: an event that shares a read with the broken one can be dropped, and usage after it can count | By network reads | By the order of events alone. Usage before the broken event counts, usage after it doesn't. After a refusal by a tool rule or a conversion the provider's stream itself is sound, so later usage is still read, for 64 KiB, 128 events or 1 second at most |
+| 9.9: a tool call that the request didn't allow, in a stream | 502 before the first content, hold kept. After it, the call passes | The same | Keep Python |
 | 8.8: usage in a chunk that has choices | Hold kept | Settled | Keep Python |
 | 4.1: estimate | Script-aware estimate, output limit may be required | Bytes divided by four | Keep Python exactly |
 | 3.3: duplicate JSON keys | Last value wins on most routes | 400 | Reject. Raw forwarding is only safe if both sides read the same value. Announce it |
@@ -344,9 +347,32 @@ Dependencies accepted by the coordinator on 28 December: `caseless` and `unicode
 
 The native client checks that a `rediss://` server's certificate matches its host name. redis-py 5.2.1, used by the Python gateway, doesn't check the name by default. Recommendation: keep the check in native, and turn it on in Python as well in the next release, with a release note. An address missing from its certificate will stop connecting until the certificate or address is fixed.
 
-## Added ruling request (28 December): retries after a rejected success
+## Decided (28 December): retries
 
-When a provider answers 2xx but the gateway rejects the reply, the provider has usually charged. SDKs retry a 502 by default, so the customer can pay twice. Recommendation: send `x-should-retry: false` with such errors, which the OpenAI and Anthropic SDKs respect. Python doesn't do this today.
+SDKs repeat a 502 and most other 5xx by themselves, so a customer could pay twice. What the native gateway does now:
+
+**What it tells the client**
+
+| Answer | `x-should-retry: false` |
+| --- | --- |
+| The provider answered with success, but its answer can't be delivered (unreadable, broken off, refused by a check) | Always, for every operation and format. The provider has done the work |
+| The provider's own error says `x-should-retry: false` | Passed on. Any other value, `true` included, is dropped |
+| Our own 401 (key) and 403 (model, operation, tool, team) | Always. Not for a 503 from a key store that can't be read, and not for limits |
+| Stored responses, files and batches | On every answer, as in Python |
+| Compaction | On every error, as in Python |
+
+An error that a provider answered also carries that provider's request ID as `x-upstream-request-id`: 1 to 128 letters, digits, `-` or `_` that share no eight characters with a credential. `x-request-id` stays our own. An error passed on to an Anthropic client keeps `"type": "error"` at the top.
+
+**What it repeats itself**
+
+| Case | Second try |
+| --- | --- |
+| No connection to the provider | Up to `FORGEBENCH_GATEWAY_MAX_ATTEMPTS`, only while no byte was sent |
+| Ordered Azure replicas | The next one, within the same number of attempts and only while it is proven that nothing was sent |
+| Pool with `retry_on_429`, Chat and Messages | One other member after a plain 429 without usage. Each send has its own hold. Not if the provider advises against it, because all members share one provider |
+| Anthropic refuses the signature of an old thinking block (400) | Once, without those blocks, in the same hold. The first send counts as possibly billed, so a second answer of "too busy" doesn't release the hold |
+
+`x-litellm-num-retries: 0` from the client turns all four off.
 
 ## Added ruling requests (28 December): tool checks and cache writes
 

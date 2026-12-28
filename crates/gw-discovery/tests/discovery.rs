@@ -157,6 +157,13 @@ fn answers_match_python() {
             if headers.is_empty() && (op == "retrieve" && status == 200 || status == 422) {
                 headers.push(("cache-control".into(), "private, no-store".into()));
             }
+            // Added here: a missing key or grant is final, and some clients ask again for minutes. A
+            // limit isn't. Only the first kind has a detail.
+            let detail = want["body"].as_str().unwrap().contains(r#""detail":"#);
+            if matches!(status, 401 | 403) && detail {
+                headers.push(("x-should-retry".into(), "false".into()));
+                headers.sort();
+            }
             let mut ours: Vec<(String, String)> =
                 got.headers.iter().map(|(name, value)| ((*name).into(), value.clone())).collect();
             ours.sort();

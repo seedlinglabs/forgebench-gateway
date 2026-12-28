@@ -376,5 +376,7 @@ async fn replies_match(connections: usize) {
     for task in tasks {
         task.await.unwrap();
     }
-    assert_eq!(server.connections.load(SeqCst), connections);
+    // A connection opens when it is needed. A fast server can do with fewer.
+    let opened = server.connections.load(SeqCst);
+    assert!((1..=connections).contains(&opened), "{opened} of {connections}");
 }

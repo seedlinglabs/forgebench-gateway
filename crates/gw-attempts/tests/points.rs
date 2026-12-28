@@ -279,7 +279,11 @@ impl BudgetStore for Troubled<dyn BudgetStore> {
                 return Err(StoreError::Conflict);
             }
             if self.is("settle-slow") {
-                tokio::time::sleep(Duration::from_secs(4)).await;
+                // Slower than any patience, however slow the machine is: it goes on after the
+                // first look at the ledger.
+                while self.is("settle-slow") {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
             }
             let done = self.inner.settle(hold, actual).await;
             if self.is("settle-lost") { Err(StoreError::Unavailable) } else { done }
@@ -559,7 +563,8 @@ async fn native(
         } else {
             support::target("anthropic", "claude-sonnet-4-5")
         };
-        target.timeout = Duration::from_secs(1);
+        // Only a buffered reply that never ends waits for this. Long enough for a slow machine.
+        target.timeout = Duration::from_secs(2);
         let job = Job {
             caller: support::caller("a"),
             request: ApiRequest {
@@ -591,9 +596,12 @@ async fn native(
         let fresh = |known: &HashSet<String>, all: Vec<Row>| {
             all.into_iter().filter(|row| !known.contains(&row.0)).collect::<Vec<_>>()
         };
-        // A release goes on for as long as the store is away.
+        // A release goes on for as long as the store is away, and so does a settlement. Whatever
+        // else still runs is only slow, and the ledger is read after it.
         let down = scenario.trouble == Some("reserve-down");
-        while attempts.running() > attempts.counts().late as usize + usize::from(down) {
+        let waits = matches!(scenario.trouble, Some("settle-down" | "settle-slow" | "settle-lost"));
+        let most = || if waits { attempts.counts().late as usize } else { usize::from(down) };
+        while attempts.running() > most() {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         let before = fresh(&known, rows.read().await).into_iter().map(row).collect();

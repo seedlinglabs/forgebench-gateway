@@ -2,8 +2,15 @@
 
     ../../system.sh bridge|valkey|outage|tls|rolling|switch|soak [SECONDS]      Exit 1 if a check fails.
 
-Every request has a number. Its output limit makes the hold `1000 * (number + 10)` plus a small input, and the provider
-reports `number` output tokens, so each row of the ledger says which request it belongs to and what it must have cost.
+Every request has a number. An output token costs UNIT and an input token 1. The output limit is `number + 10` and the provider
+reports `number` output tokens, so each row of the ledger says which request it belongs to and what it must have cost. The models are ones
+whose real limits nobody lists, so that no table of them changes these numbers.
+
+RULES names what the build under test has to do. The default is all of them, and an older build needs fewer, or RULES= for none:
+  busy     429, 529 and OpenAI's 503 with server_is_overloaded give the hold back. Any other error keeps it.
+  left     A client that leaves a stream pays for the input and for what had arrived, and gets the rest back.
+  strict   A hold is at least the bytes of the body plus the whole output limit.
+  codes    A full budget is 429 budget_busy with retry-after while calls run, and insufficient_quota with x-should-retry: false when it is spent.
 Real Python is wt-rc5. The provider's names lead to this container, and there is no network.
 """
 import asyncio, collections, contextlib, hashlib, json, os, random, re, signal, socket, sqlite3, ssl, subprocess, sys, tempfile, time
@@ -14,10 +21,10 @@ import aiohttp, certifi
 
 HERE = Path(__file__).resolve().parent; RC5 = str(HERE.parents[4] / "wt-rc5"); sys.path.insert(0, RC5)
 BINARY = os.environ.get("BINARY", "/target/gw-system"); TOP = Path(tempfile.mkdtemp(dir=os.environ.get("SYSTEM_DIR", "/dev/shm"))); TOP.chmod(0o700)
-CHAT, MSGS, CLAUDE = "/v1/chat/completions", "/v1/messages", "claude-sonnet-4-5-20250929"
+CHAT, MSGS, CLAUDE, UNIT = "/v1/chat/completions", "/v1/messages", "claude-lab-1", 4096
 PATHS = {"chat": CHAT, "stream": CHAT, "messages": MSGS, "mstream": MSGS}
 CERT = {k: str(TOP / v) for k, v in dict(ca="ca.pem", cert="leaf.pem", key="leaf.key").items()}
-failed = []
+failed = []; RULES = os.environ.get("RULES", "busy left strict codes").split()
 
 
 def check(name, good, *more): print("ok  " if good else "FAIL", name, *more, flush=True); good or failed.append(name)
@@ -73,7 +80,7 @@ async def provider(churn):
                     if told: log.write(f"{time.time():.3f} {n} told\n")
                     writer.write(whole[:at]); await writer.drain(); await asyncio.sleep(delay); return
                 await asyncio.sleep(delay)
-                if mode in ("e500", "e429"): data = json.dumps(dict(error=dict(message="synthetic", type="api_error"))).encode(); writer.write(b"HTTP/1.1 " + mode[1:].encode() + b" X\r\ncontent-type: application/json\r\ncontent-length: %d\r\n\r\n" % len(data) + data)
+                if mode[0] == "e": data = json.dumps(dict(error=dict(message="synthetic", type="api_error", **({"code": "server_is_overloaded"} if mode == "e503busy" else {})))).encode(); writer.write(b"HTTP/1.1 " + mode[1:4].encode() + b" X\r\ncontent-type: application/json\r\ncontent-length: %d\r\n\r\n" % len(data) + data)
                 elif q.get("stream"):
                     writer.write(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n"); all_ = events(kind, q["model"], n)
                     for at, e in enumerate(all_):
@@ -150,12 +157,12 @@ def site(valkey=None, **policy):
     from forgebench_gateway.gateway_core.sqlite_client_keys import SQLiteClientKeys
     root = TOP / "site"; root.mkdir(mode=0o700); keys = SQLiteClientKeys(root / "keys.db")
     for c in CLIENTS: keys.register("key-" + c, ClientAccess(c, frozenset(["chat", "claude"]), None))
-    price = {"text": {"input_per_token": 1, "output_per_token": 1, "reserve_max_output": True}}; caps = {"daily": BIG, "monthly": BIG}
+    price = {"text": {"input_per_token": 1, "output_per_token": UNIT, "reserve_max_output": True}}; caps = {"daily": BIG, "monthly": BIG}
     store = {"valkey_budget_namespace": "system"} if valkey else {"budget_db": str(root / "spend.db"), "budget_ledger_id": provision_budget_db(root / "spend.db")}
     p = {"version": 1, "key_db": str(root / "keys.db"), **store, "client_budgets": {c: caps for c in CLIENTS}, "client_teams": CLIENTS, "team_budgets": {t: caps for t in set(CLIENTS.values())},
-        "model_prices": {"openai": {"gpt-4o-mini": price}, "anthropic": {CLAUDE: price}}, **policy}
+        "model_prices": {"openai": {"gpt-5.5-cyber": price}, "anthropic": {CLAUDE: price}}, **policy}
     (root / "policy.json").write_text(json.dumps(p)); (root / "policy.json").chmod(0o600)
-    env = {"FORGEBENCH_GATEWAY_POLICY": str(root / "policy.json"), "FORGEBENCH_GATEWAY_MODELS": json.dumps({"chat": "openai/gpt-4o-mini", "claude": "anthropic/" + CLAUDE}), "OPENAI_API_KEY": "sk-synthetic-openai", "ANTHROPIC_API_KEY": "sk-synthetic-anthropic", "FORGEBENCH_GATEWAY_MAX_ATTEMPTS": "1"}
+    env = {"FORGEBENCH_GATEWAY_POLICY": str(root / "policy.json"), "FORGEBENCH_GATEWAY_MODELS": json.dumps({"chat": "openai/gpt-5.5-cyber", "claude": "anthropic/" + CLAUDE}), "OPENAI_API_KEY": "sk-synthetic-openai", "ANTHROPIC_API_KEY": "sk-synthetic-anthropic", "FORGEBENCH_GATEWAY_MAX_ATTEMPTS": "1"}
     return root, env | ({"FORGEBENCH_GATEWAY_VALKEY_URL": valkey.url} if valkey else {})
 
 
@@ -174,17 +181,17 @@ class Load:
             await asyncio.gather(*(self.one(r, n, want) for _ in range(want["copies"])))
             if self.pace: await asyncio.sleep(self.pace * r.uniform(.5, 1.5))
     async def one(self, r, n, want):
-        kind = want["kind"]; body = dict(model="chat" if "s" not in kind[:1] and kind == "chat" or kind == "stream" else "claude", messages=[dict(role="user", content=f"number={n} mode={want['mode']} delay={want['delay']} " + "x" * (want["size"] % 1000))], max_tokens=1000 * (n + 10))
+        kind = want["kind"]; body = dict(model="chat" if "s" not in kind[:1] and kind == "chat" or kind == "stream" else "claude", messages=[dict(role="user", content=f"number={n} mode={want['mode']} delay={want['delay']} " + "x" * (want["size"] % 1000))], max_tokens=n + 10)
         if kind in ("stream", "mstream"): body["stream"] = True
         head = {"authorization": "Bearer key-" + want["client"]} | ({"idempotency-key": want["key"]} if want["key"] else {}) | ({"connection": "close"} if want["close"] else {}); began = time.time()
         # A large body is large with spaces, so that its hold still says which request it is.
-        raw = json.dumps(body).encode()[:-1] + b" " * (want["size"] // 1000 * 1000) + b"}"; head["content-type"] = "application/json"
+        raw = json.dumps(body).encode()[:-1] + b" " * (LARGE - len(json.dumps(body)) if want["size"] > 1000 else 0) + b"}"; want["bytes"] = len(raw); head["content-type"] = "application/json"
         order = r.sample(self.gateways, len(self.gateways)); gone = 0
         for g in order if self.balance else order[:1]:
-            status, text, how = 0, b"", ""
+            status, text, how, wait = 0, b"", "", None
             try:
                 async with self.session(g).post(g.url + PATHS[kind], data=raw, headers=head) as reply:
-                    status = reply.status; how = reply.headers.get("x-should-retry", "")
+                    status = reply.status; how = reply.headers.get("x-should-retry", ""); wait = reply.headers.get("retry-after")
                     if want.get("leave"): reply.close(); how = "left"; break
                     text = await reply.read()
             except aiohttp.ClientConnectorError: how = "refused"; gone += 1; continue  # Nothing was sent, so a balancer takes the next.
@@ -192,8 +199,9 @@ class Load:
             except (aiohttp.ClientError, OSError) as e: how = type(e).__name__
             break
         whole = how in ("", "true", "false") and (kind == "chat" or kind == "messages" or status != 200 or b"[DONE]" in text or b"message_stop" in text)
-        self.results[n].append(dict(status=status, how=how, whole=whole, gateway=g.name, at=began, took=time.time() - began, text=text[:400]))
+        self.results[n].append(dict(status=status, how=how, whole=whole, gateway=g.name, at=began, took=time.time() - began, text=text[:400], wait=wait))
     async def stop(self):
+        refused = collections.Counter(x["text"][:160] for v in self.results.values() for x in v if x["status"] == 400); check("the gateway takes every request of this test", not refused, refused.most_common(3)) if refused else None
         self.live = False; await asyncio.gather(*self.tasks); [await s.close() for s in self.sessions.values()]
     def tally(self, by=lambda n, x: ""):
         seen = collections.Counter()
@@ -202,8 +210,13 @@ class Load:
         return dict(sorted(seen.items()))
 
 
+LARGE = 2_001_100  # With 1,280 more, a strict hold of this has a rest above 2,400 + 20 of UNIT. Small bodies have less than 2,300.
+def number(estimate): n, rest = divmod(estimate, UNIT); return n - 10 - (LARGE // UNIT if rest >= 2400 else 0)
+def native(name): return not name.startswith("python") and name != "whole"
+
+
 def mixed(r, n):
-    return dict(client=r.choice("ab"), kind=r.choice(["chat", "chat", "stream", "messages", "mstream"]), mode=r.choices(["ok", "e500", "e429", "cut", "silent"], [94, 2, 1, 2, 1])[0], delay=r.choice([0, 0, 5, 30, 200]), close=r.random() < .05, size=r.choice([0, 0, 400]), leave=r.random() < .01)
+    return dict(client=r.choice("ab"), kind=r.choice(["chat", "chat", "stream", "messages", "mstream"]), mode=r.choices(["ok", "e500", "e429", "e529", "e503", "e503busy", "cut", "silent"], [186, 4, 2, 1, 1, 1, 4, 2])[0], delay=r.choice([0, 0, 5, 30, 200]), close=r.random() < .05, size=r.choice([0, 0, 400]), leave=r.random() < .01)
 
 
 # ------------------------------------------------------------------------------------------------ accounts
@@ -225,18 +238,27 @@ def sqlite_rows(after=0):
     return [(a, int(e), None if x is None else int(x)) for a, e, x in rows]
 
 
-def accounts(rows, load, name):
-    """Every row of the ledger against what the provider saw and what the client got."""
+def accounts(rows, load, name, stops=()):
+    """Every row of the ledger against what the provider saw and what the client got. `stops`: when a native gateway stopped or died, which may leave holds."""
     seen, done, _ = provider_log(); mine = collections.defaultdict(list); found = collections.Counter(); bad = collections.defaultdict(list)
-    for attempt, estimate, actual in rows: mine[estimate // 1000 - 10].append(actual)
+    holds = {}
+    for attempt, estimate, actual in rows: mine[number(estimate)].append(actual); holds[number(estimate)] = estimate
     for n in load.sent:
         calls, held = seen.get(n, []), mine.get(n, []); paid = [x for x in held if x]; pending = held.count(None); got = load.results[n]
         if len(calls) > 1: bad["sent twice"].append(n)
         if len(paid) > 1: bad["charged twice"].append(n)
-        if any(x != n + 1 for x in paid): bad["wrong charge"].append(n)
+        want, mode, full = load.sent[n], calls[0][1] if calls else None, UNIT * n + 1; own = want["copies"] == 1 and bool(got) and all(native(x["gateway"]) for x in got); mine_only = own and not any(got[0]["at"] - 1 < t < got[0]["at"] + got[0]["took"] + 15 for t in stops)
+        left = mode == "ok" and any(x["how"] == "left" for x in got); part = left and want["kind"] in ("stream", "mstream") and own and "left" in RULES
+        # What had arrived is a few words, or the provider's own count, which may be all of it.
+        if any(x != full and not (part and 0 < x <= holds[n] - UNIT * (n + 10) + 30 * UNIT) for x in paid): bad["wrong charge"].append(n)
+        if left and mine_only and "left" in RULES and pending: bad["a client left and its hold stayed"].append(n)
+        if part and paid and paid[0] != full: found["left, paid for a part"] += 1
+        if "strict" in RULES and n in holds and mine_only and holds[n] < want["bytes"] + UNIT * (n + 10): bad["a hold is no ceiling"].append(n)
         if paid and not calls: bad["charged, but the provider saw nothing"].append(n)
-        # A provider that was too busy did nothing, so native gives the hold back. Nothing else that was sent may end at zero.
-        busy = bool(calls) and calls[0][1] == "e429" and 0 in held and not pending; found["too busy, given back"] += busy
+        # A provider that was too busy did nothing, so its hold goes back. Nothing else that was sent may end at zero.
+        busy = mode in ("e429", "e529") or mode == "e503busy" and want["kind"] in ("chat", "stream"); returned = busy and 0 in held and not pending; found["too busy, given back"] += returned
+        if busy and mine_only and "busy" in RULES and not returned: bad["too busy, but the hold stayed"].append(n)
+        busy = returned
         if calls and not paid and not pending and not busy: bad["the provider was asked, but there is no charge and no hold"].append(n)
         if paid and calls and calls[0][1] != "ok" and n not in TOLD: bad["charged for a failed call"].append(n)
         if any(x["status"] == 200 and x["whole"] and calls and calls[0][1] not in ("ok", "cut") for x in got): bad["a failed call looked complete"].append(n)
@@ -244,7 +266,7 @@ def accounts(rows, load, name):
         if any(x["status"] == 200 and x["whole"] and b"answer" in x["text"] and f"answer {n}".encode() not in x["text"] and f"{n}".encode() not in x["text"] for x in got): bad["another request's answer"].append(n)
         found["settled"] += len(paid); found["asked"] += len(calls); found["holds"] += pending
         if pending: found["holds, " + ("reply was " + calls[0][1] if calls and calls[0][1] != "ok" else "client left" if calls and any(x["how"] == "left" for x in got) else "answer lost" if calls else "never sent")] += pending
-    print("  ", name, dict(found), flush=True); [print("   ", k, len(v), v[:5], [load.sent[n] for n in v[:2]], [load.results[n] for n in v[:2]], [seen.get(n) for n in v[:2]]) for k, v in bad.items()]
+    print("  ", name, {k: v for k, v in found.items() if v}, flush=True); [print("   ", k, len(v), v[:5], [load.sent[n] for n in v[:2]], [load.results[n] for n in v[:2]], [seen.get(n) for n in v[:2]], [(holds.get(n), mine.get(n)) for n in v[:5]]) for k, v in bad.items()]
     check(f"{name}: no request sent or charged twice, none without a charge or a hold", not bad, {k: len(v) for k, v in bad.items()} or f"{len(load.sent)} requests")
     return found, seen
 
@@ -254,9 +276,9 @@ async def bridge(seconds):
     """Two native gateways and one real Python on one ledger. `front` serves natively, `whole` sends everything to Python."""
     root, env = site(); path = root / "python.sock"; python = python_on(path, env); await python.start()
     front, whole = Gateway("front", "native", env, more=["--python-socket", str(path)]), Gateway("whole", "native", env, more=["--python-socket", str(path), "--python-only"]); await asyncio.gather(front.start(), whole.start())
-    load = Load([front, whole], 24, mixed, pace=.05, timeout=45); down = []  # When Python could not answer.
+    load = Load([front, whole], 24, mixed, pace=.05, timeout=45); down, stops = [], []  # When Python could not answer.
     async def during(name, coming, back):
-        began = time.time(); await coming(); await asyncio.sleep(3)
+        began = time.time(); name.startswith(("front", "whole")) and stops.append(began); await coming(); await asyncio.sleep(3)
         await back(); down.append((name, began - .5, time.time() + 1)); await asyncio.sleep(max(2, seconds / 12)); print("  ", name, "for", round(down[-1][2] - began - 1, 1), "s", flush=True)
     async def nothing(): pass
     async def sig(p, s): p.kick(s)
@@ -282,7 +304,19 @@ async def bridge(seconds):
     python.kick(signal.SIGSTOP); short = Load([whole], 5, lambda r, n: dict(client="a"), timeout=2); short.next = load.next; await asyncio.sleep(1); short.live = False; await asyncio.gather(*short.tasks); python.kick(signal.SIGCONT); await asyncio.sleep(3); await short.stop()
     print("  ", "clients that left a hung Python:", short.tally()); load.sent |= short.sent; load.results |= short.results
     codes = [await p.stop() for p in (front, whole, python)]; check("all stop cleanly", codes == [0, 0, 0] or codes[:2] == [0, 0], codes, front.stops, whole.stops, python.stops)
-    accounts(sqlite_rows(), load, "bridge"); logs(front, whole, python)
+    stops.append(time.time()); accounts(sqlite_rows(), load, "bridge", stops); logs(front, whole, python)
+
+
+def refusals(load, client, name):
+    """What a client with a full budget is told by a native gateway."""
+    if "codes" not in RULES: return
+    kinds = collections.Counter(); wrong = []
+    for n, all_ in load.results.items():
+        for x in all_:
+            if load.sent[n]["client"] != client or not native(x["gateway"]) or x["status"] != 429 or b'"error"' not in x["text"] or b"synthetic" in x["text"]: continue
+            busy, spent = b"budget_busy" in x["text"], b"insufficient_quota" in x["text"]; kinds["busy" if busy else "spent" if spent else x["text"][:80]] += 1
+            good = busy and (x["wait"] or "").isdigit() and 5 <= int(x["wait"]) <= 10 and not x["how"] or spent and x["how"] == "false" and not x["wait"]; good or wrong.append((x["text"][:120], x["wait"], x["how"]))
+    check(f"{name}: a full budget says whether waiting helps", kinds and not wrong, dict(kinds), wrong[:3])
 
 
 def logs(*gateways):
@@ -358,7 +392,7 @@ class Valkey:
 
 async def valkey(seconds):
     """Two native gateways and a Python one share budgets, minutes and replays. The store restarts, hangs and moves meanwhile."""
-    cap, rpm = 60_000_000, 40; store = await Valkey().start(); caps = {"daily": BIG, "monthly": BIG}
+    cap, rpm = 240_000_000, 40; store = await Valkey().start(); caps = {"daily": BIG, "monthly": BIG}
     root, env = site(store, client_budgets={"a": caps, "b": caps, "capped": {"daily": cap, "monthly": cap}, "rated": caps}, valkey_limits_namespace="system-minutes", valkey_idempotency_namespace="system-replay", valkey_idempotency_max_entries=10**6, valkey_idempotency_max_replay_bytes=1 << 28,
         client_limits={"a": {"rpm": 10**6}, "b": {"rpm": 10**6}, "capped": {"rpm": 10**6}, "rated": {"rpm": rpm}})
     gates = [Gateway("native-1", "native", env), Gateway("native-2", "native", env), Gateway("python", "python", env)]; await asyncio.gather(*(g.start() for g in gates))
@@ -390,14 +424,14 @@ async def valkey(seconds):
     load.sent |= calm.sent; load.results |= calm.results; await asyncio.sleep(8); await asyncio.gather(*(g.stop() for g in gates)); print("  ", load.tally(), [g.stops for g in gates])
     rows, scopes = await store.rows(); found, seen = accounts(rows, load, "valkey"); own = [n for n in load.sent if load.sent[n]["client"] == "capped"]; print("  ", {k: v for k, v in scopes.items() if "day" in k or "client" in k})
     most = max([most, *(c + h for k, (_, c, h) in scopes.items() if "client:capped" in k)]); refused = sum(x["status"] == 429 for n in own for x in load.results[n]); check("the cap was reached and never passed", most <= cap and refused > 0, most, "of", cap, refused, "refused")
-    ledger = {n: [a for _, e, a in rows if e // 1000 - 10 == n] for n in own}; paid = sum(n + 1 for n in own if seen.get(n) and seen[n][0][1] == "ok" and any(ledger[n])); spent = max(c for k, (_, c, h) in scopes.items() if "client:capped" in k); check("its balance is what the provider reported", paid == spent, paid, spent)
+    ledger = {n: [a for _, e, a in rows if number(e) == n] for n in own}; paid = sum(UNIT * n + 1 for n in own if seen.get(n) and seen[n][0][1] == "ok" and any(ledger[n])); spent = max(c for k, (_, c, h) in scopes.items() if "client:capped" in k); check("its balance is what the provider reported", paid == spent, paid, spent)
     minutes = collections.Counter(int(t[0][0] // 60) for n, t in seen.items() if load.sent.get(n, {}).get("client") == "rated"); tries = sum(want["client"] == "rated" for want in load.sent.values()); check("the minute limit held over all gateways", all(v <= rpm for v in minutes.values()) and tries > sum(minutes.values()), dict(minutes), "of", tries)
-    logs(*gates); await store.one.stop(); await store.two.stop()
+    refusals(load, "capped", "valkey"); logs(*gates); await store.one.stop(); await store.two.stop()
 
 
 async def outage(seconds):
     """Requests keep coming at a fixed rate while the store hangs, drops connections or dies. Reservations lose their replies. Which holds stay?"""
-    cap = 400_000_000; store = await Valkey(tls=False).start(); caps = {"daily": BIG, "monthly": BIG}; root, env = site(store, client_budgets={"a": caps, "b": caps, "capped": {"daily": cap, "monthly": cap}, "rated": caps}); most = 0
+    cap = 1_600_000_000; store = await Valkey(tls=False).start(); caps = {"daily": BIG, "monthly": BIG}; root, env = site(store, client_budgets={"a": caps, "b": caps, "capped": {"daily": cap, "monthly": cap}, "rated": caps}); most = 0
     async def watch():
         nonlocal most
         while True:
@@ -418,11 +452,12 @@ async def outage(seconds):
         going = asyncio.create_task(arrive())
         for name, fault in faults * max(1, seconds // 60): await asyncio.sleep(3); await fault(); print("  ", language, name, flush=True); await store.ready(store.now)
         await asyncio.sleep(4); went.set(); await going; await asyncio.gather(*tasks); await asyncio.sleep(12); before = (await store.rows())[0]; await load.stop(); code = await g.stop(); print("  ", language, load.tally(), "exit", code)
-        rows = [x for x in (await store.rows())[0] if (x[1] // 1000 - 10 >= 500_000) == bool(part)]; found, _ = accounts(rows, load, language); lost = [e for _, e, a in rows if a is None]; released = sum(a == 0 for _, _, a in rows); print("  ", language, "holds left", len(lost), "of", sum(lost), "units; settled with 0:", released)
-        print("  ", language, "holds left by what the client got:", dict(collections.Counter(str(load.results[e // 1000 - 10][0]["status"]) + " " + load.results[e // 1000 - 10][0]["text"][:90].decode() for e in lost)))
+        rows = [x for x in (await store.rows())[0] if (number(x[1]) >= 500_000) == bool(part)]; found, _ = accounts(rows, load, language); lost = [e for _, e, a in rows if a is None]; released = sum(a == 0 for _, _, a in rows); print("  ", language, "holds left", len(lost), "of", sum(lost), "units; settled with 0:", released)
+        print("  ", language, "holds left by what the client got:", dict(collections.Counter(str(load.results[number(e)][0]["status"]) + " " + load.results[number(e)][0]["text"][:90].decode() for e in lost)))
+        if language == "native": first = load
         if language == "native": check("native: no hold is left for a request that was never sent", not found["holds, never sent"], found["holds, never sent"])
         text = g.text(); told = sum("is uncertain" in l for l in text.splitlines()); print("  ", language, "lines about uncertain reservations:", told, "released:", text.count("was released")); logs(g)
-    watcher.cancel(); refused = sum(x["status"] == 429 for v in load.results.values() for x in v); check("the cap was never passed", most <= cap and refused, most, "of", cap, refused, "refused"); await store.one.stop(); await store.two.stop()
+    watcher.cancel(); refusals(first, "capped", "outage"); refused = sum(x["status"] == 429 for v in load.results.values() for x in v); check("the cap was never passed", most <= cap and refused, most, "of", cap, refused, "refused"); await store.one.stop(); await store.two.stop()
 
 
 # ------------------------------------------------------------------------------------------------ 3. TLS on both sides
@@ -432,7 +467,7 @@ async def tls(seconds):
     for language in ("native", "python"):
         g = await Gateway(language, language, env, tls=True).start(); pick = lambda r, n: dict(client=r.choice("ab"), kind=r.choice(["chat", "stream", "messages", "mstream"]), delay=r.choice([0, 0, 5]), close=r.random() < .5, size=r.choice([0, 400, 400]))
         load = Load([g], 24, pick, pace=.03); load.next = 1 if language == "native" else 500_000; before = provider_log()[2]; await asyncio.sleep(seconds / 2); await load.stop(); code = await g.stop(); total[language] = load; print("  ", language, load.tally(), provider_log()[2] - before, "provider connections, exit", code)
-        accounts([x for x in sqlite_rows() if (x[1] // 1000 - 10 >= 500_000) == (language == "python")], load, language); logs(g)
+        accounts([x for x in sqlite_rows() if (number(x[1]) >= 500_000) == (language == "python")], load, language); logs(g)
     bad = {k: sum(x["status"] != 200 or not x["whole"] for v in l.results.values() for x in v) / len(l.results) for k, l in total.items()}; check("native fails no more often than Python", bad["native"] <= bad["python"] + .001, {k: f"{v:.3%}" for k, v in bad.items()})
 
 
@@ -445,7 +480,7 @@ async def rolling(seconds):
         load = Load(gates, 40, pick, pace=.02, balance=True); load.next = 1 + part * 500_000; end = time.time() + seconds / 2; rounds = 0
         while time.time() < end: g = gates[rounds % 2]; rounds += 1; await asyncio.sleep(1.5); code = await g.stop(); check(f"{g.name} exits with 0", code == 0, code) if code else None; await g.start()
         await load.stop(); await asyncio.gather(*(g.stop() for g in gates)); print("  ", language, rounds, "restarts", load.tally(), "seconds to stop:", sorted(s for g in gates for _, s in g.stops))
-        found, _ = accounts([x for x in sqlite_rows() if (x[1] // 1000 - 10 >= 500_000) == bool(part)], load, language); logs(*gates)
+        found, _ = accounts([x for x in sqlite_rows() if (number(x[1]) >= 500_000) == bool(part)], load, language); logs(*gates)
         worst[language] = (sum(x["status"] != 200 or not x["whole"] for v in load.results.values() for x in v), found["holds"], len(load.results)); print("  ", language, "failed, holds, requests:", worst[language])
     check("no more failures than Python has", worst["native"][0] <= worst["python"][0], worst); check("no hold is left behind", worst["native"][1] == 0, worst)
 

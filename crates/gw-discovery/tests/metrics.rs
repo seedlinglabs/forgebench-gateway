@@ -79,7 +79,11 @@ fn scrape(row: &Value) {
         ours.push(("content-type".into(), "application/json".into()));
     }
     ours.sort();
-    let theirs: Vec<(String, String)> = serde_json::from_value(row["headers"].clone()).unwrap();
+    let mut theirs: Vec<(String, String)> = serde_json::from_value(row["headers"].clone()).unwrap();
+    if row["status"] == 401 {
+        // Added here: a wrong token stays wrong.
+        theirs.push(("x-should-retry".into(), "false".into()));
+    }
     assert_eq!(u64::from(got.status), row["status"].as_u64().unwrap(), "{row}");
     assert_eq!(std::str::from_utf8(&got.body).unwrap(), row["answer"], "{row}");
     assert_eq!(ours, theirs, "{row}");

@@ -60,7 +60,9 @@ def patch(owner, method, before, after, error=down):
         if trouble.name == before and not settles_nothing:
             raise error()
         if trouble.name == "settle-slow" and method == "settle" and not settles_nothing:
-            await asyncio.sleep(4)
+            # Slower than any patience, however slow the machine is: it goes on after the first look at the ledger.
+            while trouble.name == "settle-slow":
+                await asyncio.sleep(0.005)
         if trouble.name == "settle-refused" and method == "settle" and not settles_nothing:
             raise BudgetConflict
         result = await original(self, *args, **kwargs)
@@ -192,7 +194,7 @@ async def main():
                 {"chat": "openai/gpt-4o-mini", "messages": "anthropic/claude-sonnet-4-5"}
             ),
             "OPENAI_API_KEY": "synthetic-openai-key", "ANTHROPIC_API_KEY": "synthetic-anthropic-key",
-            "FORGEBENCH_GATEWAY_REQUEST_TIMEOUT_S": "1",
+            "FORGEBENCH_GATEWAY_REQUEST_TIMEOUT_S": "2",
         }
         if url is None:
             policy["budget_db"] = str(root / "spend.db")
@@ -219,9 +221,12 @@ async def main():
                 if scenario["gone_first"]:
                     left.set()
                 status, whole = await ask(app, scenario, left, number)
+                waiting = settlement._waiting()
+                if trouble.name not in ("settle-down", "settle-slow", "settle-lost"):
+                    while waiting.tasks:  # Only a slow machine leaves any here.
+                        await asyncio.sleep(0.005)
                 before = await ledger.rows(peek=True)
                 trouble.name = None
-                waiting = settlement._waiting()
                 waiting.nudge.set()
                 while waiting.tasks:
                     await asyncio.sleep(0.01)
@@ -260,9 +265,9 @@ async def ask(app, scenario, left, number):
             seen["whole"] = not message.get("more_body", False)
 
     try:
-        await asyncio.wait_for(app(scope, receive, send), 20)
+        await asyncio.wait_for(app(scope, receive, send), 60)
     except TimeoutError:
-        raise
+        raise SystemExit("Timed out: " + scenario["name"]) from None
     except Exception:  # The server cuts the connection, or answers 500 if nothing was sent.
         seen["whole"] = False
     return seen["status"], seen["whole"]

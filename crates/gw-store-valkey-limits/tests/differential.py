@@ -855,6 +855,11 @@ class Proxy:
         up_writer.transport.abort()
 
 
+def fresh(deadline):
+    """The first key of this moment. Lanes overlap on the same few, and slowly move on to new ones."""
+    return int(40 * SCALE - (deadline - time.monotonic())) * 40
+
+
 async def python_crash(port, options):
     """The same worker as `crash` in examples/driver.rs. It never returns."""
     client = Redis(port=port, socket_timeout=2, socket_connect_timeout=2)
@@ -863,8 +868,11 @@ async def python_crash(port, options):
     log = os.open(options["log"], os.O_WRONLY | os.O_APPEND)
     life = 0.002 + dice.random() * options["life_us"] / 1e6
     threading.Thread(target=lambda: (time.sleep(life), os.kill(os.getpid(), signal.SIGKILL)), daemon=True).start()
+    # Python takes a while to start on a busy machine. By then the native lanes have used up the keys
+    # of the moment when this worker was asked for.
+    first = fresh(options["deadline"])
     while True:
-        key = f"k{options['from'] + dice.randrange(options['keys'])}"
+        key = f"k{first + dice.randrange(options['keys'])}"
         try:
             if dice.randrange(4) == 0:
                 async with asyncio.timeout(dice.random() * 0.002):
@@ -902,9 +910,7 @@ async def crash_run(driver, server):
         nonlocal number, kills
         while time.monotonic() < deadline:
             number += 1
-            # Lanes overlap on the same few keys, and slowly move on to new ones.
-            start = int(40 * SCALE - (deadline - time.monotonic())) * 40
-            options = {**base, "seed": SEED + number, "from": start, "life_us": 150_000 if native else 700_000}
+            options = {**base, "seed": SEED + number, "from": fresh(deadline), "deadline": deadline, "life_us": 150_000 if native else 700_000}
             command = ([driver, f"127.0.0.1:{proxy.port}", "crash"] if native
                        else [sys.executable, __file__, driver, "python-crash", str(proxy.port)])
             p = await asyncio.create_subprocess_exec(*command, json.dumps(options), stderr=subprocess.DEVNULL)
