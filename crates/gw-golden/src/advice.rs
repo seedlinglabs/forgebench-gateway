@@ -30,13 +30,20 @@ pub(crate) fn is_added(case: &Case, difference: &Difference) -> bool {
                 NAMES.iter().find_map(|name| header(headers, name)) == Some(actual)
             })
         }
-        // The provider has done the work, or advises against another try itself.
+        // The provider has done the work, or advises against another try itself. Or we refused the
+        // key or a grant, which isn't a limit that is missing.
         "response.headers.x-should-retry" => {
+            let refused = case.provider.is_empty()
+                && matches!(case.response.status, 401 | 403)
+                && !["limit unavailable", "budget unavailable"]
+                    .iter()
+                    .any(|text| String::from_utf8_lossy(&case.response.body).contains(text));
             actual == "false"
-                && answers().any(|(status, headers)| {
-                    (200..300).contains(&status)
-                        || header(headers, "x-should-retry") == Some("false")
-                })
+                && (refused
+                    || answers().any(|(status, headers)| {
+                        (200..300).contains(&status)
+                            || header(headers, "x-should-retry") == Some("false")
+                    }))
         }
         "response.body.type" => {
             let path = case.request.path.split('?').next().unwrap_or_default();

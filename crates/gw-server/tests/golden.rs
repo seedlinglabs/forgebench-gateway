@@ -891,3 +891,61 @@ fn no_operation_lets_a_client_pay_twice() {
     println!("{answers} errors of {} operations", cases.len());
     assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
 }
+
+/// A key that is unknown, and a grant that isn't there, on every route. Claude Code asks again for
+/// minutes if nobody tells it to stop.
+#[test]
+fn a_refused_key_or_grant_is_final_on_every_route() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../gw-golden/corpus");
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let state = std::env::temp_dir().join(format!("p14-refused-{}", std::process::id()));
+    let mut cases = Vec::new();
+    for pattern in ["*/*/refusal/*", "*/*/tool-rules/*", "*/*/checked/*", "*/*/auth/*"] {
+        cases.extend(load_all(&root, pattern).unwrap());
+    }
+    let refused = |case: &Case| matches!(case.response.status, 401 | 403);
+    // Interactions aren't served here.
+    let served = |case: &Case| case.operation() != "interactions";
+    cases.retain(|case| case.provider.is_empty() && refused(case) && served(case));
+    // Routes without a recording, with a key that nobody has.
+    let wrong = cases.iter().find(|c| c.response.status == 401 && !c.clients.is_empty()).unwrap();
+    let mut others = Vec::new();
+    for (method, path) in [
+        ("GET", "/v1/models"),
+        ("GET", "/v1/models/public-alias"),
+        ("GET", "/v1beta/models"),
+        ("GET", "/v1/responses/resp_1"),
+        ("DELETE", "/v1/responses/resp_1"),
+        ("GET", "/v1/files"),
+        ("GET", "/v1/batches"),
+    ] {
+        let mut case = wrong.clone();
+        case.id = format!("{method} {path}");
+        (case.request.method, case.request.path) = (method.into(), path.into());
+        case.request.headers.retain(|(name, _)| name != "content-type");
+        case.request.body = Vec::new();
+        others.push(case);
+    }
+    let (mut bad, mut seen, mut refusals) = (Vec::new(), 0, BTreeMap::<u16, usize>::new());
+    for case in cases.iter().chain(&others) {
+        let response = runtime.block_on(run(case, &[], &state)).unwrap().response.unwrap();
+        if !matches!(response.status, 401 | 403) {
+            // Without its configuration a route doesn't exist.
+            let known = case.id.contains(' ') && matches!(response.status, 404 | 405);
+            assert!(known, "{}: {}", case.id, response.status);
+            continue;
+        }
+        seen += 1;
+        *refusals.entry(response.status).or_default() += 1;
+        let final_ = header(&response.headers, "x-should-retry") == Some("false");
+        let text = String::from_utf8_lossy(&response.body).into_owned();
+        // A limit without a value for this caller refuses with 403 too.
+        let limit = text.contains("limit unavailable") || text.contains("budget unavailable");
+        if final_ == limit {
+            bad.push(format!("{}: {}", case.id, response.status));
+        }
+    }
+    let _ = std::fs::remove_dir_all(&state);
+    println!("{seen} refusals: {refusals:?}");
+    assert!(seen > 100 && bad.is_empty(), "{} wrong:\n{}", bad.len(), bad.join("\n"));
+}

@@ -373,6 +373,7 @@ impl Client {
         {
             cx.evidence.observe(provider, id);
         }
+        cx.note_reply(&head.reply.headers, shown());
         let status = head.reply.status;
         if !(200..300).contains(&status) {
             let body = match timeout_at(cx.deadline, error_body(&mut framed, &head)).await {

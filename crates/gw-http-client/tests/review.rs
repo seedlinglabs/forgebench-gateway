@@ -346,7 +346,11 @@ async fn metadata_with_a_key_is_dropped() {
         for dialect in [Dialect::OpenAi, Dialect::Anthropic] {
             let shown = render(&error, dialect);
             assert!(shown.headers.is_empty(), "{header}: {:?}", shown.headers);
-            assert_eq!(&*shown.body, br#"{"error":{"message":"no"}}"#, "{header} {body}");
+            let want: &[u8] = match dialect {
+                Dialect::Anthropic => br#"{"type":"error","error":{"message":"no"}}"#,
+                _ => br#"{"error":{"message":"no"}}"#,
+            };
+            assert_eq!(&*shown.body, want, "{header} {body}"); // metadata_with a key
         }
         assert!(!format!("{error:?}").contains(KEY), "{header} {body}");
     }

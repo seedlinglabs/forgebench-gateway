@@ -58,6 +58,9 @@ pub struct GatewayError {
     /// The client must not send again: it could pay twice. Shown as `x-should-retry: false`, which
     /// the SDKs of OpenAI and Anthropic obey. [`ErrorKind::ReplyRejected`] always means it.
     pub no_retry: bool,
+    /// The provider's own request ID, as [`AttemptCx::upstream_id`](crate::AttemptCx::upstream_id)
+    /// gives it. Shown as `x-upstream-request-id`.
+    pub upstream_id: Option<Box<str>>,
 }
 
 impl GatewayError {
@@ -75,6 +78,7 @@ impl GatewayError {
             proof: Proof::Unsent,
             unmetered_429: false,
             no_retry: false,
+            upstream_id: None,
         }
     }
 
@@ -176,13 +180,20 @@ pub struct Rendered {
 pub fn render(error: &GatewayError, dialect: Dialect) -> Rendered {
     let status = error.http_status();
     let mut headers = Vec::new();
-    if error.no_retry || error.kind == ErrorKind::ReplyRejected {
+    // A key or a grant that isn't there now won't be there in a second. Some clients go on asking
+    // for minutes. A store that can't be read (503) and limits are another matter.
+    let refused =
+        matches!((error.kind, status), (ErrorKind::Auth, 401) | (ErrorKind::Permission, 403));
+    if error.no_retry || refused || error.kind == ErrorKind::ReplyRejected {
         headers.push(("x-should-retry", "false".to_owned()));
     }
     if matches!(error.kind, ErrorKind::Limit | ErrorKind::Unavailable | ErrorKind::Provider)
         && let Some(value) = &error.retry_after
     {
         headers.push(("retry-after", value.clone()));
+    }
+    if let Some(id) = &error.upstream_id {
+        headers.push(("x-upstream-request-id", id.to_string()));
     }
     let body = match dialect {
         Dialect::Google => google_body(error, status),
@@ -230,7 +241,8 @@ fn body(error: &GatewayError, status: u16, anthropic: bool) -> Value {
             if let Some(kind) = &error.provider_type {
                 inner.set("type", (&**kind).into());
             }
-            object([("error", inner)])
+            // The SDK of Anthropic looks for the outer type before it reads the error.
+            wrap(inner)
         }
         ErrorKind::Limit | ErrorKind::Unavailable => {
             let mut inner = refusal(error, status, message, anthropic);
@@ -344,6 +356,22 @@ mod tests {
     }
 
     #[test]
+    fn only_a_refused_key_or_grant_is_final() {
+        let last = [("x-should-retry", "false".to_owned())];
+        let away = GatewayError::local(ErrorKind::Auth, 503, "Gateway authentication unavailable");
+        let missing = GatewayError::local(ErrorKind::Limit, 403, "Gateway budget unavailable");
+        for dialect in [Dialect::OpenAi, Dialect::Anthropic, Dialect::Google] {
+            assert_eq!(render(&GatewayError::auth("no"), dialect).headers, last);
+            assert_eq!(render(&GatewayError::permission("no"), dialect).headers, last);
+            for other in
+                [&away, &missing, &GatewayError::limit("c", "no"), &GatewayError::not_found("no")]
+            {
+                assert_eq!(render(other, dialect).headers, []);
+            }
+        }
+    }
+
+    #[test]
     fn limits() {
         let mut error = GatewayError::limit("budget_exceeded", "Spent");
         error.retry_after = Some("7".into());
@@ -378,8 +406,13 @@ mod tests {
             &error,
             Dialect::Anthropic,
             400,
-            r#"{"error":{"message":"bad “x”","code":"c","type":"t"}}"#,
+            r#"{"type":"error","error":{"message":"bad “x”","code":"c","type":"t"}}"#,
         );
+        error.upstream_id = Some("req_1".into());
+        for dialect in [Dialect::OpenAi, Dialect::Anthropic, Dialect::Google] {
+            let headers = render(&error, dialect).headers;
+            assert_eq!(headers, [("x-upstream-request-id", "req_1".to_owned())]);
+        }
         check(
             &GatewayError::transport("late"),
             Dialect::OpenAi,

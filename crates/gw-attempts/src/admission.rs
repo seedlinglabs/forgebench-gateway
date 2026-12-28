@@ -460,6 +460,8 @@ impl Open {
             };
             shared.tasks.run_for(late::PATIENCE, work).await;
         };
+        let theirs = cx.as_ref().and_then(|cx| cx.upstream_id());
+        let ours = cx.as_ref().and_then(|cx| cx.request.clone());
         let note = cx.filter(|_| !self.noted).and_then(|cx| {
             cx.evidence.request_id().map(|(provider, id)| (provider, id.to_owned()))
         });
@@ -467,14 +469,15 @@ impl Open {
         if busy && let Some(money) = &money {
             // The ledger keeps no request ID of an attempt that cost nothing. If the provider
             // bills it all the same, this line is the only way to match the bill.
-            let status = outcome.status.map_or_else(|| "?".to_owned(), |status| status.to_string());
-            let id = match &note {
-                Some((provider, id)) => format!("{provider} request {id}"),
-                None => "no request ID".to_owned(),
-            };
+            let show = |text: Option<String>| text.unwrap_or_else(|| "unknown".to_owned());
             (shared.log)(&format!(
-                "Released {} of attempt {}: the provider was too busy ({status}, {id})",
-                money.hold.estimate, money.hold.attempt.0
+                "Released {} of attempt {}: {} was too busy. Status {}, its request {}, our request {}",
+                money.hold.estimate,
+                money.hold.attempt.0,
+                call.family,
+                show(outcome.status.map(|status| status.to_string())),
+                show(theirs),
+                show(ours),
             ));
         }
         let money = async {

@@ -524,7 +524,7 @@ impl StoredClient for Refuses {
         cx: &'a AttemptCx,
     ) -> BoxFuture<'a, Result<ProviderReply, GatewayError>> {
         cx.mark_sent();
-        cx.evidence.observe("openai", Some("req-9"));
+        cx.note_reply(&[("x-request-id".into(), "req-9".into())], []);
         if self.1 {
             cx.mark_busy();
         }

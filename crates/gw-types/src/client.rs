@@ -3,8 +3,8 @@
 use crate::{BoxFuture, GatewayError, Outbound, ReplyHead, Secret, Target};
 use bytes::Bytes;
 use std::fmt;
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 /// Did any request byte possibly reach the provider?
@@ -36,6 +36,10 @@ pub struct AttemptCx {
     pub busy: AtomicU32,
     /// The provider's request ID.
     pub evidence: Evidence,
+    /// The gateway's ID of the client's request, for the log.
+    pub request: Option<String>,
+    /// Written by [`note_reply`](Self::note_reply), read by [`upstream_id`](Self::upstream_id).
+    pub upstream: Mutex<Option<String>>,
 }
 
 impl AttemptCx {
@@ -50,7 +54,25 @@ impl AttemptCx {
             sent: AtomicBool::new(false),
             busy: AtomicU32::new(0),
             evidence: Evidence::default(),
+            request: None,
+            upstream: Mutex::default(),
         }
+    }
+
+    /// Reply headers arrived, whatever the status. Their names are lowercase.
+    pub fn note_reply<'a>(
+        &self,
+        headers: &[(String, String)],
+        secrets: impl IntoIterator<Item = &'a str>,
+    ) {
+        let id = public_request_id(headers, secrets);
+        *self.upstream.lock().unwrap_or_else(PoisonError::into_inner) = id;
+    }
+
+    /// The provider's name for the last send, fit for clients and logs. Unlike
+    /// [`evidence`](Self::evidence) it proves nothing, and it comes from every provider.
+    pub fn upstream_id(&self) -> Option<String> {
+        self.upstream.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     /// Call this before the first write of every send. It also counts the send in
@@ -77,6 +99,37 @@ impl AttemptCx {
     pub fn sent(&self) -> Sent {
         if self.sent.load(Ordering::SeqCst) { Sent::Maybe } else { Sent::No }
     }
+}
+
+/// The names under which providers send their request ID, the usual ones first.
+const REQUEST_IDS: [&str; 5] =
+    ["x-request-id", "request-id", "apim-request-id", "x-amzn-requestid", "x-goog-request-id"];
+
+/// A request ID that may be shown: one value of up to 128 letters, digits, `-` and `_`, which
+/// shares no eight characters with a secret. A provider chooses this text freely.
+fn public_request_id<'a>(
+    headers: &[(String, String)],
+    secrets: impl IntoIterator<Item = &'a str>,
+) -> Option<String> {
+    let named = |name: &&str| headers.iter().any(|(n, _)| n == name);
+    let name = REQUEST_IDS.iter().find(|name| named(name))?;
+    let mut values = headers.iter().filter(|(n, _)| n == name).map(|(_, value)| value);
+    let id = values.next().filter(|_| values.next().is_none())?;
+    let safe = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_');
+    if !(1..=128).contains(&id.len()) || !id.bytes().all(safe) {
+        return None;
+    }
+    let small = id.to_ascii_lowercase();
+    let shares = |secret: &str| {
+        let secret = secret.to_lowercase();
+        !secret.is_empty()
+            && (small.contains(&secret)
+                || small
+                    .as_bytes()
+                    .windows(8)
+                    .any(|part| secret.as_bytes().windows(8).any(|other| other == part)))
+    };
+    (!secrets.into_iter().any(shares)).then(|| id.clone())
 }
 
 /// The provider's own request ID, kept only if exactly one send had exactly one valid ID.
@@ -175,6 +228,24 @@ mod tests {
         cx.mark_sent();
         cx.mark_sent();
         assert_eq!((cx.sent(), cx.evidence.sends()), (Sent::Maybe, 2));
+    }
+
+    #[test]
+    fn a_shown_id_is_plain_and_shares_nothing_with_a_secret() {
+        let shown = |headers: &[(&str, &str)]| {
+            let cx = cx();
+            let own = |(n, v): &(&str, &str)| ((*n).to_owned(), (*v).to_owned());
+            cx.note_reply(&headers.iter().map(own).collect::<Vec<_>>(), ["sk-Secret-Key", ""]);
+            cx.upstream_id()
+        };
+        let long = "a".repeat(129);
+        assert_eq!(shown(&[("request-id", "req_01-aZ")]).as_deref(), Some("req_01-aZ"));
+        assert_eq!(shown(&[("x-amzn-requestid", &long[1..])]).as_deref(), Some(&long[1..]));
+        for bad in ["", "a b", "a\r\nb", "<b>", "a.example", "é", &long, "x-SECRET-KEY-x"] {
+            assert_eq!(shown(&[("x-request-id", bad)]), None, "{bad}");
+        }
+        assert_eq!(shown(&[("x-request-id", "a"), ("x-request-id", "b")]), None);
+        assert_eq!(shown(&[("server", "a")]), None);
     }
 
     #[test]

@@ -194,8 +194,7 @@ impl Upstream<'_> {
 fn busy(status: Option<u16>, cx: &AttemptCx) -> String {
     let show = |text: Option<String>| text.unwrap_or_else(|| "unknown".to_owned());
     let status = show(status.map(|status| status.to_string()));
-    let id = cx.evidence.request_id().map(|(_, id)| id.to_owned());
-    format!("The provider was too busy. Status {status}, its request {}", show(id))
+    format!("The provider was too busy. Status {status}, its request {}", show(cx.upstream_id()))
 }
 
 async fn collect(answer: &mut ProviderReply) -> Option<Vec<u8>> {

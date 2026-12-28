@@ -272,8 +272,8 @@ impl Attempts {
 
     /// Answer one request. Dropping this future at any point leaks nothing: the slot, the
     /// claim, the replica and the hold are all given back or settled in the background.
-    pub async fn serve(&self, mut job: Job, out: &mut dyn ResponseWriter) -> Served {
-        let headers = std::mem::take(&mut job.headers);
+    pub async fn serve(&self, job: Job, out: &mut dyn ResponseWriter) -> Served {
+        let headers = job.headers.clone();
         let (shape, dialect, core) = (job.shape.clone(), job.dialect, self.0.clone());
         let (stream, left) = (job.request.stream, Left::default());
         let work = {
@@ -598,9 +598,13 @@ impl Core {
         lease: &mut Option<Lease>,
     ) -> Result<Answer, Failure> {
         let mut answered = false;
+        let before = shared.0.admitted();
         let result = self.send_once(job, send, shared, rates, lease, &mut answered).await;
         result.map_err(|mut failure| {
             failure.error.no_retry |= answered;
+            if answered {
+                failure.error.upstream_id = shared.0.upstream_id(before).map(Into::into);
+            }
             failure
         })
     }
@@ -655,6 +659,8 @@ impl Core {
         cx.max_connects = if single { 1 } else { self.settings.max_attempts.clamp(1, 3) };
         cx.allow_recover = !single;
         cx.secrets = translator.secrets(target);
+        let id = job.headers.iter().find(|(name, _)| name == "x-request-id");
+        cx.request = id.map(|(_, id)| id.clone());
         let replicas = usize::from(cx.max_connects).min(1 + target.replicas.len()) - 1;
         if !target.replicas.is_empty() {
             cx.max_connects = 1;
@@ -754,6 +760,7 @@ impl Core {
             Ok(body) => body,
             Err(mut error) => {
                 error.no_retry = true;
+                error.upstream_id = cx.upstream_id().map(Into::into);
                 return Ok(Answer::Page(Page::error(error, &*job.shape, job.dialect, true)));
             }
         };
@@ -803,6 +810,11 @@ impl Core {
                 Ok(reply) => return Ok((reply, sent.body)),
                 Err(error) => error,
             };
+            let mut error = error;
+            if error.kind == ErrorKind::Provider {
+                // Before the translator hides what quotes the request.
+                error.upstream_id = cx.upstream_id().map(Into::into);
+            }
             let error = clean(translator, error, &sent.body);
             if error.kind == ErrorKind::Provider
                 && cx.allow_recover

@@ -102,7 +102,7 @@ pub(crate) async fn exchange(
     let answer = answer.map_err(|error| {
         let unsent = cx.sent() == Sent::No;
         let busy = (step == Step::Create && cx.turned_away()).then(|| {
-            let id = cx.evidence.request_id().map_or("unknown", |(_, id)| id);
+            let id = cx.upstream_id().unwrap_or_else(|| "unknown".to_owned());
             // `status` is what the client sees, a 502.
             let status =
                 if let Error::Provider(status) = &error { *status } else { error.status() };

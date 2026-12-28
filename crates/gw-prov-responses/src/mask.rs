@@ -208,6 +208,7 @@ impl Encrypted {
         };
         error.code = error.code.take().filter(safe);
         error.provider_type = error.provider_type.take().filter(safe);
+        error.upstream_id = error.upstream_id.take().filter(|id| safe(&id.to_string()));
         self.message.clone_into(&mut error.message);
         error.unmetered_429 = false;
         error

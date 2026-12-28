@@ -29,6 +29,12 @@ impl Sends {
         sends.iter().skip(skip).any(|cx| cx.sent() == Sent::Maybe)
     }
 
+    /// The provider's name for the newest send after the first `skip`.
+    pub fn upstream_id(&self, skip: usize) -> Option<String> {
+        let sends = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        sends.iter().skip(skip).next_back()?.upstream_id()
+    }
+
     /// Admitted sends so far.
     pub fn admitted(&self) -> usize {
         self.0.lock().unwrap_or_else(PoisonError::into_inner).len()

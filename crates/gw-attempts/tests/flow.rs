@@ -693,10 +693,19 @@ fn a_released_attempt_leaves_a_line_that_a_bill_can_be_matched_with() {
                 ..support::settings()
             };
             let attempts = Attempts::new(settings, parts);
-            assert_eq!(serve(&attempts, chat(false)).await.status, Some(429));
+            let headers = vec![("x-request-id".to_owned(), "ours-1".to_owned())];
+            let got = serve(&attempts, Job { headers, ..chat(false) }).await;
+            assert_eq!(got.status, Some(429));
+            assert_eq!(got.header("x-request-id"), Some("ours-1"));
+            assert_eq!(got.header("x-upstream-request-id"), Some("req-7"));
             let log = log.lock().unwrap();
             assert_eq!(log.len(), lines, "{log:?}");
-            assert!(log.iter().all(|l| l.contains("(429, openai request req-7)")), "{log:?}");
+            assert!(
+                log.iter().all(|l| l.contains(
+                    "openai was too busy. Status 429, its request req-7, our request ours-1"
+                )),
+                "{log:?}"
+            );
         }
     });
 }

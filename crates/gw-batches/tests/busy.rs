@@ -77,7 +77,7 @@ impl Http for Provider {
         cx.mark_sent();
         let refusal = *self.answer.lock().unwrap();
         let reply = if let Some((status, busy)) = refusal.filter(|_| path == "/v1/batches") {
-            cx.evidence.observe("openai", Some("req-9"));
+            cx.note_reply(&[("x-request-id".into(), "req-9".into())], []);
             if busy {
                 cx.mark_busy();
             }
