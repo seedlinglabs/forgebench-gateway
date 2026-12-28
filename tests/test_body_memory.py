@@ -2,7 +2,9 @@
 
 import asyncio
 import json
+import os
 import unittest
+from unittest import mock
 
 import httpx
 
@@ -69,13 +71,8 @@ class LimitsTest(unittest.TestCase):
         self.assertEqual(memory.longest, 64 * MIB)
         self.assertGreaterEqual(memory.total, 2 * memory.share)
         self.assertGreaterEqual(memory.share, memory.longest)
-        try:
-            body_memory.processes = 4
-            self.assertEqual(
-                BodyMemory.configure({}).total, max(body_memory._available() // 16, 128 * MIB),
-            )
-        finally:
-            body_memory.processes = 1
+        with mock.patch.dict(os.environ, FORGEBENCH_GATEWAY_WORKERS="4"):
+            self.assertEqual(BodyMemory.configure({}).total, max(body_memory._available() // 16, 128 * MIB))
         self.assertEqual(BodyMemory.configure({TOTAL: str(64 * MIB)}).share, 64 * MIB)
         for bad in ({TOTAL: "1000"}, {SHARE: "1000"}, {TOTAL: str(64 * MIB), SHARE: str(65 * MIB)}, {MAX: "-1"}):
             with self.subTest(bad), self.assertRaisesRegex(ConfigurationError, "FORGEBENCH_GATEWAY_MAX_"):

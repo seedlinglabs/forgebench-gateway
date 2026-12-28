@@ -22,6 +22,7 @@ import time
 from collections import deque
 from dataclasses import dataclass
 
+WORKERS = "FORGEBENCH_GATEWAY_WORKERS"
 DEFAULT_APP = "forgebench_gateway.standalone:from_environment"
 log = logging.getLogger("forgebench_gateway.workers")
 
@@ -502,9 +503,7 @@ def _worker_server():
 def _run_worker(options, index, board, inbox, outboxes, control) -> int:
     import uvicorn
 
-    from . import body_memory
-
-    body_memory.processes = options.workers
+    os.environ[WORKERS] = str(options.workers)  # The gateway shares the machine's memory between them.
     config = uvicorn.Config(
         options.app, factory=options.factory, host=options.host, port=options.port,
         loop=options.loop, http=options.http, access_log=False, log_level=options.log_level,

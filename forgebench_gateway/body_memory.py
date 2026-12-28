@@ -31,9 +31,6 @@ _SMALL = 1 << 20
 # A body may take this many seconds, and one more for each _RATE bytes that arrived.
 _PATIENCE, _RATE = 30.0, 16 << 10
 
-# The memory is shared by this many worker processes. forgebench_gateway.workers sets it.
-processes = 1
-
 
 class BodyRefused(HTTPException):
     def __init__(self, status: int, message: str, *, code: str | None = None) -> None:
@@ -119,7 +116,8 @@ class BodyMemory:
         total = positive_integer(environ, "FORGEBENCH_GATEWAY_MAX_BODY_MEMORY")
         share = positive_integer(environ, "FORGEBENCH_GATEWAY_MAX_CLIENT_BODY_MEMORY")
         if total is None:
-            total = max(_available() // processes // 4, 2 * longest, share or 0)
+            workers = int(os.environ.get("FORGEBENCH_GATEWAY_WORKERS", 1))  # Set by forgebench_gateway.workers.
+            total = max(_available() // workers // 4, 2 * longest, share or 0)
         if share is None:
             share = min(max(total // 4, longest), total)
         if share < longest or total < share:
