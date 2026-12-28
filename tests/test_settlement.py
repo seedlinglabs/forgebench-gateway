@@ -27,6 +27,7 @@ from forgebench_gateway.gateway_core.budget import BudgetConflict, BudgetExceede
 from forgebench_gateway.gateway_core.budget_policy import _ClientBudgets, budget_hooks, provision_budget_db
 from forgebench_gateway.gateway_core.client_keys import ClientAccess, MemoryClientKeys
 from forgebench_gateway.gateway_core.idempotency import LocalIdempotencyStore
+from forgebench_gateway.gateway_core.rate_limit import MinuteLimiter
 from forgebench_gateway.gateway_core.sqlite_budget import SQLiteBudget, SQLiteBudgetGroup
 from forgebench_gateway.gateway_core.text_pricing import TextRates
 from forgebench_gateway.gateway_core.valkey_budget import provision_month
@@ -433,6 +434,27 @@ class ReplyTest(LedgerCase):
                         self.assertNotIn("x-litellm-response-cost", response.headers)
                         self.assertRegex(logs.output[0], r"Budget hold \S+ stays pending")
                         self.assertEqual((self.states()[-1], self.calls), (None, 1))
+                        await client.aclose()
+                        await self.lifespan.__aexit__(None, None, None)
+
+    async def test_usage_that_cannot_be_true_does_not_fill_the_minute(self):
+        body = {"model": "chat", "max_tokens": 9, "messages": [{"role": "user", "content": "Hi"}]}
+        usage = {"prompt_tokens": 2**64, "completion_tokens": 1}
+        for store in ("sqlite", "valkey"):
+            for shared in (False, True):
+                for stream in (False, True):
+                    with self.subTest(store=store, shared=shared, stream=stream), TemporaryDirectory() as folder:
+                        client = await self.start(
+                            store, client_limits={"a": MinuteLimiter(tpm=1000)}, compose_client_limits=True,
+                            client_limits_db=str(Path(folder).resolve() / "minutes.db") if shared else None,
+                        )
+                        with mock.patch.object(self, "break_store"):
+                            with mock.patch("forgebench_gateway.standalone_demo.USAGE", usage):
+                                first = await client.post("/v1/chat/completions", json={**body, "stream": stream})
+                                self.assertEqual(first.status_code, 200)
+                            again = await client.post("/v1/chat/completions", json=body)
+                        self.assertEqual(again.status_code, 200, again.text)
+                        self.assertIn(None, self.states())
                         await client.aclose()
                         await self.lifespan.__aexit__(None, None, None)
 
