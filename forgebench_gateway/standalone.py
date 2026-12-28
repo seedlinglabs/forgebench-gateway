@@ -783,7 +783,7 @@ def create_app(
             idempotency_store, access, request.headers.getlist("idempotency-key"), fingerprint,
             partial(dispatch_request, request, access, target, body, offered, via_chat=via_chat),
             # The fingerprint already separates translated replies saved without a tool check.
-            recheck_tools=None if via_chat else offered, messages=path == PATH_MESSAGES,
+            recheck_tools=None if via_chat else offered, messages=path == PATH_MESSAGES, family=target.family,
         )
 
     async def dispatch_with_cost(request, access, target, body, offered, *, via_chat):

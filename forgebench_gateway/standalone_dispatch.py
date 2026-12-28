@@ -220,7 +220,7 @@ def _check_tools(
         if operation == PATH_COUNT_TOKENS:
             result.json_body = checked_messages.count_reply(result.json_body)
         elif result.chunks is None:
-            checked_messages.check_reply(result.json_body, offered)
+            result.json_body = checked_messages.check_reply(result.json_body, offered)
         else:
             result.chunks = checked_messages.check_stream(result.chunks, offered)
     elif isinstance(result, GatewayStream):
@@ -229,7 +229,10 @@ def _check_tools(
         raise ToolPermissionError("Expected a Chat result")
     elif family == "openai_compatible":
         result.body = checked_chat_stream.check_reply(result.body, offered, named=named)
+    elif family in checked_chat_stream.DIRECT_FAMILIES:
+        result.body = checked_chat_stream.check_direct_reply(result.body, offered)
     else:
+        # The Anthropic and Gemini adapters build Chat replies themselves.
         check_response_tools(result.body, offered)
 
 

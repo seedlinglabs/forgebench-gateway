@@ -1034,6 +1034,12 @@ return only a permitted function offered for that turn, subject to
 `tool_choice`. The application executing the function still has to authorize
 its arguments and the requested action.
 
+A buffered OpenAI or Azure OpenAI reply passes on only the fields in the
+providers' API references, including Azure's filter annotations. The gateway
+drops any other field, since it could hold an unchecked call, and logs its name
+once. A text field that holds anything but text blocks the reply.
+[reply_members.py](../forgebench_gateway/providers/reply_members.py) lists the fields.
+
 Protected aliases accept buffered Chat by default. Each of these settings adds
 one more operation, and you can use them independently.
 
@@ -1155,6 +1161,9 @@ thinking signature can cause a retry without the thinking blocks. Both
 attempts enforce the same tool permissions.
 
 A reply can hold only text, thinking and calls to functions offered for that turn.
+As in [buffered Chat](#limit-which-functions-an-alias-can-call), fields outside
+Anthropic's API reference are dropped, in streams too. A stream with something other
+than text in a text field ends with `upstream_stream_failed`.
 The gateway accepts up to 128 calls per reply with unique IDs of up to 1,024
 characters. It holds at most 128 final stream events totaling at most 4 MiB
 until the upstream closes.

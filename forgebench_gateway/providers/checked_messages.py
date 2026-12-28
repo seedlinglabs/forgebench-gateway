@@ -4,7 +4,8 @@ Requests may use only custom tools that the client runs itself. A reply may hold
 text, thinking and calls to the functions offered for that turn. Messages sends a
 call's whole name before its arguments, so a stream releases a call only once its
 name has passed, and never needs to hold arguments. A token count obeys the same
-request rules, and its reply is reduced to the number.
+request rules, and its reply is reduced to the number. Only the members listed in
+reply_members reach the client, since a call could hide in any other.
 """
 
 from collections.abc import AsyncIterator, Iterator, Mapping
@@ -16,6 +17,7 @@ from ..gateway_core import tool_permissions
 from ..gateway_core.errors import GatewayError
 from ..gateway_core.results import OwnedStream
 from ..gateway_core.tool_permissions import ToolPermissionError
+from . import reply_members
 from .request_json import encode_request, strict_json
 from .streams import SseEvents, drain_usage_tail
 
@@ -150,14 +152,21 @@ def _check_block(block: Any, offered: frozenset[str], calls: set[str]) -> str:
     return kind
 
 
-def check_reply(body: Any, offered: frozenset[str]) -> None:
-    """Reject a buffered reply that is malformed or has any call or content not offered."""
+def check_reply(body: Any, offered: frozenset[str]) -> dict:
+    """Reject a buffered reply that is malformed or has any call or content not offered.
+
+    Return what the client may see, which is body itself if it has only known members.
+    """
     _permit(isinstance(body, Mapping) and body.get("type") == "message" and body.get("role") == "assistant")
     _permit(isinstance(body.get("content"), list))
     calls: set[str] = set()
     for block in body["content"]:
         _check_block(block, offered, calls)
     _permit(calls or body.get("stop_reason") != "tool_use")
+    try:
+        return reply_members.message(body)
+    except _INVALID as exc:
+        raise ToolPermissionError("Unsupported Messages reply") from exc
 
 
 def count_reply(body: Any) -> dict[str, int]:
@@ -179,15 +188,15 @@ class _Reply:
         self.terminal_size = 0
 
     def feed(self, event: dict) -> dict | None:
-        """Return an event the client can have now, or None if it is kept or unknown."""
+        """Return the known members of an event the client can have now, or None if it is kept or unknown."""
         kind = event["type"]
         _require(kind != "error" and not self.stopped)
         if kind == "ping":
-            return event
+            return reply_members.message_event(event)
         if kind == "message_start":
             _require(not self.started and event["message"]["role"] == "assistant" and event["message"]["content"] == [])
             self.started = True
-            return event
+            return reply_members.message_event(event)
         _require(self.started)
         if kind in ("message_delta", "message_stop"):
             _require(self.open is None)
@@ -196,7 +205,7 @@ class _Reply:
             else:
                 _require(self.stop_reason and (self.calls or self.stop_reason != "tool_use"))
                 self.stopped = True
-            frame = _frame(event)
+            frame = _frame(reply_members.message_event(event))
             self.terminal_size += len(frame)
             _require(len(self.terminal) < 128 and self.terminal_size <= 4 * 1024 * 1024)
             self.terminal.append(frame)
@@ -213,7 +222,7 @@ class _Reply:
             _require(self.open is not None)
             self.open = None
             self.index += 1
-        return event
+        return reply_members.message_event(event)
 
 
 def _frame(event: dict) -> bytes:

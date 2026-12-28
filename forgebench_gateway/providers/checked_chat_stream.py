@@ -3,6 +3,7 @@
 Text streams immediately. Reassemble calls and apply the buffered reply's
 permission check before releasing any of them. Only emit recognized deltas.
 check_reply holds a customer server's buffered reply to the same rules.
+check_direct_reply checks a buffered reply from OpenAI or Azure OpenAI.
 """
 
 import json
@@ -16,12 +17,14 @@ import httpx
 from ..gateway_core.errors import GatewayError
 from ..gateway_core.results import OwnedStream
 from ..gateway_core.tool_permissions import ToolPermissionError, check_response_tools
+from . import reply_members
 from .request_json import strict_json
 from .streams import SseEvents, drain_usage_tail
 
 # One reply's held calls, including their names and IDs.
 _MAX_CALLS = 128
 _MAX_HELD = 4 * 1024 * 1024  # UTF-8 bytes.
+DIRECT_FAMILIES = ("openai", "azure")  # Their buffered replies reach the client as the provider wrote them.
 CHAT_ENVELOPE = ("id", "object", "created", "model", "service_tier", "system_fingerprint", "obfuscation")
 _ANNOTATIONS = ("content_filter_results", "content_filter_offsets")  # Azure only.
 _INVALID = (AttributeError, KeyError, TypeError, ValueError, RecursionError, OverflowError)
@@ -186,6 +189,18 @@ def check_reply(body: dict, offered: frozenset[str], *, named: bool) -> dict:
         raise ToolPermissionError("Unsupported Chat reply") from exc
     envelope = {key: body[key] for key in CHAT_ENVELOPE if isinstance(body.get(key), (str, int))}
     return {**envelope, **{key: body[key] for key in ("choices", "usage") if key in body}}
+
+
+def check_direct_reply(body: dict, offered: frozenset[str]) -> dict:
+    """Check a buffered OpenAI or Azure OpenAI reply.
+
+    Return what the client may see, which is body itself if it has only known members.
+    """
+    check_response_tools(body, offered)
+    try:
+        return reply_members.chat_completion(body)
+    except _INVALID as exc:
+        raise ToolPermissionError("Unsupported Chat reply") from exc
 
 
 def _frame(event: dict) -> bytes:
