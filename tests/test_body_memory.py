@@ -187,6 +187,12 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
                 with self.subTest(text=text[:9], depth=depth):
                     code, reply, _, _ = await self.call("a", [body], length=len(body))
                     self.assertEqual(code, status, reply)
+        # Brackets inside text must not hide the real ones.
+        for depth, status in ((511, 200), (512, 400)):
+            body = b'{"model":"m","messages":[{"role":"user","content":"x"}],"user":%b1%b}' % (
+                b'["]\\\\","\\"]",' * depth, b"]" * depth,
+            )
+            self.assertEqual((await self.call("a", [body], length=len(body)))[0], status)
         lone = self.body(1000).replace(b"xx", b"\\ud83d", 1)
         for raw in (lone, lone[:-1] + b',"user":' + b"[" * 300 + b"1" + b"]" * 300 + b"}"):
             self.assertEqual((await self.call("a", [raw], length=len(raw)))[0], 400)

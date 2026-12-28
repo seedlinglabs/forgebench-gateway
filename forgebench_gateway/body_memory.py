@@ -10,7 +10,6 @@ there, because its objects need more memory than its text.
 from __future__ import annotations
 
 import os
-import re
 from asyncio import get_running_loop, timeout_at
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -33,9 +32,6 @@ _PATIENCE, _RATE = 30.0, 16 << 10
 # The same for every JSON decoder. All of them handle this depth on a stack of
 # 256 KiB. Without a limit they stop at different depths.
 MAX_DEPTH = 512
-_UNMARKED = bytes(set(range(256)) - set(b",[{]}"))
-# Never fails inside a string, so the time stays linear.
-_BRACKET = re.compile(rb'"[^"\\]*+(?:\\.[^"\\]*+)*+"?|[][{}]', re.DOTALL)
 
 
 class BodyRefused(HTTPException):
@@ -196,41 +192,31 @@ class BodyMemory:
         return counted
 
 
-def hold_values(request: Request, raw: bytes) -> None:
-    """Count the objects that parsing ``raw`` can create, and refuse it if it nests too deep.
+def hold_values(request: Request, raw: bytes) -> bool:
+    """Count the objects that parsing ``raw`` can create. Return whether it can nest too deep.
 
     Commas and brackets inside text count as well.
     """
     # Several times as fast as calls of count.
-    marks = raw.translate(None, _UNMARKED)
-    brackets = marks.replace(b",", b"")
-    if len(brackets) > MAX_DEPTH and _too_deep(raw, brackets):
-        raise ValueError("JSON nested too deep")
+    marks = len(raw) - len(raw.translate(None, b",[{"))
+    suspect = marks > MAX_DEPTH and len(raw) - len(raw.translate(None, b"[{")) > MAX_DEPTH
     room = request.scope.get(ROOM)
-    if room is None or room.memory is None:
-        return
-    values = len(marks) - brackets.count(b"]") - brackets.count(b"}") + 1
-    if values * _VALUE <= room.bytes:
-        return
-    if values * _VALUE > room.share:
-        raise BodyRefused(413, "Request body too large")
-    room.hold(len(raw), values)
+    size = (marks + 1) * _VALUE
+    if room is not None and room.memory is not None and size > room.bytes:
+        if size > room.share:
+            raise BodyRefused(413, "Request body too large")
+        room.hold(len(raw), marks + 1)
+    return suspect
 
 
-def _too_deep(raw: bytes, brackets: bytes) -> bool:
-    # Each round takes away the innermost level. Ordinary bodies need a few, and what
-    # brackets inside text leave behind is short.
-    for level in range(16):
-        if len(brackets) + level <= MAX_DEPTH:
-            return False
-        brackets = brackets.replace(b"[]", b"").replace(b"{}", b"")
-    depth = 0
-    for match in _BRACKET.finditer(raw):
-        mark = match[0]
-        if mark in (b"[", b"{"):
-            depth += 1
-            if depth > MAX_DEPTH:
-                return True
-        elif mark in (b"]", b"}"):
-            depth -= 1
-    return False
+def check_depth(value: object) -> None:
+    """Refuse a parsed body that nests deeper than MAX_DEPTH."""
+    level = [[value]]
+    for _ in range(MAX_DEPTH + 1):
+        level = [
+            child for item in level for child in (item.values() if type(item) is dict else item)
+            if type(child) is dict or type(child) is list
+        ]
+        if not level:
+            return
+    raise ValueError("JSON nested too deep")

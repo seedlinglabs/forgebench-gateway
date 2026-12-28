@@ -59,7 +59,7 @@ from .providers.resource_request import (
     validate_input_tokens_headers,
 )
 from . import standalone_discovery as discovery
-from .body_memory import ROOM, BodyMemory, hold_values
+from .body_memory import ROOM, BodyMemory, check_depth, hold_values
 from .standalone_admission import RequestAdmission
 from .standalone_attempt import AttemptPolicy, timed_chunks as _timed_chunks  # noqa: F401
 from .standalone_auth import ClientKeyAuth, SharedTokenAuth
@@ -688,7 +688,7 @@ def create_app(
                 body = await audio_upload.read_upload(request)
             else:
                 raw = await request.body()
-                hold_values(request, raw)
+                suspect = hold_values(request, raw)
                 if path == PATH_RESPONSES_INPUT_TOKENS:
                     body = responses.decode_input_tokens_json(raw)
                 elif path == PATH_RESPONSES_COMPACT:
@@ -701,6 +701,8 @@ def create_app(
                     if engine is not None:
                         prepared = engine.prepare(path, raw)
                     body = decode(raw) if prepared is None else prepared
+                if suspect and prepared is None:
+                    check_depth(body)
         except (ValueError, RecursionError) as exc:
             raise HTTPException(400, "Expected JSON") from exc
         # A stalled upload can outlive the grant checked at the headers. A quick one can't by much.
