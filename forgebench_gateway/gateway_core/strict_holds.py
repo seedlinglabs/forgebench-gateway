@@ -18,7 +18,7 @@ from typing import Any
 
 # Anthropic documents up to 804 tokens for tools and 974 for its text editor. OpenAI and Google
 # publish no number. Their reported counts stay far below this.
-_MARGIN, _TOOLS_MARGIN, _TYPED_TOOL, _TOOLSET = 256, 1024, 1024, 8192
+_MARGIN, _TYPED_TOOL, _TOOLSET = 1280, 1024, 8192
 # Anthropic tools that the client runs. The others run at the provider, which charges for some of
 # them by use and bills what they bring in as input.
 _CLIENT_TOOLS = ("bash_", "text_editor_", "memory_", "computer_", "browser_")
@@ -66,11 +66,6 @@ def beyond_tokens(body: Mapping[str, Any], *, messages: bool) -> bool:
     )
 
 
-def adds_instructions(body: Mapping[str, Any]) -> bool:
-    """Whether the provider explains tools or an output format to the model in its own words."""
-    return any(body.get(name) for name in ("tools", "functions", "response_format", "output_config", "output_format", "text"))
-
-
 def _image_bytes(value: Any) -> int:
     """The length of inline media, which its providers don't count as text."""
     size, stack = 0, [value]
@@ -90,7 +85,7 @@ def _image_bytes(value: Any) -> int:
     return size
 
 
-def input_ceiling(length: int | None, body: Mapping[str, Any] | None, *, images: bool, tools: bool) -> int:
+def input_ceiling(length: int | None, body: Mapping[str, Any] | None, *, images: bool) -> int:
     """No fewer than the input tokens of a request with a body of ``length`` bytes, apart from its images."""
     if length is None:
         length = len(json.dumps(body, ensure_ascii=False, default=str).encode("utf-8", "surrogatepass"))
@@ -98,6 +93,5 @@ def input_ceiling(length: int | None, body: Mapping[str, Any] | None, *, images:
         length = max(0, length - _image_bytes(body))
     typed = _typed_tools(body) if body is not None else ()
     return (
-        length + _MARGIN + _TOOLS_MARGIN * tools
-        + sum(_TOOLSET if "toolset" in kind else _TYPED_TOOL for kind in typed)
+        length + _MARGIN + sum(_TOOLSET if "toolset" in kind else _TYPED_TOOL for kind in typed)
     )

@@ -220,12 +220,13 @@ When `team_budgets` is set, every ID in `client_budgets` must appear in
 starting the gateway. A team member without a personal cap shares only
 the team's budget.
 
-For text generation, the default hold estimates both input and output. To
-reserve the requested output maximum, set `reserve_max_output` on the model's
-`text` price entry. For example, this entry uses integer prices per token.
+A hold is the most that a call can cost, so parallel calls can never spend more
+than the budget. [Budgets](budgets.md#strict-and-relaxed-holds) explains how it is
+computed, what it means for calls near the limit and how to turn it off for a
+model with `"reserve_max_output": false`. Prices are integers per token.
 
 ```json
-{"input_per_token": 2, "output_per_token": 7, "reserve_max_output": true}
+{"input_per_token": 2, "output_per_token": 7, "max_output_tokens": 32768}
 ```
 
 For Chat, send one positive limit, either `max_tokens` or `max_completion_tokens`.
@@ -235,12 +236,11 @@ normalization. Some adapters merge the two Chat fields. Claude Chat on
 Anthropic or Vertex can fill in a large default if you omit the limit.
 Set it explicitly to control the reservation. Holds above `2^53 - 1` units
 return HTTP 429.
-Routes without an output limit, including Responses compaction, cannot
-use this option. The input charge remains an estimate.
-Verified final usage replaces the hold. If several calls underestimate input,
-their combined charges can exceed the client or team limit. The ledger shows
-the overage as a negative balance. Token rate limits and cost estimates do
-not change.
+Without a limit, the hold covers the model's longest reply: `max_output_tokens`
+from the price, or the gateway's own list for OpenAI, Anthropic and Gemini
+models. If neither is known, the request gets HTTP 400.
+Verified final usage replaces the hold at once. Token rate limits and cost
+estimates keep using the estimated size, not the hold.
 
 For priced text and embedding requests, a local validation error (HTTP 400)
 releases the hold when the gateway can verify that it never sent the request.
@@ -1206,8 +1206,8 @@ request rules. Restricted keys and teams need a grant for that path as well.
 - The gateway asks Anthropic for the count and returns only `input_tokens`. A
   reply without a valid count returns HTTP 502, `tool_response_blocked`.
 - A count uses one request and its estimated input tokens from your minute limits.
-- Counting isn't available with `model_prices` budgets, where it returns HTTP 503,
-  or in pools that set `tpm` or `max_input_tokens`, where it returns HTTP 400.
+- Counting takes no money from a budget. In pools that set `tpm` or
+  `max_input_tokens` it returns HTTP 400.
 
 ## Call from Python
 

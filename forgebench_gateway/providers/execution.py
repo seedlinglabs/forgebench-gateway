@@ -153,9 +153,7 @@ class Call:
             limit if type(limit) is int and limit > 0 else None,
             requested,
             *plausible.ceilings(BODY_LENGTH.get(), requested, upstream),
-            input_ceiling=strict_holds.input_ceiling(
-                BODY_LENGTH.get(), upstream, images=bound.images > 0, tools=strict_holds.adds_instructions(upstream),
-            ),
+            input_ceiling=strict_holds.input_ceiling(BODY_LENGTH.get(), upstream, images=bound.images > 0),
             choices=_choices(upstream),
         )
 

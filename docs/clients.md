@@ -41,6 +41,18 @@ or explicitly [enable translation to Chat](guide.md#use-the-anthropic-messages-c
 For offline examples of both client libraries, see the
 [client checks](../tests/sdk/test_clients.py).
 
+## Set up common applications
+
+- **Codex CLI.** Add a provider with `wire_api = "responses"` and the gateway's `/v1`
+  address. The gateway leaves out `client_metadata`, which describes the installation.
+  With a budget, set `web_search = "disabled"` for models that offer it.
+- **Claude Code.** Set `ANTHROPIC_BASE_URL`. Its web search needs a key without a budget.
+- **Vercel AI SDK with OpenAI.** Set `providerOptions.openai.store = false`. By default
+  the SDK refers to stored replies, which this gateway doesn't keep.
+- **New OpenAI models.** Text models named like `gpt-6.2-sol` work in Chat before they
+  are in the [catalog](../forgebench_gateway/routing/provider_catalog.json). The catalog
+  keeps out search and audio models, which charge for more than tokens.
+
 ## Choose who manages access
 
 | Deployment | Credential source |

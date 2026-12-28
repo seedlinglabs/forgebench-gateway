@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+### Check before you upgrade
+
+- **Budgets are strict by default.** A call now holds the most it can cost, so a
+  burst can't pass the budget. Near the limit fewer calls run at once. A policy
+  without `reserve_max_output` changes its behaviour. Set it to `false` for a model
+  to keep the old one, and `max_output_tokens` if the gateway doesn't know the model.
+  See [strict and relaxed holds](docs/budgets.md#strict-and-relaxed-holds).
+- **Extra charges are refused under a budget.** Web search in Claude Code and in some
+  Codex models, priority tiers and other extras ran without a price before.
+- A missing price is now HTTP 400 instead of 503, which clients repeat.
+
+### Clients
+
+- Codex CLI works. Images work under a budget, also in Responses. New OpenAI text
+  models work in Chat.
+- A spent budget answers with `x-should-retry: false`, and the provider's own
+  `x-should-retry: false` reaches the client.
+- Token counting and moderation need no price.
+- A hold is released at once if the provider was too busy to start.
+
 ## 1.0.0rc5
 
 ### Check before you upgrade

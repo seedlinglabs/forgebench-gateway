@@ -52,7 +52,7 @@ def _tokens(body: dict, endpoint: str, *, strict: bool = False) -> tuple[int, in
         _require(message.keys() == {"role", "content"} and message["role"] in ("user", "system", "assistant")
                  and isinstance(message["content"], str))
     if strict:
-        return input_ceiling(None, body, images=False, tools=False), cap
+        return input_ceiling(None, body, images=False), cap
     return usage_from_messages(body["messages"]), cap
 
 

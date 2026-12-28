@@ -59,7 +59,7 @@ cat > "$FORGEBENCH_GATEWAY_POLICY" <<JSON
   "model_prices": {
     "openai": {
       "gpt-4o-mini": {
-        "text": {"input_per_token": 15, "output_per_token": 60, "reserve_max_output": true}
+        "text": {"input_per_token": 15, "output_per_token": 60}
       }
     }
   },
@@ -100,21 +100,62 @@ with `committed` and `pending` at zero. The endpoint only exposes the client's
 own budgets. A team can run out while the client still has a balance.
 A budget refusal does not say which limit was reached.
 
+## Strict and relaxed holds
+
+By default a hold is a ceiling for the cost of its call:
+
+| Part | What is held |
+| --- | --- |
+| Output | The request's output limit times the number of choices. Thinking counts toward that limit. Without a limit, the model's longest reply |
+| Text, tools, history | One token for each byte of the request, plus 1,280 tokens. No tokenizer makes more tokens than bytes. Usual text needs about a quarter of that |
+| Images | The largest size that the provider's own rules allow. For OpenAI images with a known size, the cost of that size |
+| Embeddings | One token for each byte |
+| Speech | The exact number of characters |
+
+Only a margin covers the instructions that a provider adds for tools and output
+formats, because just Anthropic publishes their size (up to 804 tokens, or 974 for
+its text editor). If a server behind `openai_compatible` adds a long prompt of its
+own, its usage can pass the hold. Such a charge isn't made. The hold stays pending
+for you to settle, as with any usage that can't be true.
+
+The ledger counts your flat price per token. If the provider charges more, for
+example for cache writes or long prompts, enter the higher price.
+
+**What users notice.** Near the end of a budget fewer calls run at the same time,
+and a call is refused although its real cost would have fit. A Claude Code request
+with a limit of 32,000 tokens and 300 KB of context holds about 332,000 tokens for
+a few seconds. A daily budget should be several times the largest hold.
+
+**Turn it off for a model** with `"reserve_max_output": false` in its text price, or
+next to the prices for all of them. The hold is then the estimated input and half
+of it as output, as before this became the default. More calls run in parallel, and a burst
+can spend many times the budget. At start, one log line names the mode of each model.
+
+A budget covers tokens at the normal price only. The gateway refuses with HTTP 400
+what costs extra: web search and other tools that the provider runs, remote MCP
+servers, server-side compaction, priority and fast tiers, US-only inference, audio
+and PDFs. In Codex, set `web_search = "disabled"` for models that offer it.
+
 ## What happens on a call
 
 When you enable budgets, every inference call needs a client or team budget
 and a price for the selected model and operation. The gateway returns HTTP
-403 if the client has no applicable budget and HTTP 503 if pricing is
-unavailable.
+403 if the client has no applicable budget and HTTP 400 if the model has no
+price for the operation. Calls that the provider doesn't charge for need no price
+and take no money: Anthropic's token counting
+([free to use](https://platform.claude.com/docs/en/build-with-claude/token-counting))
+and OpenAI's moderation
+([free to use](https://developers.openai.com/api/docs/guides/moderation)).
+OpenAI's guide says nothing about the price of counting input tokens, so that
+stays unavailable with a budget.
 
-- Include `max_tokens` or `max_completion_tokens` in the Chat request. With
-  `reserve_max_output` enabled, the gateway reserves estimated input plus
-  the requested output maximum before sending. An unaffordable reservation
-  returns `insufficient_quota` before the provider receives a request.
-- The gateway charges verified usage and releases any unused reservation.
-  If the input estimate is low, the charge can put a client or team over its
-  limit. With several calls in flight, the shortfalls add up. `remaining` can
-  go negative. New reservations must fit every applicable balance.
+- The gateway reserves the most that the call can cost before sending. If that
+  doesn't fit, the client gets HTTP 429 with `insufficient_quota` and
+  `x-should-retry: false`, which stops Claude Code, Codex and most SDKs at once.
+- The gateway charges verified usage and releases the rest at once.
+- If the provider was too busy to start, the whole hold is released at once: HTTP
+  429 or 529, or OpenAI's 503 with the code `server_is_overloaded`, as a complete
+  error without usage. A warning names the attempt and the provider's request.
 - An interrupted stream or missing usage can leave a pending hold.
 - Usage that can't be true for the request isn't charged. The client gets its
   reply, the hold stays pending and a warning names the attempt and the reported

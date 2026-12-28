@@ -134,7 +134,7 @@ class StrictBudgetTest(unittest.IsolatedAsyncioTestCase):
             async def absurd(_):
                 return httpx.Response(200, json={
                     "id": "c", "object": "chat.completion", "created": 1, "model": "m", "usage": {
-                        "prompt_tokens": 1000, "completion_tokens": 1, "total_tokens": 1001},
+                        "prompt_tokens": 9000, "completion_tokens": 1, "total_tokens": 9001},
                     "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "x"}}]})
             self.provider = absurd
             await self.start("memory", folder)
