@@ -82,9 +82,10 @@ _GPT5_DROPPED = frozenset({"presence_penalty", "frequency_penalty", "stop", "log
 # GPT-5/6 parameters LiteLLM keeps or drops by the model map's supports_*_reasoning_effort / supports_tool_choice.
 _GPT5_MAP_DEPENDENT = frozenset({"top_p", "logprobs", "top_logprobs"})
 _GPT5_PLAIN_EFFORT = frozenset({"medium", "high"})  # passed unchanged on every GPT-5/6 model
-_ROLES = frozenset({"system", "user", "assistant", "tool", "developer"})
-_PLAIN_ROLES = _ROLES - {"developer"}  # not renamed by _message
-_USER_PARTS = frozenset({"text", "image_url"})
+# Tuples, because a client can send a list or an object here, which no set can look up.
+_PLAIN_ROLES = ("user", "assistant", "tool", "system")
+_ROLES = (*_PLAIN_ROLES, "developer")  # _message renames the last one.
+_USER_PARTS = ("text", "image_url")
 _COMBINATORS = frozenset({"oneOf", "anyOf", "allOf", "enum", "const", "not"})
 _OPENROUTER_CACHE_MODELS = ("claude", "gemini", "minimax", "glm", "z-ai")  # LiteLLM CacheControlSupportedModels
 _OPENAI_LOOKALIKE = re.compile(r"(gpt-|o\d|chatgpt|text-|davinci|babbage|ft:)")

@@ -47,7 +47,8 @@ def _self_contained(body: Mapping[str, Any]) -> bool:
             continue
         for item in items:
             if type(item) is dict:
-                if item.get("type") not in _INLINE:
+                kind = item.get("type")
+                if type(kind) in (list, dict) or kind not in _INLINE:
                     return False
                 if type(content := item.get("content")) is list:
                     stack.append(content)

@@ -9,6 +9,7 @@ last chunk carries both finish reason and token counts.
 from __future__ import annotations
 
 import json
+import math
 import uuid
 from typing import Any, Mapping, Optional
 
@@ -391,7 +392,7 @@ def _finish_reason(reason: Any) -> str:
 def _int(value: Any) -> int:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return 0
-    return max(0, int(value))
+    return max(0, int(value)) if math.isfinite(value) else 0
 
 
 def _usage_metadata(usage: Any) -> Optional[dict[str, int]]:

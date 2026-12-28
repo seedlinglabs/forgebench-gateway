@@ -685,6 +685,10 @@ def _rewrite(
             response[field] = _mask_error(value, secrets)
 
 
+# Such as a number that JSON cannot carry, or a list where a name belongs.
+_INVALID_EVENT = (ValueError, TypeError, RecursionError)
+
+
 class _ResponsesStream:
     """Preserve non-data SSE fields, comments and unmodified deltas across network splits."""
 
@@ -694,11 +698,12 @@ class _ResponsesStream:
         self.secrets = secrets
 
     def feed(self, chunk: bytes) -> bytes:
-        return each_event(self.events.feed(chunk), self._frame)
+        return each_event(self.events.feed(chunk), self._frame, _INVALID_EVENT, "Invalid OpenAI Responses stream event")
 
     def finish(self) -> bytes:
         tail = self.events.finish()
-        return self._frame(tail) if tail else b""
+        frames = [] if tail is None else [tail]
+        return each_event(frames, self._frame, _INVALID_EVENT, "Invalid OpenAI Responses stream event")
 
     def _frame(self, frame: SseFrame) -> bytes:
         if frame.done or not frame.data:

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 from collections.abc import Mapping
 from typing import Any, Iterable, Optional
 
@@ -29,7 +30,7 @@ def _int(value: Any) -> int:
         return value if value > 0 else 0
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return 0
-    return max(0, int(value))
+    return max(0, int(value)) if math.isfinite(value) else 0
 
 
 def _empty_usage() -> dict[str, int]:

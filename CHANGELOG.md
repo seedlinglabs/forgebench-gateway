@@ -88,6 +88,9 @@
 
 ### Fixes
 
+- With `aiohttp`, events that arrive just before a malformed chunk always count.
+- Lists, objects and infinite numbers where a role, a type, `choices` or a token
+  count belongs no longer cause a 500.
 - With `aiohttp`, a reply with broken chunks fails at once. Before, the client could
   wait until the request timeout.
 - An emoji written as a JSON escape no longer limits a request to 253 levels.

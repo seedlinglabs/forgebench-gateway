@@ -127,7 +127,8 @@ class StreamPeek:
                 continue
             if isinstance(obj.get("usage"), Mapping):
                 self.usage = dict(obj["usage"])
-            for choice in obj.get("choices") or []:
+            choices = obj.get("choices")
+            for choice in choices if isinstance(choices, list) else ():
                 if not isinstance(choice, Mapping):
                     continue
                 delta = choice.get("delta") or {}
