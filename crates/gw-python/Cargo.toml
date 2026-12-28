@@ -1,0 +1,38 @@
+[package]
+name = "gw-python"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.93"
+description = "The native gateway's provider senders as a Python extension"
+license = "LicenseRef-Proprietary"
+publish = false
+
+[lib]
+name = "forgebench_gateway_native"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+# Off for `cargo test`, which links Python itself.
+extension-module = ["pyo3/extension-module"]
+
+[dependencies]
+gw-http-client = { path = "../gw-http-client" }
+gw-prov-messages = { path = "../gw-prov-messages" }
+gw-prov-openai = { path = "../gw-prov-openai" }
+gw-types = { path = "../gw-types" }
+bytes = "1.9"
+pyo3 = { version = "0.27", features = ["abi3-py311"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["io-util", "test-util"] }
+
+# Unwinding stays on: a panic ends one call and never the Python process.
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = "debuginfo"
+
+[lints.rust]
+missing_docs = "warn"
+unsafe_code = "forbid"

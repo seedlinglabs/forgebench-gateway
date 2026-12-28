@@ -13,7 +13,7 @@ use crate::wire::{Framing, Head, MAX_HEAD, invalid, is_header_value, is_token};
 use bytes::{Bytes, BytesMut};
 use gw_types::{
     AttemptCx, AuthStyle, BoxFuture, ConfigError, GatewayError, Outbound, ProviderClient,
-    ProviderReply, Secret, Target,
+    ProviderReply, ReplyHead, Secret, Target,
 };
 use rustls::ClientConfig;
 use std::fmt;
@@ -160,6 +160,32 @@ impl fmt::Debug for ObjectRequest {
     }
 }
 
+/// What a provider said, whatever its status. See [`Client::answer`].
+#[derive(Debug)]
+pub enum Answer {
+    /// A 2xx whose body is still arriving.
+    Reply(ProviderReply),
+    /// Any other status.
+    Refused(Box<Refusal>),
+}
+
+/// A refusal with its original text, for a caller that builds its own error from it.
+pub struct Refusal {
+    /// Status and headers. Not masked.
+    pub head: ReplyHead,
+    /// The whole explanation, decoded, or a fixed text if it was too long or damaged. Not masked.
+    pub body: Bytes,
+    /// The error that [`ProviderClient::send`] returns. Masked.
+    pub error: GatewayError,
+}
+
+impl fmt::Debug for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // The other fields can quote the credential.
+        f.debug_struct("Refusal").field("error", &self.error).finish_non_exhaustive()
+    }
+}
+
 /// Both kinds of request, as they are written.
 struct Request<'a> {
     method: &'static str,
@@ -252,6 +278,17 @@ impl Client {
         self.run(Request::post(out, cx), target, cx, Some(pin)).await
     }
 
+    /// Like [`ProviderClient::send`], but a refusal comes back with its headers and its text.
+    /// An error means that no usable answer arrived.
+    pub async fn answer(
+        &self,
+        out: &Outbound,
+        target: &Target,
+        cx: &AttemptCx,
+    ) -> Result<Answer, GatewayError> {
+        self.exchange(Request::post(out, cx), target, cx, None).await
+    }
+
     /// GET, POST or DELETE something that the provider keeps.
     ///
     /// Everything is as in [`ProviderClient::send`]: pools, TLS, the proof of sending, one write
@@ -283,6 +320,19 @@ impl Client {
         cx: &AttemptCx,
         pin: Option<IpAddr>,
     ) -> Result<ProviderReply, GatewayError> {
+        match self.exchange(out, target, cx, pin).await? {
+            Answer::Reply(reply) => Ok(reply),
+            Answer::Refused(refusal) => Err(refusal.error),
+        }
+    }
+
+    async fn exchange(
+        &self,
+        out: Request<'_>,
+        target: &Target,
+        cx: &AttemptCx,
+        pin: Option<IpAddr>,
+    ) -> Result<Answer, GatewayError> {
         let mut secrets = all_secrets(&target.key, &cx.secrets);
         let url = Url::parse(out.url).map_err(|e| {
             Fail::new(Kind::LocalProtocolError, e)
@@ -336,7 +386,9 @@ impl Client {
                 Ok(Err(fail)) => return Err(unanswered(fail)),
                 Err(_) => return Err(unanswered(Fail::deadline())),
             };
-            return Err(provider_error(status, &head.reply.headers, &body, shown()));
+            let error = provider_error(status, &head.reply.headers, &body, shown());
+            let refusal = Refusal { head: head.reply, body: body.into(), error };
+            return Ok(Answer::Refused(Box::new(refusal)));
         }
         let inflater = Inflater::for_encoding(&head.joined("content-encoding"))
             .map_err(|why| Fail::new(Kind::DecodingError, why).accepted(shown()))?;
@@ -361,7 +413,7 @@ impl Client {
             left: out.max_reply,
             secrets,
         };
-        Ok(ProviderReply { head: head.reply, body: Box::new(body) })
+        Ok(Answer::Reply(ProviderReply { head: head.reply, body: Box::new(body) }))
     }
 
     /// A connection that is ready to write to. Tries again only here, where nothing was sent.

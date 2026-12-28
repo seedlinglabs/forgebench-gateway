@@ -7,7 +7,7 @@ use common::{
     KEY, OK, Server, Stream, client, client_with, cx, outbound, read_request, stream_cx, target,
 };
 use flate2::{Compression, write::GzEncoder};
-use gw_http_client::{Client, read_all};
+use gw_http_client::{Answer, Client, read_all};
 use gw_types::{
     AttemptCx, AuthStyle, ErrorKind, GatewayError, Outbound, Proof, ProviderClient, Sent,
 };
@@ -527,4 +527,24 @@ async fn pinned_origins_are_bounded() {
         drop(first);
     });
     assert_eq!(third.unwrap().head.status, 200);
+}
+
+/// A caller with its own masking gets the refusal as the provider wrote it, and the masked error.
+#[tokio::test]
+async fn a_refusal_with_its_original_text() {
+    let body = format!("{{\"error\":{{\"message\":\"no {KEY}\"}}}}");
+    let head = format!("HTTP/1.1 429 X\r\nX-Echo: {KEY}\r\nretry-after: 7\r\n");
+    let server = once(format!("{head}content-length: {}\r\n\r\n{body}", body.len())).await;
+    let (client, url) = (client(""), server.url("http", "127.0.0.1"));
+    let answer = client.answer(&outbound(&url, "{}"), &target(KEY), &cx(5.0)).await.unwrap();
+    assert!(!format!("{answer:?}").contains(KEY));
+    let Answer::Refused(refusal) = answer else { panic!("not a refusal") };
+    assert_eq!((refusal.head.status, refusal.head.header("x-echo")), (429, Some(KEY)));
+    assert_eq!(refusal.body, body);
+    assert_eq!((refusal.error.status, &*refusal.error.message), (Some(429), "no ***"));
+
+    let server = once(common::OK).await;
+    let url = server.url("http", "127.0.0.1");
+    let answer = client.answer(&outbound(&url, "{}"), &target(KEY), &cx(5.0)).await.unwrap();
+    assert!(matches!(answer, Answer::Reply(reply) if reply.head.status == 200));
 }

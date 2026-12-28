@@ -49,6 +49,13 @@ impl OpenAiChat {
         Self { parse: true, ..self }
     }
 
+    /// Reads the reply to a request that the caller prepared itself. `alias` is the name that the
+    /// client used. The caller checks for tool calls that nobody asked for.
+    pub fn reader(&self, alias: &str, key: Secret) -> Box<dyn ReplyReader> {
+        let family = Family(self.provider.name);
+        Box::new(Reader { alias: alias.into(), family, key, tools: true })
+    }
+
     /// Whether this request goes out without parsing its messages. For tests and benchmarks.
     pub fn is_plain(&self, req: &ApiRequest, model: &str) -> bool {
         request::build(self.provider, model, req, self.parse).is_ok_and(|built| built.plain)

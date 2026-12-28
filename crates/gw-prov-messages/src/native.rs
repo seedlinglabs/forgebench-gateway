@@ -33,6 +33,18 @@ impl AnthropicMessages {
     pub const MESSAGES: Self = Self { counting: false };
     /// `POST /v1/messages/count_tokens`.
     pub const COUNT_TOKENS: Self = Self { counting: true };
+
+    /// Reads the reply to a request that the caller prepared itself. `alias` is the name that the
+    /// client used if it differs from the one that the provider was sent.
+    pub fn reader(&self, model: &str, alias: Option<&str>, key: Secret) -> Box<dyn ReplyReader> {
+        Box::new(NativeReply {
+            op: if self.counting { Operation::CountTokens } else { Operation::Messages },
+            family: FAMILY,
+            rename: alias.is_some_and(|alias| alias != model),
+            alias: alias.unwrap_or(model).into(),
+            key,
+        })
+    }
 }
 
 /// The checks that Python makes for every Messages request, whatever the provider.
