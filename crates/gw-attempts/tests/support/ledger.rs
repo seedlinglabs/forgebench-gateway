@@ -3,7 +3,7 @@
 
 use super::{Hooks, Point};
 use gw_types::*;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 
@@ -51,6 +51,8 @@ pub struct Model {
     start: tokio::time::Instant,
     /// Reservations that the gateway heard about.
     pub confirmed: Arc<AtomicU64>,
+    /// Those whose first try was lost. Later tries only make sure that they hold nothing.
+    pub lost: Arc<Mutex<BTreeSet<String>>>,
     pub trouble: Arc<Mutex<Trouble>>,
     /// Fail only settlements.
     pub settle_fails: Arc<AtomicBool>,
@@ -80,6 +82,7 @@ impl Model {
             base: Arc::new(AtomicI64::new(now)),
             start: tokio::time::Instant::now(),
             confirmed: Arc::default(),
+            lost: Arc::default(),
             trouble: Arc::new(Mutex::new(Trouble::None)),
             settle_fails: Arc::default(),
             settle_refuses: Arc::default(),
@@ -114,6 +117,9 @@ impl Model {
                 return Err(StoreError::Unavailable);
             }
         }
+        if op == "reserve" && trouble != Trouble::None {
+            self.lost.lock().unwrap().insert(hold.attempt.0.clone());
+        }
         if trouble == Trouble::Down {
             return Err(StoreError::Unavailable);
         }
@@ -144,7 +150,8 @@ impl Model {
         }
         match answer {
             "fresh" | "settled" => {
-                self.confirmed.fetch_add(u64::from(op == "reserve"), SeqCst);
+                let first = op == "reserve" && !self.lost.lock().unwrap().contains(&hold.attempt.0);
+                self.confirmed.fetch_add(u64::from(first), SeqCst);
                 Ok(true)
             }
             "replay" => Ok(false),

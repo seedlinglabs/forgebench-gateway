@@ -304,9 +304,11 @@ impl Shared {
             Err(StoreError::Exceeded) => {
                 Err(GatewayError::limit("insufficient_quota", "Gateway budget exceeded"))
             }
-            // The hold may exist. It stays pending, because nothing here can prove otherwise.
+            // The hold may exist, now or later. This request is refused, so it can't have cost
+            // anything. The exact store, because an allowance never holds what it doesn't know.
             Err(_) => {
                 uncertain(&self.log, &hold);
+                late::release(&self.tasks, &self.log, budget.store.clone(), hold);
                 Err(budget_unavailable())
             }
         }

@@ -176,7 +176,10 @@ async fn run(seed: u64, start: i64, reply_lost: bool) -> Vec<serde_json::Value> 
             let scope = format!(":client:c{client}");
             let mine = |ledger: &Model| -> Vec<(String, Option<u128>)> {
                 let tables = ledger.tables.lock().unwrap();
+                let lost = ledger.lost.lock().unwrap();
                 let own = tables.attempts.iter().filter(|(_, e)| e.scopes[0].0.ends_with(&scope));
+                // Of a lost reservation nobody can say when it gets its row.
+                let own = own.filter(|(id, _)| !lost.contains(*id));
                 own.map(|(id, e)| (id.clone(), e.actual)).collect()
             };
             let mut rows = 0;
@@ -225,9 +228,7 @@ async fn run(seed: u64, start: i64, reply_lost: bool) -> Vec<serde_json::Value> 
                 if now.len() > rows {
                     // Calls of one client follow each other, so the new row belongs to this one.
                     let (id, actual) = now.last().unwrap().clone();
-                    // Without a head, the reservation's reply was lost and nothing was sent.
-                    let sent = status != Some(503);
-                    truths.lock().unwrap().insert(id, if sent { plan.truth() } else { None });
+                    truths.lock().unwrap().insert(id, plan.truth());
                     if calm {
                         assert_eq!(actual, plan.truth(), "{plan:?}");
                     } else {
@@ -245,12 +246,16 @@ async fn run(seed: u64, start: i64, reply_lost: bool) -> Vec<serde_json::Value> 
         client.await.unwrap();
     }
     trouble.await.unwrap();
+    // A lost reservation that finds no room any more, or whose month is over, is given up in the end.
+    tokio::time::sleep(Duration::from_secs(660)).await;
     support::settled(&attempts, &provider, None).await;
 
-    // However long the store was away, every known spend has reached the ledger.
+    // However long the store was away, every known spend has reached the ledger, and a lost
+    // reservation holds nothing.
     let truths = truths.lock().unwrap();
     for (id, entry) in &ledger.tables.lock().unwrap().attempts {
-        assert_eq!(entry.actual, truths[id], "{id}");
+        let lost = ledger.lost.lock().unwrap().contains(id);
+        assert_eq!(entry.actual, if lost { Some(0) } else { truths[id] }, "{id}");
     }
 
     // Nothing was sent without a hold that the store had confirmed.

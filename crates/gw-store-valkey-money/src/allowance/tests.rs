@@ -1047,7 +1047,8 @@ fn usage_arriving_during_an_ambiguous_split() {
 
 #[test]
 fn an_ambiguous_allowance_is_released_and_never_used() {
-    for commits in [false, true] {
+    // The reservation arrives at once, after three seconds, when the release is long over, or never.
+    for arrives in [Some(0.0), Some(3.0), None] {
         scenario(NOON, MILLION, async |s| {
             let done = Arc::new(AtomicBool::new(false));
             let other = budget(&Link::new(&s.world, 7, None, 0.0, false), 0, s.world.limits, &s.clock);
@@ -1057,8 +1058,15 @@ fn an_ambiguous_allowance_is_released_and_never_used() {
                     if op != "reserve" || !id.contains(TAG) || done.swap(true, SeqCst) {
                         return Ok(());
                     }
-                    if commits {
+                    let Some(after) = arrives else { return Err(Lost) };
+                    let late = async move {
+                        pause(after).await;
                         other.reserve(&Attempt { id, estimate: 80 }).await.unwrap();
+                    };
+                    if after > 0.0 {
+                        drop(tokio::spawn(late))
+                    } else {
+                        late.await
                     }
                     Err(Lost)
                 })
@@ -1066,7 +1074,8 @@ fn an_ambiguous_allowance_is_released_and_never_used() {
             s.busy().await;
             pause(0.5).await;
             assert!(s.budget.0.lock().current.is_none());
-            assert_eq!(s.allowances(), if commits { vec![(80, Some(0))] } else { vec![] });
+            pause(5.0).await;
+            assert_eq!(s.allowances(), vec![(80, Some(0))], "{arrives:?}");
             assert!(s.logged(Level::Warning).contains("Releasing it if it exists"));
         });
     }

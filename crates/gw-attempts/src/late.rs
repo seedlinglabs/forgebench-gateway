@@ -10,6 +10,9 @@
 //!
 //! Repeating is safe, because stores ignore an identical settlement. Nothing is kept on disk.
 //!
+//! [`release`] is the other half: a reservation whose reply was lost, for a request that was then
+//! refused and never sent.
+//!
 //! Creating a stored response is the exception: its handle becomes active in the settling
 //! transaction. It uses `SqliteBudget::settle_operation` and never comes here.
 
@@ -135,5 +138,67 @@ async fn repeat(tasks: Tasks, store: Arc<dyn BudgetStore>, hold: Hold, settling:
         }
         Ok(()) => {}
         Err(_) => reconcile(&settling.log, &hold, actual, "refused"),
+    }
+}
+
+/// Releases that may wait at once. A longer outage leaves the rest to the operator.
+const RELEASES: usize = 10_000;
+/// How long a release is tried, and the longest wait between two tries. Ten thousand of them then
+/// ask 330 times a second at most.
+const RELEASE: (Duration, Duration) = (Duration::from_secs(600), Duration::from_secs(30));
+
+/// Give back a hold that may exist, for a request that was refused and never sent. Without this it
+/// would block the customer's budget until somebody reconciles it.
+///
+/// The reservation can still be on its way: a store that was stopped reads what its closed
+/// connections had sent once it goes on. So "missing" is no end. The same reservation is made again, by
+/// the same rules and under the same limits, and then settled at zero. After that the ledger knows
+/// the attempt, and answers every later copy with "replay" without holding anything. An attempt ID
+/// is random and used for one request, so nobody else's hold can be meant. Every step can be
+/// repeated if its reply is lost.
+///
+/// The caller has already logged the attempt. If this ends without success, that line stands.
+pub(crate) fn release(tasks: &Tasks, log: &Log, store: Arc<dyn BudgetStore>, hold: Hold) {
+    let Some(place) = tasks.release_place(RELEASES) else { return };
+    let (own, log) = (tasks.clone(), log.clone());
+    tasks.spawn_settlement(async move {
+        let _place = place;
+        let work = tokio::time::timeout(RELEASE.0, give_back(&own, &*store, &hold));
+        let given = tokio::select! {
+            biased;
+            given = work => given.unwrap_or(false),
+            () = own.ended() => false,
+        };
+        if given {
+            log(&format!("Budget reservation {} was released", hold.attempt.0));
+        }
+    });
+}
+
+/// False if the ledger contradicts the hold. Then only a person can tell.
+async fn give_back(tasks: &Tasks, store: &dyn BudgetStore, hold: &Hold) -> bool {
+    let mut wait = RETRY.0;
+    loop {
+        {
+            let _turn = tasks.release_turn().await;
+            match store.try_settle(hold, Units::ZERO).await {
+                Ok(()) => return true,
+                Err(SettleFailure::Refused(StoreError::Missing)) => match store.reserve(hold).await
+                {
+                    // It is there now, from this call or from the first one.
+                    Ok(_) if store.try_settle(hold, Units::ZERO).await.is_ok() => return true,
+                    // It holds nothing now, and there is no time to wait for a latecomer.
+                    Err(StoreError::Exceeded) if tasks.stopping() => return false,
+                    // No room for it now. The first one would be refused too, but not later.
+                    Ok(_) | Err(StoreError::Exceeded | StoreError::Unavailable) => {}
+                    Err(_) => return false,
+                },
+                Err(SettleFailure::Refused(_)) => return false,
+                Err(SettleFailure::Retry) => {}
+            }
+        }
+        sleep(RETRY.0).await;
+        let _ = timeout(wait, tasks.stopped()).await;
+        wait = RELEASE.1.min(wait * 2);
     }
 }

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::time::Duration;
 use tokio::runtime::Handle;
-use tokio::sync::{oneshot, watch};
+use tokio::sync::{Semaphore, SemaphorePermit, oneshot, watch};
 
 /// Receives one line per event that an operator may have to act on. The lines hold attempt IDs
 /// and amounts, never prompts, names of clients or credentials.
@@ -27,6 +27,20 @@ struct Inner {
     changed: watch::Sender<()>,
     stop: watch::Sender<Stop>,
     runtime: Option<Handle>,
+    /// Releases that wait, and the turns they take, so that a store that recovers isn't flooded.
+    releasing: AtomicUsize,
+    turns: Semaphore,
+}
+
+/// How many releases may ask the store at once.
+const TURNS: usize = 64;
+
+/// A place among the waiting releases, until it is dropped.
+pub(crate) struct Place(Tasks);
+impl Drop for Place {
+    fn drop(&mut self) {
+        self.0.0.releasing.fetch_sub(1, SeqCst);
+    }
 }
 
 /// Counts the tasks of one gateway, so that a shutdown can wait for them.
@@ -50,6 +64,8 @@ impl Tasks {
             changed: watch::channel(()).0,
             stop: watch::channel(Stop::No).0,
             runtime: Handle::try_current().ok(),
+            releasing: AtomicUsize::new(0),
+            turns: Semaphore::new(TURNS),
         }))
     }
 
@@ -110,6 +126,18 @@ impl Tasks {
             let _settling = settling;
             work.await;
         });
+    }
+
+    /// `None` if `most` releases wait already.
+    pub fn release_place(&self, most: usize) -> Option<Place> {
+        let more = |n| (n < most).then_some(n + 1);
+        self.0.releasing.fetch_update(SeqCst, SeqCst, more).ok()?;
+        Some(Place(self.clone()))
+    }
+
+    /// One turn to ask the store.
+    pub async fn release_turn(&self) -> Option<SemaphorePermit<'_>> {
+        self.0.turns.acquire().await.ok()
     }
 
     async fn reached(&self, stage: Stop) {

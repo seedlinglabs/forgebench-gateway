@@ -269,6 +269,37 @@ pub fn run(config: Config, options: &Options, extras: Extras) -> Result<(), Stri
     done
 }
 
+/// How long Python may take to answer its own readiness route.
+const PROBE: Duration = Duration::from_secs(5);
+
+/// Whether Python is there and its event loop answers.
+async fn python_answers(socket: &std::path::Path, limit: Duration) -> bool {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let ask = async {
+        let mut python = tokio::net::UnixStream::connect(socket).await?;
+        let head = b"GET /health/readiness HTTP/1.1\r\nhost: gateway\r\nconnection: close\r\n\r\n";
+        python.write_all(head).await?;
+        let mut line = [0; 12];
+        python.read_exact(&mut line).await?;
+        std::io::Result::Ok(line.ends_with(b" 200"))
+    };
+    matches!(tokio::time::timeout(limit, ask).await, Ok(Ok(true)))
+}
+
+/// A load balancer must not send anyone here before both halves can answer. If Python serves every
+/// request, that holds for `always`: without it, each of them would be a quick 503, and quick
+/// refusals attract more traffic.
+async fn follow_python(socket: PathBuf, always: bool, limit: Duration, set: impl Fn(bool)) {
+    loop {
+        let up = python_answers(&socket, limit).await;
+        set(up);
+        if up && !always {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(if up { 1000 } else { 50 })).await;
+    }
+}
+
 async fn serve(config: Config, options: &Options, extras: Extras) -> Result<(), String> {
     let log = extras.log.clone();
     for line in &config.notices {
@@ -334,12 +365,8 @@ async fn serve(config: Config, options: &Options, extras: Extras) -> Result<(), 
     });
     let feed = feed.transpose()?;
     if let Some(socket) = options.python.clone() {
-        tokio::spawn(async move {
-            while tokio::net::UnixStream::connect(&socket).await.is_err() {
-                tokio::time::sleep(Duration::from_millis(50)).await;
-            }
-            waits.python();
-        });
+        let always = app.needs_python();
+        tokio::spawn(follow_python(socket, always, PROBE, move |up| waits.python(up)));
     }
     server.serve(Arc::new(app.clone()), stop).await;
     // The server has waited for its requests already. What is left are settlements.
@@ -379,6 +406,10 @@ fn survive_hangups(log: &gw_attempts::Log) -> std::io::Result<()> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::UnixListener;
+    use tokio::sync::watch;
+    use tokio::time::timeout;
 
     fn parse(line: &str) -> Result<Options, String> {
         Options::parse(line.split_whitespace().map(str::to_owned))
@@ -427,5 +458,47 @@ mod tests {
             let error = parse(bad).unwrap_err();
             assert!(!error.contains("sk-secret"), "{bad}: {error}");
         }
+    }
+
+    /// Python that answers each connection, or accepts it and hangs.
+    fn python(socket: &std::path::Path, hangs: bool) -> tokio::task::JoinHandle<()> {
+        let _ = std::fs::remove_file(socket);
+        let listener = UnixListener::bind(socket).unwrap();
+        tokio::spawn(async move {
+            let mut open = Vec::new();
+            loop {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                if hangs {
+                    open.push(stream);
+                    continue;
+                }
+                let _ = stream.read(&mut [0; 999]).await;
+                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n").await;
+            }
+        })
+    }
+
+    #[tokio::test]
+    async fn readiness_follows_the_python_that_serves_everything() {
+        let socket = std::env::temp_dir().join(format!("gw-follow-{}.sock", std::process::id()));
+        let (set, mut seen) = watch::channel(false);
+        let limit = Duration::from_millis(300);
+        let task = tokio::spawn(follow_python(socket.clone(), true, limit, move |up| {
+            set.send_if_modified(|now| std::mem::replace(now, up) != up);
+        }));
+        for hangs in [false, true, false] {
+            let own = python(&socket, hangs);
+            let long = Duration::from_secs(9);
+            timeout(long, seen.wait_for(|up| *up != hangs)).await.unwrap().unwrap();
+            own.abort();
+            let _ = own.await;
+            timeout(long, seen.wait_for(|up| !*up)).await.unwrap().unwrap();
+        }
+        task.abort();
+        // Beside native routes, Python only has to be there once.
+        let _own = python(&socket, false);
+        let once = follow_python(socket.clone(), false, limit, |_| ());
+        timeout(Duration::from_secs(9), once).await.unwrap();
+        let _ = std::fs::remove_file(socket);
     }
 }

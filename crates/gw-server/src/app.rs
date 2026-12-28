@@ -218,6 +218,11 @@ impl App {
         self.0.owner.counts()
     }
 
+    /// Whether every request goes to Python, so that this process is no use without it.
+    pub(crate) fn needs_python(&self) -> bool {
+        self.0.owner.attached() && self.0.owner.whole().is_some()
+    }
+
     /// Begin the work that no request asks for. Call it once, inside the runtime.
     pub fn start(&self) {
         self.0.objects.start();

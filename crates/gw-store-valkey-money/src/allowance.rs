@@ -39,6 +39,7 @@ const BUSY: u128 = 4; // Fewer requests per LIFE would cost more round trips tha
 const PAUSE: Duration = Duration::from_secs(1);
 const RETRY: (Duration, Duration) = (Duration::from_millis(50), Duration::from_secs(5));
 const PATIENCE: Duration = Duration::from_secs(4); // How long a caller waits for its own hold.
+const LATECOMER: usize = 20; // Tries to mark an unused allowance that has not arrived yet.
 const OPEN: usize = 1000; // Unresolved requests per allowance. Bounds the split script.
 
 struct Allowance {
@@ -543,7 +544,7 @@ impl Pool {
     /// Repeat one settlement or split until it is certain. The scripts ignore replays.
     async fn settle_until_certain(&self, hold: &Attempt, spent: u64, requests: &[Attempt]) -> bool {
         let (mut delay, longest) = RETRY;
-        let mut slow = false;
+        let (mut slow, mut marks) = (false, 0);
         let mut cut = self.unsettled(hold, spent);
         let mut closing = self.closing.subscribe();
         let error = loop {
@@ -558,6 +559,14 @@ impl Pool {
                     return true;
                 }
                 Err(MoneyError::Unavailable) => {}
+                // A reservation without an answer can still arrive. Make it now and end it, so that
+                // the ledger answers the late one with "replay" and holds nothing for it.
+                Err(MoneyError::Missing) if spent == 0 && requests.is_empty() && marks < LATECOMER => {
+                    marks += 1;
+                    if self.exact.reserve(hold).await.is_ok() {
+                        continue;
+                    }
+                }
                 Err(error) => break error,
             }
             if delay == longest && !slow {

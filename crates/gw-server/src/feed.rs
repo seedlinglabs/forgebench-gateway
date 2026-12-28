@@ -45,8 +45,9 @@ impl Waits {
     fn tell(&self) {
         self.ready.set(self.python.load(SeqCst) && self.grants.load(SeqCst));
     }
-    pub fn python(&self) {
-        self.python.store(true, SeqCst);
+    /// Called again and again too, if every request needs Python.
+    pub fn python(&self, up: bool) {
+        self.python.store(up, SeqCst);
         self.tell();
     }
     /// Called again and again, so a crossing with the call above heals by itself.

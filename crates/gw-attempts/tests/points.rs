@@ -591,7 +591,9 @@ async fn native(
         let fresh = |known: &HashSet<String>, all: Vec<Row>| {
             all.into_iter().filter(|row| !known.contains(&row.0)).collect::<Vec<_>>()
         };
-        while attempts.running() > attempts.counts().late as usize {
+        // A release goes on for as long as the store is away.
+        let down = scenario.trouble == Some("reserve-down");
+        while attempts.running() > attempts.counts().late as usize + usize::from(down) {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         let before = fresh(&known, rows.read().await).into_iter().map(row).collect();
@@ -629,6 +631,17 @@ fn compare(all: &[Scenario], python: &[Result_], native: &[Result_]) {
             let waits = scenario.trouble.is_some();
             expected.before = vec![(249, (!waits).then_some(0), None)];
             expected.before[0].0 = expected.rows[0].0;
+            ruled += 1;
+        }
+        // Approved too: nothing was sent, so a reservation whose reply was lost holds nothing in
+        // the end. Python leaves it. One that never arrived is made and ended by the release.
+        if let Some(trouble @ ("reserve-down" | "reserve-lost")) = scenario.trouble {
+            assert_eq!((native.sends, native.rows.len(), native.rows[0].1), (0, 1, Some(0)));
+            assert!(expected.rows.iter().all(|row| row.1.is_none() && row.0 == native.rows[0].0));
+            assert_eq!(expected.rows.len(), usize::from(trouble == "reserve-lost"));
+            (expected.rows, expected.before) = (native.rows.clone(), native.before.clone());
+            let ended = trouble == "reserve-lost";
+            assert_eq!(native.before, if ended { native.rows.clone() } else { Vec::new() });
             ruled += 1;
         }
         let fine = |r: &Result_| r.whole && r.status == Some(200);

@@ -14,15 +14,21 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::watch;
 use tokio::time::timeout;
 
 const MIB: usize = 1 << 20;
 const REPLY: &str = r#"{"id":"c","object":"chat.completion","created":1,"model":"gpt-4o-mini","choices":[{"index":0,"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}"#;
+const EVENT: &str = r#"{"id":"c","object":"chat.completion.chunk","created":1,"model":"gpt-4o-mini","choices":[{"index":0,"delta":{"role":"assistant","content":"hi"},"finish_reason":null}]}"#;
+const LAST: &str = r#"{"id":"c","object":"chat.completion.chunk","created":1,"model":"gpt-4o-mini","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}"#;
+const USAGE: &str = r#"{"id":"c","object":"chat.completion.chunk","created":1,"model":"gpt-4o-mini","choices":[],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}"#;
 
 struct Lab {
     root: PathBuf,
     address: SocketAddr,
-    stop: tokio::sync::watch::Sender<Stop>,
+    /// Lets the provider finish what it holds back.
+    open: watch::Sender<bool>,
+    stop: watch::Sender<Stop>,
 }
 
 impl Drop for Lab {
@@ -31,9 +37,11 @@ impl Drop for Lab {
     }
 }
 
-/// Answers every request once its whole body is there.
-async fn provider(listener: TcpListener) {
+/// Answers every request once its whole body is there. Then it begins a stream at once, but ends it,
+/// and answers a call with `"n":1`, only when `open` says so.
+async fn provider(listener: TcpListener, open: watch::Receiver<bool>) {
     while let Ok((mut stream, _)) = listener.accept().await {
+        let mut open = open.clone();
         tokio::spawn(async move {
             while let Some((head, mut got)) = head(&mut stream).await {
                 let length = head.lines().find_map(|l| l.strip_prefix("content-length: "));
@@ -42,6 +50,19 @@ async fn provider(listener: TcpListener) {
                     if stream.read_buf(&mut got).await.unwrap_or(0) == 0 {
                         return;
                     }
+                }
+                let asks = |text: &[u8]| memchr::memmem::find(&got, text).is_some();
+                if asks(br#""stream":true"#) {
+                    let head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n";
+                    let first = format!("{head}data: {EVENT}\n\ndata: {EVENT}\n\n");
+                    stream.write_all(first.as_bytes()).await.unwrap();
+                    let _ = open.wait_for(|open| *open).await;
+                    let last = format!("data: {LAST}\n\ndata: {USAGE}\n\ndata: [DONE]\n\n");
+                    let _ = stream.write_all(last.as_bytes()).await;
+                    return;
+                }
+                if asks(br#""n":1"#) {
+                    let _ = open.wait_for(|open| *open).await;
                 }
                 let head = "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: ";
                 let reply = format!("{head}{}\r\n\r\n{REPLY}", REPLY.len());
@@ -99,7 +120,8 @@ async fn lab(name: &str) -> Lab {
     let config = gw_policy_config::load(&|name| env.get(name).cloned()).unwrap();
     let upstream = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", upstream.local_addr().unwrap());
-    tokio::spawn(provider(upstream));
+    let (open, opened) = watch::channel(false);
+    tokio::spawn(provider(upstream, opened));
     let client = Client::new(Options::new(Trust::empty())).unwrap();
     let extras = Extras {
         client: Some(Arc::new(Reroute::new(Arc::new(client), &url))),
@@ -110,9 +132,9 @@ async fn lab(name: &str) -> Lab {
     let app = build(config, extras).unwrap();
     let server = Server::bind("127.0.0.1:0".parse().unwrap(), Http::default()).unwrap();
     let address = server.address();
-    let (stop, stopped) = tokio::sync::watch::channel(Stop::No);
+    let (stop, stopped) = watch::channel(Stop::No);
     tokio::spawn(async move { server.serve(Arc::new(app), stopped).await });
-    Lab { root, address, stop }
+    Lab { root, address, open, stop }
 }
 
 fn body(size: usize) -> Vec<u8> {
@@ -141,7 +163,7 @@ impl Lab {
         let count = |sql: &str| db.query_row(sql, [], |row| row.get(0)).unwrap();
         (
             count("SELECT COUNT(DISTINCT attempt) FROM budget_attempts"),
-            count("SELECT COUNT(*) FROM budget_attempts WHERE actual IS NULL"),
+            count("SELECT COUNT(DISTINCT attempt) FROM budget_attempts WHERE actual IS NULL"),
         )
     }
 }
@@ -217,5 +239,57 @@ async fn all_room_comes_back() {
         }
     }
     assert_eq!(lab.holds(), (5, 0));
+    let _ = lab.stop.send(Stop::Now);
+}
+
+/// Many small values take far more memory as a tree than as text, and the tree lives as long as
+/// the call.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_tree_of_a_body_counts_too() {
+    let lab = lab("tree").await;
+    let parts = [r#"{"type":"text","text":"x"}"#; 13_000].join(",");
+    let start = r#"{"model":"m","n":1,"max_tokens":5,"messages":[{"role":"user","content":"#;
+    let many = format!("{start}[{parts}]}}]}}");
+    // A third of a MiB of text, and 39,000 values.
+    assert!(many.len() < MIB / 2);
+    let mut a = lab.sized("a", many.len()).await;
+    a.write_all(many.as_bytes()).await.unwrap();
+    while lab.holds().0 == 0 {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    // With its tree there is no room for 2 MiB more. With its text alone there would be.
+    let head = answer(&mut lab.sized("a", 2 * MIB).await).await;
+    assert!(head.starts_with("http/1.1 429 "), "{head}");
+    lab.open.send_replace(true);
+    assert!(answer(&mut a).await.starts_with("http/1.1 200 "));
+    let _ = lab.stop.send(Stop::Now);
+}
+
+/// A stream can run for many minutes. Its request is no use any more once the provider has it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stream_gives_its_room_back_at_once() {
+    let lab = lab("stream").await;
+    let large = String::from_utf8(body(3 * MIB)).unwrap();
+    let large = large.replacen('{', r#"{"stream":true,"#, 1);
+    let mut a = lab.sized("a", large.len()).await;
+    a.write_all(large.as_bytes()).await.unwrap();
+    assert!(answer(&mut a).await.starts_with("http/1.1 200 "));
+    // The stream is still open. 3 MiB more are over this client's share only if it still counts.
+    let next = body(3 * MIB);
+    let mut b = lab.sized("a", next.len()).await;
+    b.write_all(&next).await.unwrap();
+    let head = answer(&mut b).await;
+    assert!(head.starts_with("http/1.1 200 "), "{head}");
+    assert_eq!(lab.holds(), (2, 1));
+    lab.open.send_replace(true);
+    let mut rest = Vec::new();
+    timeout(Duration::from_secs(10), async {
+        while !rest.ends_with(b"\r\n0\r\n\r\n") {
+            assert_ne!(a.read_buf(&mut rest).await.unwrap(), 0);
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(lab.holds(), (2, 0));
     let _ = lab.stop.send(Stop::Now);
 }
