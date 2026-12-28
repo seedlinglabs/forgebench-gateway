@@ -1,7 +1,13 @@
 """Check the shared script connection against a small in-process RESP server."""
 
 import asyncio
+import os
+import shutil
+import ssl
+import subprocess
+import tempfile
 import unittest
+from unittest.mock import patch
 
 try:
     import hiredis
@@ -10,6 +16,7 @@ except ImportError:
     raise unittest.SkipTest("Install the Valkey extra") from None
 
 from forgebench_gateway.gateway_core.valkey_pipeline import PipelinedScripts
+from forgebench_gateway.gateway_core.valkey_policy import shared_stores
 
 
 class PipelineTest(unittest.IsolatedAsyncioTestCase):
@@ -120,3 +127,34 @@ class PipelineTest(unittest.IsolatedAsyncioTestCase):
     async def test_resp3_is_refused(self):
         with self.assertRaises(ValueError):
             self.scripts(protocol=3)
+
+    @unittest.skipUnless(shutil.which("openssl"), "needs openssl")
+    async def test_tls_checks_the_host_name(self):
+        with tempfile.TemporaryDirectory() as root:
+            cert, key = f"{root}/cert.pem", f"{root}/key.pem"
+            subprocess.run([
+                "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=localhost",
+                "-addext", "subjectAltName=DNS:localhost", "-keyout", key, "-out", cert,
+            ], check=True, capture_output=True)
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.load_cert_chain(cert, key)
+            server = await asyncio.start_server(self.serve, "127.0.0.1", 0, ssl=context)
+            self.addCleanup(server.close)
+            port = server.sockets[0].getsockname()[1]
+            asyncio.get_running_loop().set_exception_handler(lambda *_: None)
+            for pipeline in (False, True):
+                for host, accepted in (("localhost", True), ("127.0.0.1", False)):
+                    with self.subTest(pipeline=pipeline, host=host), patch.dict(os.environ, {"SSL_CERT_FILE": cert}):
+                        stores = shared_stores(
+                            {"valkey_budget_namespace": "n", "valkey_pipeline": pipeline},
+                            environ={"FORGEBENCH_GATEWAY_VALKEY_URL": f"rediss://{host}:{port}"},
+                        )
+                        self.ran.clear()
+                        async with stores["_owned_valkey_client"] as client:
+                            run = client.register_script("")
+                            if accepted:
+                                self.assertEqual(await run(args=[b"x"]), b"x")
+                            else:
+                                with self.assertRaisesRegex(Exception, "IP address mismatch|certificate|connect"):
+                                    await run(args=[b"x"])
+                                self.assertEqual(self.ran, [])

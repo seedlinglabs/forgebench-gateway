@@ -201,6 +201,19 @@ and a shared budget store.
   month before use with `python -m forgebench_gateway.gateway_core.valkey_policy provision --namespace NAME --month YYYY-MM`.
   Use the SQLite spend ledger for stored Responses and managed Files and Batches.
   For busy deployments, see how to [reduce Valkey round trips](budgets.md#reduce-valkey-round-trips).
+  With a `rediss://` URL, the gateway checks both the issuer of the server's
+  certificate and that it names the host in the URL. Otherwise every call that
+  needs Valkey gets a 503. If the URL has an IP address or another name, do one
+  of these before you upgrade from 1.0.0rc4 or earlier:
+  - Use a host name from the certificate in the URL. If it doesn't resolve,
+    add it to your DNS or to `/etc/hosts`.
+  - Issue a certificate whose subject alternative names include the name in the
+    URL, or an `IP` entry for an address. The common name doesn't count.
+
+  Set `SSL_CERT_FILE` for a private authority. The check can't be turned off.
+  To try a name first, run
+  `openssl s_client -connect HOST:PORT -verify_hostname HOST -verify_return_error </dev/null`,
+  or `-verify_ip` for an address, with `-CAfile` for a private authority.
 
 When `team_budgets` is set, every ID in `client_budgets` must appear in
 `client_teams`. Remove obsolete entries or correct mismatched IDs before

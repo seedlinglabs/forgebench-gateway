@@ -50,9 +50,11 @@ def primary(*, budget_only: bool = True, environ: Mapping[str, str] | None = Non
         if (not (unix or tcp) or parsed.query or parsed.fragment
                 or any(ch.isspace() or ord(ch) < 32 for ch in url)):
             raise ValueError
+        # redis-py 5 checks the certificate's issuer but not its host name unless asked.
+        tls = {"ssl_check_hostname": True} if parsed.scheme == "rediss" else {}
         # Wait for a slot before sending. Retrying a command after a timeout could duplicate a write.
         pool = BlockingConnectionPool.from_url(
-            url, max_connections=128, timeout=2, socket_connect_timeout=2, socket_timeout=2,
+            url, max_connections=128, timeout=2, socket_connect_timeout=2, socket_timeout=2, **tls,
         )
         return Redis.from_pool(pool)
     except (ValueError, TypeError, OverflowError):
