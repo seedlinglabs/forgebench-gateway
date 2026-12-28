@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any, Literal
 import anyio
 
 from .. import harness_wire
-from ..gateway_core import budget_evidence, chat_cache
+from ..gateway_core import budget_evidence, chat_cache, strict_holds
 from ..gateway_core.errors import GatewayError
 from ..gateway_core.rate_limit import keep_estimate
 from ..gateway_core.results import (
@@ -64,6 +64,11 @@ def _requested_output_tokens(path: str, body: Mapping[str, Any]) -> int | None:
     return limit * count
 
 
+def _choices(body: Mapping[str, Any]) -> int | None:
+    count = body.get("n", 1)
+    return count if type(count) is int and count > 0 else 1 if count is None else None
+
+
 @dataclass(frozen=True, slots=True)
 class Call:
     path: str
@@ -79,6 +84,9 @@ class Call:
     # Reported usage above these cannot be true. See plausible.
     most_input: int = plausible.MOST_TOKENS
     most_output: int = plausible.MOST_TOKENS
+    # For strict budgets. No fewer than the billed input tokens, apart from images.
+    input_ceiling: int | None = None
+    choices: int | None = 1  # None if the request asks for no valid number of them.
 
     @classmethod
     def from_request(
@@ -122,8 +130,10 @@ class Call:
             # Chat already includes image_url and file parts. Messages exposes text only.
             sizes = claude_media_sizes(sizes, extra, None if path == CHAT else upstream.get("messages"))
         prompt, completion, bound = sizes
-        if path == PATH_RESPONSES and has_hosted_tools(upstream):
-            bound = replace(bound, unbounded=True)  # Its results are input that nobody can foresee.
+        if strict_holds.beyond_tokens(upstream, messages=path == PATH_MESSAGES) or (
+            path == PATH_RESPONSES and has_hosted_tools(upstream)
+        ):
+            bound = replace(bound, unbounded=True)
         limit = upstream.get(
             "max_completion_tokens",
             upstream.get("max_tokens", upstream.get("max_output_tokens")),
@@ -141,6 +151,10 @@ class Call:
             limit if type(limit) is int and limit > 0 else None,
             requested,
             *plausible.ceilings(BODY_LENGTH.get(), requested, upstream),
+            input_ceiling=strict_holds.input_ceiling(
+                BODY_LENGTH.get(), upstream, images=bound.images > 0, tools=strict_holds.adds_instructions(upstream),
+            ),
+            choices=_choices(upstream),
         )
 
 

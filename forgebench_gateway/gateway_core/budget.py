@@ -8,7 +8,7 @@ import logging
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from threading import Lock
 from typing import Protocol, TypeVar
 
@@ -31,6 +31,8 @@ def _amount(value: int) -> None:
 class Hold:
     attempt: str
     estimate: int
+    # The estimate is a ceiling. A higher charge can't be true, so it waits for the operator.
+    strict: bool = field(default=False, compare=False)
 
     def __post_init__(self) -> None:
         if type(self.attempt) is not str or not self.attempt.strip():
@@ -205,7 +207,9 @@ def budget_admit(
             if receipt is not None:
                 receipt.finishes += 1
             actual = measure(call, outcome)
-            if getattr(outcome, "implausible", False) or actual is not None and actual > _MOST:
+            if getattr(outcome, "implausible", False) or actual is not None and (
+                actual > _MOST or hold.strict and actual > hold.estimate
+            ):
                 actual = None
                 logger.warning(
                     "Budget hold %s stays pending. The provider reported more usage than the request allows: %s",

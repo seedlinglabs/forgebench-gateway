@@ -14,6 +14,7 @@ from collections.abc import Callable, Mapping
 from functools import lru_cache
 from typing import Any
 
+from ..gateway_core import strict_holds
 from ..gateway_core.results import PATH_MESSAGES
 from ..prompt_sizing import PromptBound, completion_size
 from ..request_limits import BODY_LENGTH
@@ -163,6 +164,7 @@ class RequestEngine:
             path, alias, family, model, bool(stream), prompt, completion_size(prompt, limits),
             PromptBound(text, cache_writes=bool(cache), extra_text_tokens=extra),
             max_completion or max_tokens or None, requested, *plausible.ceilings(BODY_LENGTH.get(), requested),
+            input_ceiling=strict_holds.input_ceiling(len(raw), None, images=False, tools=True), choices=n or 1,
         )
         kept = {"model": alias, "stream": bool(stream) if seen & _SEEN_STREAM else _ABSENT}
         if not seen & _SEEN_OPTIONS:

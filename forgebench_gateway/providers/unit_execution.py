@@ -29,6 +29,7 @@ from ..gateway_core.errors import GatewayError
 from ..gateway_core.rate_limit import keep_estimate
 from ..gateway_core.results import PassthroughResult, UsageUnit
 from ..gateway_core.tokens import estimate_tokens
+from ..request_limits import BODY_LENGTH
 from .plausible import MOST_TOKENS, embedding_ceiling
 
 
@@ -42,6 +43,7 @@ class UnitCall:
     estimated_quantity: Decimal
     # Rerank pricing depends on documents even when token usage is absent.
     n_documents: int | None = None
+    input_ceiling: int | None = None  # No fewer than the input tokens, for strict budgets.
 
 
 @dataclass(frozen=True, slots=True)
@@ -167,7 +169,7 @@ def _request(family: str, path: str, body: dict, model: str) -> UnitCall:
     alias = body.get("model")
     if not quantity or quantity <= 0 or not isinstance(alias, str) or not alias:
         raise GatewayError(400, "Cannot determine reservation units")
-    return UnitCall(path, alias, family, model, unit, Decimal(quantity), documents)
+    return UnitCall(path, alias, family, model, unit, Decimal(quantity), documents, input_ceiling=BODY_LENGTH.get())
 
 
 def _outcome(

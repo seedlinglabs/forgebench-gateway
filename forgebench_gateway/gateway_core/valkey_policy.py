@@ -149,7 +149,7 @@ class _ClientBudgets(Mapping):
 
 def configure(
     connection, namespace, clients, teams, membership, text_prices, embedding_prices, visible, *, speech_prices=None,
-    stream_request_ids=False, allowances=False,
+    stream_request_ids=False, allowances=False, strict_embeddings=frozenset(),
 ):
     """Use a single atomic reserve across applicable client and team scopes."""
     stores = {}
@@ -182,22 +182,26 @@ def configure(
 
     admit, units = priced_hooks(
         _ClientBudgets(stores, stream_request_ids=stream_request_ids),
-        text_prices, embedding_prices, _attempt_id, speech_prices=speech_prices,
+        text_prices, embedding_prices, _attempt_id, speech_prices=speech_prices, strict_embeddings=strict_embeddings,
     )
     kwargs = dict(client_admit=admit, client_unit_admit=units)
     if allowances:
-        kwargs.update(_buffered_allowances(connection, stores, kwargs, text_prices, embedding_prices))
+        kwargs.update(_buffered_allowances(
+            connection, stores, kwargs, text_prices, embedding_prices, strict_embeddings,
+        ))
     if readers:
         kwargs["self_usage"] = read
     return kwargs
 
 
-def _buffered_allowances(connection, stores, exact, text_prices, embedding_prices):
+def _buffered_allowances(connection, stores, exact, text_prices, embedding_prices, strict_embeddings):
     """Admit buffered text and embeddings from in-memory allowances."""
     from .valkey_allowance import AllowanceBudget, OwnedClient
 
     local = {client: AllowanceBudget(store) for client, store in stores.items()}
-    text, units = priced_hooks(_ClientBudgets(local), text_prices, embedding_prices, _attempt_id)
+    text, units = priced_hooks(
+        _ClientBudgets(local), text_prices, embedding_prices, _attempt_id, strict_embeddings=strict_embeddings,
+    )
     exact_text, exact_units = exact["client_admit"], exact["client_unit_admit"]
 
     async def admit(client, call):

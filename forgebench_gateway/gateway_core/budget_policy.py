@@ -183,9 +183,13 @@ def budget_hooks(
     *,
     ledger_id: str | None = None,
     speech_prices: Mapping[tuple[str, str], int] | None = None,
+    strict_embeddings: frozenset[tuple[str, str]] = frozenset(),
 ):
     stores = _ClientBudgets(path, client_limits, team_limits, membership, ledger_id)
-    return priced_hooks(stores, text_prices, embedding_prices, _attempt_id, speech_prices=speech_prices)
+    return priced_hooks(
+        stores, text_prices, embedding_prices, _attempt_id, speech_prices=speech_prices,
+        strict_embeddings=strict_embeddings,
+    )
 
 
 def _speech_admission(stores, rates, attempt_id):
@@ -222,7 +226,9 @@ def _speech_admission(stores, rates, attempt_id):
     return scoped_budget_admit(stores, quote, measure)
 
 
-def priced_hooks(stores, text_prices, embedding_prices, attempt_id, *, speech_prices=None):
+def priced_hooks(
+    stores, text_prices, embedding_prices, attempt_id, *, speech_prices=None, strict_embeddings=frozenset(),
+):
     """Use identical model rates, refusals and measured costs for both policy stores."""
     admit_text = scoped_text_budget_admit(stores, text_prices, attempt_id)
     admit_speech = _speech_admission(stores, speech_prices, attempt_id)
@@ -241,7 +247,8 @@ def priced_hooks(stores, text_prices, embedding_prices, attempt_id, *, speech_pr
             price = embeddings.get((call.provider, call.upstream_model))
             prices = {} if price is None else {(client, call.provider, call.upstream_model): price}
             # Use one client's exact price without copying the model catalog per client.
-            return await scoped_embeddings_budget_admit(stores, prices, attempt_id)(client, call)
+            strict = (call.provider, call.upstream_model) in strict_embeddings
+            return await scoped_embeddings_budget_admit(stores, prices, attempt_id, strict=strict)(client, call)
         except (OSError, sqlite3.Error, ValueError, KeyError):
             raise GatewayError(503, "Gateway budget unavailable") from None
 

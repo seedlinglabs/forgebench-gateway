@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
+from math import ceil
 from typing import TYPE_CHECKING
 
 from .budget import BudgetStore, Hold, _amount, budget_admit
@@ -21,7 +22,14 @@ from .results import PATH_MESSAGES, PATH_RESPONSES, PATH_RESPONSES_COMPACT
 if TYPE_CHECKING:
     from ..providers.execution import Call, Finish, Outcome
 
-NOT_ONLY_TOKENS = "A budget covers text tokens only. Remove web search, images, audio and files from the request"
+NOT_ONLY_TOKENS = (
+    "A budget covers tokens at the model's normal price only. Remove web search and other tools that the provider "
+    "runs, faster service tiers, images, audio and files from the request"
+)
+NO_LIMIT = "Provide one positive output limit and a valid choice count"
+NO_LONGEST = (
+    "Set an output limit in the request, or ask the operator to set max_output_tokens in this model's price"
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -286,15 +294,21 @@ def _text_admit(
                 raise GatewayError(400, NOT_ONLY_TOKENS)
             reserve_max = isinstance(rate, TextRates) and rate.reserve_max_output
             completion = call.requested_output_tokens if reserve_max else call.estimated_completion_tokens
-            if completion is None and reserve_max and call.path == PATH_RESPONSES:
-                completion = rate.max_output_tokens
+            prompt = call.estimated_prompt_tokens
+            if reserve_max:
+                if completion is None and call.choices is not None and rate.max_output_tokens is not None:
+                    completion = rate.max_output_tokens * call.choices
+                if completion is None:
+                    raise GatewayError(400, NO_LIMIT if call.choices is None else NO_LONGEST)
+                ceiling = bound.text if call.input_ceiling is None else call.input_ceiling
+                prompt = max(prompt, ceil(ceiling))
             if completion is None:
-                raise GatewayError(400, "Provide one positive output limit and a valid choice count")
-            estimate = rate.cost(call.estimated_prompt_tokens, completion)
+                raise GatewayError(400, NO_LIMIT)
+            estimate = rate.cost(prompt, completion)
             # Keep maximum-output holds representable across both policy stores.
             if reserve_max and estimate > 2**53 - 1:
                 raise LimitExceeded("Gateway budget exceeded", code="insufficient_quota")
-            return Hold(attempt_id(call), estimate)
+            return Hold(attempt_id(call), estimate, strict=reserve_max)
 
         def measure(call: Call, outcome: Outcome) -> int | None:
             if outcome.unsent or outcome.turned_away:

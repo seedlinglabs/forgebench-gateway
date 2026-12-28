@@ -41,6 +41,8 @@ def scoped_embeddings_budget_admit(
     stores: Mapping[str, BudgetStore],
     rates: Mapping[tuple[str, str, str], int],
     attempt_id: Callable[[UnitCall], str],
+    *,
+    strict: bool = False,
 ) -> Callable[[str, UnitCall], Awaitable[UnitFinish]]:
     """Pass as client_unit_admit with a separate store per client and period.
 
@@ -75,7 +77,11 @@ def scoped_embeddings_budget_admit(
             raise GatewayError(503, "Embeddings pricing unavailable")
 
         def quote(request: UnitCall) -> Hold:
-            return Hold(attempt_id(request), int(estimate) * rate)
+            tokens = int(estimate)
+            if strict:
+                # The body's length covers its text, whose tokens can't be more than its bytes.
+                tokens = max(tokens, request.input_ceiling or 0)
+            return Hold(attempt_id(request), tokens * rate, strict=strict)
 
         def measure(request: UnitCall, outcome: UnitOutcome) -> int | None:
             if outcome.unsent or outcome.turned_away:

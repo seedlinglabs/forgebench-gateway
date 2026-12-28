@@ -58,7 +58,8 @@ class ManagedBatches:
     """A policy-bound capability. Never accept arbitrary request-selected credentials."""
 
     def __init__(self, entries, *, path, ledger_id, clients, teams, membership, prices,
-                 embedding_prices, registry, admit, team_grants, environ: Mapping[str, str] | None = None):
+                 embedding_prices, registry, admit, team_grants, environ: Mapping[str, str] | None = None,
+                 strict_embeddings=frozenset()):
         if (not isinstance(entries, dict) or not 1 <= len(entries) <= 256
                 or not isinstance(registry, SQLiteClientKeys)
                 or any(not isinstance(alias, str) or not alias.strip() or kind not in ("chat", "embeddings")
@@ -78,6 +79,8 @@ class ManagedBatches:
         self._entries = dict(entries)
         self._prices = dict(prices)
         self._embedding_prices = dict(embedding_prices)
+        self._strict_embeddings = strict_embeddings
+        self.strict: frozenset[str] = frozenset()  # Aliases whose holds are ceilings.
         limits = BatchLimits.from_env(environ)
         interval = environ.get("FORGEBENCH_BATCH_POLL_SECONDS", "60")
         if not re.fullmatch(r"0|[1-9][0-9]{0,3}", interval) or (interval != "0" and not 10 <= int(interval) <= 3600):
@@ -103,6 +106,8 @@ class ManagedBatches:
             else:
                 rates = BatchRates(self._embedding_prices.get(key, 0), 0)
             routes[alias] = Route(alias, target, codec.CHAT if chat else codec.EMBED, rates)
+            if price.reserve_max_output if chat else key in self._strict_embeddings:
+                self.strict |= {alias}
         return Serving(self, routes, allowed, window)
 
 
@@ -251,7 +256,7 @@ class Serving:
             return await hook(access.client_id, call)
 
     def prepare(self, data, expected=None, *, private_rows=False):
-        return codec.prepare(data, self.models, expected=expected, limits=self.config.limits,
+        return codec.prepare(data, self.models, expected=expected, limits=self.config.limits, strict=self.config.strict,
                              embedding_models=self.embeddings, bind_vectors=True, private_rows=private_rows)
 
     async def _upload(self, request, access, owner):

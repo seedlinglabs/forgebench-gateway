@@ -17,6 +17,7 @@ from io import BytesIO
 from ..gateway_core.errors import GatewayError
 from ..gateway_core.tokens import estimate_tokens
 from ..prompt_sizing import usage_from_messages
+from ..gateway_core.strict_holds import input_ceiling
 from . import batch_input
 from .plausible import MOST_TOKENS
 from .request_json import strict_json
@@ -35,13 +36,14 @@ def _require(ok: bool, status: int = 400) -> None:
         raise GatewayError(status, "Invalid native batch input" if status == 400 else "Invalid batch evidence")
 
 
-def _tokens(body: dict, endpoint: str) -> tuple[int, int]:
+def _tokens(body: dict, endpoint: str, *, strict: bool = False) -> tuple[int, int]:
+    """The input and the longest reply. ``strict`` never counts less input than the provider bills."""
     if endpoint == EMBED:
         # Exactly one input vector per line. No caller-controlled user attribution.
         _require(not body.keys() - {"input", "model", "encoding_format", "dimensions"})
         value = body["input"]
         _require(isinstance(value, str) and bool(value.strip()) and len(value.encode()) <= 8192)
-        return max(1, estimate_tokens(value)), 0
+        return len(value.encode()) if strict else max(1, estimate_tokens(value)), 0
     _require(not body.keys() - {"model", "messages", "max_tokens", "max_completion_tokens", "stream"})
     _require(len(body.keys() & {"max_tokens", "max_completion_tokens"}) == 1)
     cap = body.get("max_completion_tokens", body.get("max_tokens"))
@@ -49,6 +51,8 @@ def _tokens(body: dict, endpoint: str) -> tuple[int, int]:
     for message in body["messages"]:
         _require(message.keys() == {"role", "content"} and message["role"] in ("user", "system", "assistant")
                  and isinstance(message["content"], str))
+    if strict:
+        return input_ceiling(None, body, images=False, tools=False), cap
     return usage_from_messages(body["messages"]), cap
 
 
@@ -62,12 +66,14 @@ def prepare(
     bind_vectors: bool = False,
     private_rows: bool = False,
     price: Callable[[str, str, int, int], Decimal] | None = None,
+    strict: Collection[str] = (),
 ) -> tuple[bytes, dict, dict]:
     """Return provider bytes, a public summary and a private binding.
 
     Supply embedding aliases to restrict each model to its endpoint. When
     provided, price(alias, endpoint, prompt, cap) runs per line on both
-    upload and readback. Unpriced summaries omit cost_usd.
+    upload and readback. Unpriced summaries omit cost_usd. Aliases in strict
+    count input so that it can never be too low.
     """
     private_ids = {} if private_rows and expected is None else None
     if expected is None:
@@ -94,7 +100,7 @@ def prepare(
             _require((model in embedding_models) == (endpoint == EMBED))
         _require(len(row["custom_id"]) <= 128)
         ids.append(digest(row["custom_id"].encode()))
-        p, c = _tokens(body, endpoint)
+        p, c = _tokens(body, endpoint, strict=model in strict)
         if endpoint == EMBED and bind_vectors and ("dimensions" in body or "encoding_format" in body):
             width = 1536 if models[model] == "text-embedding-3-small" else 3072
             _require(body.get("dimensions", width) <= width)

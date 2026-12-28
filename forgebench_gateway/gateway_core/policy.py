@@ -93,6 +93,7 @@ Team balances are private and team limits can still prevent admission.
 """
 
 import json
+import logging
 import os
 import re
 import sqlite3
@@ -111,6 +112,7 @@ from .errors import ConfigurationError
 from .rate_limit import MinuteLimiter
 from .sqlite_client_keys import SQLiteClientKeys
 from .sqlite_idempotency import SQLiteIdempotencyStore
+from .strict_holds import longest_reply
 from .text_pricing import TextRates
 
 _REQUIRED = {"version"}
@@ -296,13 +298,17 @@ def _budget_limits(data: dict, field: str) -> dict[str, dict[str, int]]:
     return limits
 
 
+logger = logging.getLogger(__name__)
+
+
 class _UnitPrices(NamedTuple):
     embeddings: dict[tuple[str, str], int]
     speech: dict[tuple[str, str], int]
+    strict_embeddings: frozenset[tuple[str, str]]
 
 
 def _model_prices(data: dict) -> tuple[dict[tuple[str, str], TextRates], _UnitPrices]:
-    text, embeddings, speech = {}, {}, {}
+    text, embeddings, speech, strict = {}, {}, {}, set()
     prices = _mapping(data, "model_prices")
     if not prices:
         raise ConfigurationError("Expected at least one model price")
@@ -312,9 +318,16 @@ def _model_prices(data: dict) -> tuple[dict[tuple[str, str], TextRates], _UnitPr
         for model, prices_by_type in models.items():
             if (
                 not isinstance(prices_by_type, dict) or not prices_by_type
-                or not prices_by_type.keys() <= {"text", "embeddings_input_per_token", "speech_per_character"}
+                or not prices_by_type.keys() <= {
+                    "text", "embeddings_input_per_token", "speech_per_character", "reserve_max_output",
+                }
+                or prices_by_type.keys() == {"reserve_max_output"}
             ):
                 raise ConfigurationError("Expected text, embeddings or speech prices in model_prices")
+            # Next to the prices it applies to all of them. In a text price it applies to that one.
+            strict_model = prices_by_type.get("reserve_max_output", True)
+            if type(strict_model) is not bool:
+                raise ConfigurationError("Expected a boolean for reserve_max_output")
             if "text" in prices_by_type:
                 rate = prices_by_type["text"]
                 if (
@@ -326,18 +339,37 @@ def _model_prices(data: dict) -> tuple[dict[tuple[str, str], TextRates], _UnitPr
                     )
                 if not all(_nonnegative_integer(rate[key]) for key in ("input_per_token", "output_per_token")):
                     raise ConfigurationError("Use nonnegative whole units per token in the ledger's pricing unit.")
+                rate = {"reserve_max_output": strict_model, "max_output_tokens": None, **rate}
+                if rate["max_output_tokens"] is None:
+                    rate["max_output_tokens"] = longest_reply(provider, model)
                 text[provider, model] = TextRates(**rate)
             if "embeddings_input_per_token" in prices_by_type:
                 rate = prices_by_type["embeddings_input_per_token"]
                 if not _nonnegative_integer(rate):
                     raise ConfigurationError("Expected a nonnegative integer embeddings price")
                 embeddings[provider, model] = rate
+                if strict_model:
+                    strict.add((provider, model))
             if "speech_per_character" in prices_by_type:
                 rate = prices_by_type["speech_per_character"]
                 if provider not in ("openai", "elevenlabs") or not _nonnegative_integer(rate):
                     raise ConfigurationError("Expected a nonnegative integer speech price for OpenAI or ElevenLabs")
                 speech[provider, model] = rate
-    return text, _UnitPrices(embeddings, speech)
+    return text, _UnitPrices(embeddings, speech, frozenset(strict))
+
+
+def _describe_holds(text: Mapping[tuple[str, str], TextRates], units: _UnitPrices) -> str:
+    """One line for the operator: how much each model holds before a call."""
+    named = {"strict": [], "strict, needs a limit in the request": [], "relaxed": []}
+    for key, rate in text.items():
+        mode = "relaxed"
+        if rate.reserve_max_output:
+            mode = "strict" if rate.max_output_tokens else "strict, needs a limit in the request"
+        named[mode].append("/".join(key))
+    for key in units.embeddings.keys() - text.keys():
+        named["strict" if key in units.strict_embeddings else "relaxed"].append("/".join(key))
+    named["strict"] += ["/".join(key) for key in units.speech.keys() - text.keys() - units.embeddings.keys()]
+    return "Budget holds: " + "; ".join(f"{mode}: {', '.join(sorted(names))}" for mode, names in named.items() if names)
 
 
 def load_policy(
@@ -529,6 +561,8 @@ def load_policy(
         kwargs["idempotency_store"] = SQLiteIdempotencyStore(paths["idempotency_db"])
     if budgets:
         text_prices, unit_prices = _model_prices(data)
+        # The default log level hides anything below a warning.
+        logger.warning("%s", _describe_holds(text_prices, unit_prices))
         if response_cost:
             if not text_prices and not unit_prices.embeddings:
                 raise ConfigurationError("response_cost_header requires text or embeddings prices")
@@ -560,7 +594,7 @@ def load_policy(
                 kwargs["_owned_valkey_client"], namespace, clients, team_budgets, members,
                 text_prices, unit_prices.embeddings, selected, speech_prices=unit_prices.speech,
                 stream_request_ids=data.get("valkey_stream_request_ids", False),
-                allowances=data.get("valkey_budget_allowances", False),
+                allowances=data.get("valkey_budget_allowances", False), strict_embeddings=unit_prices.strict_embeddings,
             ))
             return kwargs
 
@@ -573,6 +607,7 @@ def load_policy(
         kwargs["client_admit"], kwargs["client_unit_admit"] = budget_hooks(
             paths["budget_db"], clients, team_budgets, members,
             text_prices, unit_prices.embeddings, ledger_id=ledger_id, speech_prices=unit_prices.speech,
+            strict_embeddings=unit_prices.strict_embeddings,
         )
         if visible:
             kwargs["self_usage"] = self_usage_reader(
@@ -593,7 +628,8 @@ def load_policy(
                 from ..providers.standalone_batches import ManagedBatches
 
                 kwargs["managed_batches"] = ManagedBatches(
-                    data["managed_batches"], embedding_prices=unit_prices.embeddings, **resources,
+                    data["managed_batches"], embedding_prices=unit_prices.embeddings,
+                    strict_embeddings=unit_prices.strict_embeddings, **resources,
                 )
         except sqlite3.Error:
             raise ConfigurationError("Unable to open managed resource tables. Check the budget database.") from None

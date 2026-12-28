@@ -32,6 +32,7 @@ namespaces = false
 
 [tool.setuptools.package-data]
 forgebench_gateway = [
+    "routing/max_output_tokens.json",
     "routing/provider_catalog.json",
     "providers/NOTICE.litellm",
     "providers/gemini/LICENSE.litellm",
