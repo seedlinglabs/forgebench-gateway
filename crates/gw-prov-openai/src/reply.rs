@@ -215,6 +215,21 @@ fn choices(c: &mut Check<'_>, all: &mut Vec<Said>) -> Read<bool> {
     Ok(any)
 }
 
+/// The body with an escape for each surrogate that was encoded in three bytes. `None` if other
+/// bytes are wrong too. The escape is always the same one, so that two never make a pair.
+fn surrogates_escaped(mut body: &[u8]) -> Option<Bytes> {
+    let mut out = Vec::with_capacity(body.len() + 64);
+    while let Err(error) = std::str::from_utf8(body) {
+        let (good, rest) = body.split_at_checked(error.valid_up_to())?;
+        let [0xed, 0xa0..=0xbf, 0x80..=0xbf, rest @ ..] = rest else { return None };
+        out.extend_from_slice(good);
+        out.extend_from_slice(br"\udfff");
+        body = rest;
+    }
+    out.extend_from_slice(body);
+    Some(out.into())
+}
+
 /// Turn a complete 2xx reply into the client's.
 pub(crate) fn buffered(
     body: &Bytes,
@@ -228,7 +243,11 @@ pub(crate) fn buffered(
     };
     let body = body.strip_prefix(b"\xef\xbb\xbf").unwrap_or(body);
     let Ok(text) = simdutf8::basic::from_utf8(body) else {
-        return Err(not_json(utf8_message(body)));
+        // Python decodes half a surrogate pair and only fails to send it on, so its usage counts.
+        return Err(match surrogates_escaped(body).map(|b| buffered(&b, family, alias, key, tools)) {
+            Some(Err(error)) => error,
+            _ => not_json(utf8_message(body)),
+        });
     };
     let mut c = Check::new(text);
     let facts = read(&mut c).map_err(|fault| not_json(fault.message(text)))?.ok_or_else(|| {
@@ -405,6 +424,17 @@ mod tests {
             let usage = format!(r#"{{"prompt_tokens":1,"completion_tokens":2,"zz":{odd}}}"#);
             let error = run(&format!(r#"{{"usage":{usage}}}"#)).unwrap_err();
             assert!(matches!(error.proof, Proof::Final(_)), "{odd}");
+        }
+        // The same as three raw bytes, which are no UTF-8. Any other bad byte proves nothing.
+        let raw = |id: &[u8]| {
+            let usage = br#"","usage":{"prompt_tokens":1,"completion_tokens":2}}"#;
+            let body = [br#"{"id":""#, id, usage].concat();
+            let reply = buffered(&body.into(), Family("openai"), "a", "key", false);
+            reply.unwrap_err()
+        };
+        assert!(matches!(raw(b"a\xed\xa0\x80\xed\xbf\xbf").proof, Proof::Final(_)));
+        for bad in [&b"\xff"[..], b"\xed\xa0\x80\xff", b"\xed\xa0", b"\\\xed\xa0\x80"] {
+            assert_eq!(raw(bad).proof, Proof::Unknown, "{bad:?}");
         }
         let none = r#"{"usage":{"prompt_tokens":1,"completion_tokens":NaN}}"#;
         assert_eq!(run(none).unwrap_err().proof, Proof::Unknown);
