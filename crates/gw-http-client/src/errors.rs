@@ -118,27 +118,23 @@ pub fn provider_error<'a>(
 }
 
 /// Whether a complete error reply says that the provider is too busy and did nothing. Its hold is
-/// released. `body` is complete and decoded.
+/// released. `body` is complete and decoded. The same answers as in Python.
 ///
-/// - 429 and 529 from every provider, with any body.
+/// - 429 and 529 from every provider.
 /// - 503 only with a code that the provider's own documentation gives for this, see
 ///   [`BUSY_CODES`]. Something in between can answer 503 too, after the provider took the request.
-/// - Never with usage in it, or if the body can't be read well enough to rule that out.
+/// - Only a JSON object in which nothing is named "usage", at any depth and whatever its value.
+///   Anything else is cut off, too long or not from the provider's API.
 pub fn too_busy(family: Family, status: u16, body: &[u8]) -> bool {
-    if !matches!(status, 429 | 503 | 529) || body == OMITTED {
+    if !matches!(status, 429 | 503 | 529) {
         return false;
     }
     // Strict: of a repeated member the other one could be the usage.
-    let Ok(json) = JsonText::client(Bytes::copy_from_slice(body)) else {
-        let text = body.to_ascii_lowercase();
-        let names = [&b"usage"[..], b"tokens\""];
-        return status != 503
-            && !names.iter().any(|name| text.windows(name.len()).any(|part| part == *name));
-    };
+    let Ok(json) = JsonText::client(Bytes::copy_from_slice(body)) else { return false };
     let json = json.value();
     let code = json.get("error").and_then(|error| error.get("code")).and_then(Value::as_str);
     let documented = code.is_some_and(|code| BUSY_CODES.contains(&(family.0, code)));
-    !reports_usage(&json) && (status != 503 || documented)
+    json.as_object().is_some() && !names_usage(&json) && (status != 503 || documented)
 }
 
 /// `error.code` of a 503 that means "too busy", by the provider that was called itself. Add one
@@ -148,15 +144,12 @@ const BUSY_CODES: &[(&str, &str)] = &[
     ("openai", "server_is_overloaded"),
 ];
 
-/// Any counter, at any depth. A name with nothing in it reports nothing.
-fn reports_usage(value: &Value) -> bool {
+fn names_usage(value: &Value) -> bool {
     match value {
-        Value::Object(members) => members.iter().any(|(name, value)| {
-            let name = name.to_ascii_lowercase();
-            let counter = name.contains("usage") || name.ends_with("tokens");
-            counter && !value.is_null() || reports_usage(value)
-        }),
-        Value::Array(items) => items.iter().any(reports_usage),
+        Value::Object(members) => members
+            .iter()
+            .any(|(name, value)| name.to_lowercase().contains("usage") || names_usage(value)),
+        Value::Array(items) => items.iter().any(names_usage),
         _ => false,
     }
 }
@@ -411,9 +404,7 @@ mod tests {
                 429,
                 r#"{"error":{"message":"You used 9 tokens, see your usage","code":429}}"#,
             ),
-            ("groq", 429, r#"{"error":{"message":"slow"},"usage":null}"#),
-            ("groq", 429, "slow down"),
-            ("groq", 429, ""),
+            ("groq", 429, "{}"),
             ("anthropic", 529, r#"{"type":"error","error":{"type":"overloaded_error"}}"#),
             ("openai", 503, BUSY),
         ];
@@ -434,10 +425,17 @@ mod tests {
             ("openai", 503, r#"{"code":"server_is_overloaded"}"#),
             ("openai", 503, "server_is_overloaded"),
             ("openai", 503, ""),
+            // Not from the provider's API, or cut off.
+            ("groq", 429, ""),
+            ("groq", 429, "slow down"),
+            ("groq", 429, "<html>429</html>"),
+            ("groq", 529, "[]"),
+            ("groq", 429, "null"),
             // Usage, or a body in which it can't be ruled out.
+            ("groq", 429, r#"{"error":{"message":"slow"},"usage":null}"#),
             ("groq", 429, r#"{"error":{"message":"slow"},"usage":{"input_tokens":3}}"#),
             ("groq", 429, r#"{"error":{"message":"slow","usage":{}}}"#),
-            ("groq", 429, r#"{"error":{"message":"slow","details":[{"total_tokens":3}]}}"#),
+            ("groq", 429, r#"{"error":{"message":"slow","details":[{"token_usage":3}]}}"#),
             (
                 "gemini",
                 429,

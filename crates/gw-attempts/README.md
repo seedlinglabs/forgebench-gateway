@@ -24,7 +24,7 @@ A request runs on its own task until its answer is ready. A client that leaves e
 | --- | --- |
 | Verified usage | Charged |
 | Nothing was sent (connection, own refusal) | Released |
-| Provider too busy: a complete 429 or 529, or OpenAI's own 503 with the code `server_is_overloaded`, without usage | Released, minute tokens given back, request counted, one log line with the provider's request ID, idempotency key free |
+| Provider too busy: a complete 429 or 529, or OpenAI's own 503 with the code `server_is_overloaded`, as a JSON object that names no usage | Released, minute tokens given back, request counted, one log line with the provider's request ID, idempotency key free |
 | Any other provider error | Pending |
 | Buffered reply that broke the reply contract, with usage | Charged |
 | Stream that broke the reply contract, with usage | Pending |

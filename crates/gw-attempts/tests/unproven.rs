@@ -117,8 +117,8 @@ fn cases() -> Vec<Case> {
                 let bodies = [("", plain), ("+usage", used), ("+empty", String::new())];
                 for (kind, body) in bodies {
                     let name = format!("{status}{kind}");
-                    // Too busy, and said so to the end without any usage.
-                    let busy = matches!(status, 429 | 529) && kind != "+usage";
+                    // Too busy, and said so to the end, in JSON and without any usage.
+                    let busy = matches!(status, 429 | 529) && kind.is_empty();
                     let row = if busy { Row::Released } else { Row::Pending };
                     add(&name, status, JSON, vec![body], End::Clean, row);
                 }
