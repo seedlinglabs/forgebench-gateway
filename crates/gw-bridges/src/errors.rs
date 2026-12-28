@@ -39,12 +39,9 @@ pub fn messages_error(error: &GatewayError) -> Rendered {
             }
             shown.code = None;
             shown.kind = ErrorKind::Limit;
+            shown.no_retry |= error.kind == ErrorKind::ReplyRejected;
         }
     }
     // The limit shape is exactly `{"type":"error","error":{"message","type"}}`.
-    let mut rendered = render(&shown, Dialect::Anthropic);
-    if error.kind == ErrorKind::ReplyRejected && !blocked {
-        rendered.headers.push(("x-should-retry", "false".to_owned()));
-    }
-    rendered
+    render(&shown, Dialect::Anthropic)
 }

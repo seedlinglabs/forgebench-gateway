@@ -89,6 +89,7 @@ pub fn compare(
         attempts: seen.attempts.is_some(),
     };
     let applied = rulings.apply(case, compared, &mut found);
+    found.retain(|difference| !crate::advice::is_added(case, difference));
     (found, applied)
 }
 

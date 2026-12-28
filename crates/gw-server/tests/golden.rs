@@ -827,3 +827,61 @@ fn recorded_cases_pass_through_the_whole_gateway() {
     }
     assert!(report.passed());
 }
+
+/// Every operation of every provider, over the whole gateway: a success whose answer can't be
+/// delivered. An SDK that sends again would make the customer pay twice.
+#[test]
+fn no_operation_lets_a_client_pay_twice() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../gw-golden/corpus");
+    let mut cases: BTreeMap<String, Case> = BTreeMap::new();
+    for pattern in ["*/*/buffered/*", "*/*/stream/clean", "*/*/field/*"] {
+        for case in load_all(&root, pattern).unwrap() {
+            let fine = matches!(&case.replies()[..], [Reply::Answer { status: 200, .. }]);
+            let kind = if case.streams() { "stream" } else { "buffered" };
+            // Interactions aren't served here: 503, and nothing is sent.
+            let served = case.operation() != "interactions";
+            if fine && served && case.response.status == 200 {
+                let name = format!("{} {} {kind}", case.family(), case.operation());
+                cases.entry(name).or_insert(case);
+            }
+        }
+    }
+    assert!(cases.len() > 90, "{}", cases.len());
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let state = std::env::temp_dir().join(format!("p14-advice-{}", std::process::id()));
+    let (mut wrong, mut answers) = (Vec::new(), 0);
+    for (name, case) in &cases {
+        let Reply::Answer { headers, .. } = case.replies().remove(0) else { unreachable!() };
+        let answer = |status, advice: Option<&str>, body: &str, end| {
+            let mut headers = headers.clone();
+            headers.extend(advice.map(|a| ("x-should-retry".to_owned(), a.to_owned())));
+            Reply::Answer { status, headers, chunks: vec![body.into()], end }
+        };
+        let json = r#"{"id": "broken"#;
+        let event = "data: {\"id\": \"broken\n\n";
+        let scripts = [
+            ("unreadable", answer(200, None, json, End::Clean), true),
+            ("unreadable event", answer(200, None, event, End::Clean), true),
+            ("lost", answer(200, None, json, End::Cut), true),
+        ];
+        for (what, reply, stop) in scripts {
+            let seen = runtime.block_on(run(case, &[reply], &state));
+            let seen = seen.unwrap_or_else(|e| panic!("{name}, {what}: {e}"));
+            let response = seen.response.unwrap();
+            // A stream that has begun, or audio, which is delivered as it is.
+            if response.status == 200 {
+                continue;
+            }
+            answers += 1;
+            // Compaction never advises another try, as in Python.
+            let stop = stop || case.operation() == "compact";
+            let advice = header(&response.headers, "x-should-retry");
+            if advice != stop.then_some("false") {
+                wrong.push(format!("{name}, {what}: {} with {advice:?}", response.status));
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&state);
+    println!("{answers} errors of {} operations", cases.len());
+    assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+}

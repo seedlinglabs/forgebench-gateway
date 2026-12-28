@@ -37,3 +37,6 @@ openai/chat/hosted/standalone-error-metadata-only-a-reply-lost-after-acceptance-
 # The last event has no blank line. Python prints it compactly, P21 with spaces.
 openai/responses/hosted/provider-responses-stream.1
 openai/responses/hosted/provider-responses-stream.2
+
+# Python sends `x-should-retry: false` twice. The gateway's server merges the two.
+openai/compact/error/cut-body

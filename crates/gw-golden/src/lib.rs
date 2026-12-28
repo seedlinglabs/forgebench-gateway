@@ -19,6 +19,7 @@
 //! # }
 //! ```
 
+mod advice;
 pub mod case;
 pub mod compare;
 pub mod json;

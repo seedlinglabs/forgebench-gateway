@@ -55,6 +55,9 @@ pub struct GatewayError {
     pub proof: Proof,
     /// A plain JSON 429 without usage. The only error a pool may retry.
     pub unmetered_429: bool,
+    /// The client must not send again: it could pay twice. Shown as `x-should-retry: false`, which
+    /// the SDKs of OpenAI and Anthropic obey. [`ErrorKind::ReplyRejected`] always means it.
+    pub no_retry: bool,
 }
 
 impl GatewayError {
@@ -71,6 +74,7 @@ impl GatewayError {
             sent: Sent::No,
             proof: Proof::Unsent,
             unmetered_429: false,
+            no_retry: false,
         }
     }
 
@@ -172,7 +176,7 @@ pub struct Rendered {
 pub fn render(error: &GatewayError, dialect: Dialect) -> Rendered {
     let status = error.http_status();
     let mut headers = Vec::new();
-    if error.kind == ErrorKind::ReplyRejected {
+    if error.no_retry || error.kind == ErrorKind::ReplyRejected {
         headers.push(("x-should-retry", "false".to_owned()));
     }
     if matches!(error.kind, ErrorKind::Limit | ErrorKind::Unavailable | ErrorKind::Provider)

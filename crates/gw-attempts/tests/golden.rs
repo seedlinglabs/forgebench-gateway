@@ -343,7 +343,8 @@ async fn run(case: &Case, replies: &[Reply]) -> Result<Observed, String> {
     });
     let mut headers = got.headers.clone();
     if op == Operation::Compact && got.status >= Some(400) {
-        // Added by the server, in Python even if the reply already has one.
+        // Added by the server, once. Python adds it even if the reply already has one.
+        headers.retain(|(name, _)| name != "x-should-retry");
         headers.push(("x-should-retry".into(), "false".into()));
     }
     let response =

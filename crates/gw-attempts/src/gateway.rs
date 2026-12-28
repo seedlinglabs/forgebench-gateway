@@ -554,7 +554,11 @@ impl Core {
         })
     }
 
-    /// Admit, send and settle. Whatever happens in here, `held` ends exactly once.
+    /// Admit, send and settle.
+    ///
+    /// **The one place for the advice on a paid answer.** Once the provider has answered with
+    /// success it has done the work. Whatever keeps the answer from the client after that, in any
+    /// operation and format, the client must not send again.
     async fn send(
         self: &Arc<Self>,
         job: &Job,
@@ -562,6 +566,25 @@ impl Core {
         sends: &Sends,
         rates: &mut RateHeaders,
         lease: &mut Option<Lease>,
+    ) -> Result<Answer, Failure> {
+        let mut answered = false;
+        let result = self.send_once(job, send, sends, rates, lease, &mut answered).await;
+        result.map_err(|mut failure| {
+            failure.error.no_retry |= answered;
+            failure
+        })
+    }
+
+    /// `answered` is set once a success has arrived. Whatever happens in here, `held` ends
+    /// exactly once.
+    async fn send_once(
+        self: &Arc<Self>,
+        job: &Job,
+        send: Send_<'_>,
+        sends: &Sends,
+        rates: &mut RateHeaders,
+        lease: &mut Option<Lease>,
+        answered: &mut bool,
     ) -> Result<Answer, Failure> {
         let Send_ { translator, target, prepared, timeout, idle, single, shortened } = send;
         let Prepared { out, call, reply: reader } = prepared;
@@ -619,6 +642,7 @@ impl Core {
                 return Err(Failure { error, source: Source::Client, shortened });
             }
         };
+        *answered = true;
         let family = target.family;
         if call.stream {
             // Errors of an open body are fixed texts of the client, so the request isn't kept.
@@ -683,7 +707,8 @@ impl Core {
         let settled = held.finish_counted(reply.outcome, counted).await.map_err(Failure::local)?;
         let shown = match job.shape.buffered(reply.body.clone()) {
             Ok(body) => body,
-            Err(error) => {
+            Err(mut error) => {
+                error.no_retry = true;
                 return Ok(Answer::Page(Page::error(error, &*job.shape, job.dialect, true)));
             }
         };
