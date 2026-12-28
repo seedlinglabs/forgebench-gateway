@@ -94,9 +94,13 @@ pub fn provider_error<'a>(
         .map(|(_, value)| &**value)
         .collect();
     let retry_after = public_retry_after(&hide(&retry_after.join(", ")));
+    // The provider knows better than any SDK when another try is useless or paid twice. Its
+    // `true` is not passed on, because the gateway can know better still.
+    let mut advice = headers.iter().filter(|(name, _)| name == "x-should-retry").peekable();
+    let no_retry = advice.peek().is_some() && advice.all(|(_, value)| value == "false");
     if status < 400 {
         let message = format!("provider answered HTTP {status}: {message}");
-        return GatewayError { retry_after, ..GatewayError::provider(502, message) };
+        return GatewayError { retry_after, no_retry, ..GatewayError::provider(502, message) };
     }
     let field = |name: &str| {
         let value = fields.as_ref()?.get(name)?.as_str()?;
@@ -108,6 +112,7 @@ pub fn provider_error<'a>(
         provider_type: field("type"),
         retry_after,
         unmetered_429: status == 429 && is_plain_rejection(body),
+        no_retry,
         ..GatewayError::provider(status, message)
     }
 }
@@ -379,6 +384,22 @@ mod tests {
         assert!(
             !provider_error(429, &[], br#"{"error":{"message":"x"},"usage":{}}"#, []).unmetered_429
         );
+    }
+
+    #[test]
+    fn only_a_plain_false_is_passed_on() {
+        let advice = |values: &[&str], status| {
+            let header = |v: &&str| ("x-should-retry".to_owned(), (*v).to_owned());
+            let headers: Vec<_> = values.iter().map(header).collect();
+            provider_error(status, &headers, b"{}", []).no_retry
+        };
+        for status in [302, 400, 429, 500, 529] {
+            assert!(advice(&["false"], status) && advice(&["false", "false"], status));
+            for other in [&[][..], &["true"], &["False"], &["false, true"], &["0"], &[""]] {
+                assert!(!advice(other, status), "{other:?}");
+            }
+            assert!(!advice(&["false", "true"], status));
+        }
     }
 
     #[test]

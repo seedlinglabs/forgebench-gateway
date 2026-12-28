@@ -829,7 +829,8 @@ fn recorded_cases_pass_through_the_whole_gateway() {
 }
 
 /// Every operation of every provider, over the whole gateway: a success whose answer can't be
-/// delivered. An SDK that sends again would make the customer pay twice.
+/// delivered, and an error with the provider's own advice. In both cases an SDK that sends again
+/// can make the customer pay twice.
 #[test]
 fn no_operation_lets_a_client_pay_twice() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../gw-golden/corpus");
@@ -859,10 +860,15 @@ fn no_operation_lets_a_client_pay_twice() {
         };
         let json = r#"{"id": "broken"#;
         let event = "data: {\"id\": \"broken\n\n";
+        let error = r#"{"error":{"message":"no"}}"#;
         let scripts = [
             ("unreadable", answer(200, None, json, End::Clean), true),
             ("unreadable event", answer(200, None, event, End::Clean), true),
             ("lost", answer(200, None, json, End::Cut), true),
+            ("advised against", answer(500, Some("false"), error, End::Clean), true),
+            ("refused for good", answer(429, Some("false"), error, End::Clean), true),
+            ("advised for", answer(500, Some("true"), error, End::Clean), false),
+            ("no advice", answer(500, None, error, End::Clean), false),
         ];
         for (what, reply, stop) in scripts {
             let seen = runtime.block_on(run(case, &[reply], &state));

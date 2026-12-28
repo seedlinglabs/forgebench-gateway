@@ -481,7 +481,9 @@ impl Core {
             Err(failure) => failure,
         };
         let left = deadline.saturating_duration_since(Instant::now());
-        if !retry || !failure.error.unmetered_429 || left.is_zero() {
+        // The members of a pool share one provider, so its advice against another try covers them.
+        let refused = !failure.error.unmetered_429 || failure.error.no_retry;
+        if !retry || refused || left.is_zero() {
             self.blame(lease, &failure);
             return Err(failure.error);
         }
