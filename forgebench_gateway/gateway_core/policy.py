@@ -301,14 +301,25 @@ def _budget_limits(data: dict, field: str) -> dict[str, dict[str, int]]:
 logger = logging.getLogger(__name__)
 
 
+_TEXT_OPTIONS = {"reserve_max_output", "max_output_tokens", "web_search_per_call", "max_web_searches"}
+
+
+def _listed_search_price(provider: str, units_per_usd: object) -> int | None:
+    """OpenAI and Anthropic both list $10 for 1,000 searches. Budgets have no currency without this field."""
+    if provider not in ("openai", "anthropic") or type(units_per_usd) is not int or units_per_usd <= 0:
+        return None
+    return -(-units_per_usd // 100)
+
+
 class _UnitPrices(NamedTuple):
     embeddings: dict[tuple[str, str], int]
     speech: dict[tuple[str, str], int]
     strict_embeddings: frozenset[tuple[str, str]]
+    listed_searches: frozenset[tuple[str, str]] = frozenset()
 
 
 def _model_prices(data: dict) -> tuple[dict[tuple[str, str], TextRates], _UnitPrices]:
-    text, embeddings, speech, strict = {}, {}, {}, set()
+    text, embeddings, speech, strict, listed = {}, {}, {}, set(), set()
     prices = _mapping(data, "model_prices")
     if not prices:
         raise ConfigurationError("Expected at least one model price")
@@ -332,16 +343,24 @@ def _model_prices(data: dict) -> tuple[dict[tuple[str, str], TextRates], _UnitPr
                 rate = prices_by_type["text"]
                 if (
                     not isinstance(rate, dict)
-                    or rate.keys() - {"reserve_max_output", "max_output_tokens"} != {"input_per_token", "output_per_token"}
+                    or rate.keys() - _TEXT_OPTIONS != {"input_per_token", "output_per_token"}
                 ):
                     raise ConfigurationError(
-                        "Expected input_per_token, output_per_token and optional reserve_max_output or max_output_tokens"
+                        "Expected input_per_token, output_per_token and optional reserve_max_output, max_output_tokens, "
+                        "web_search_per_call or max_web_searches"
                     )
                 if not all(_nonnegative_integer(rate[key]) for key in ("input_per_token", "output_per_token")):
                     raise ConfigurationError("Use nonnegative whole units per token in the ledger's pricing unit.")
                 rate = {"reserve_max_output": strict_model, "max_output_tokens": None, **rate}
                 if rate["max_output_tokens"] is None:
                     rate["max_output_tokens"] = longest_reply(provider, model)
+                if rate.get("web_search_per_call") is None:
+                    price = _listed_search_price(provider, data.get("cost_estimate_units_per_usd"))
+                    rate["web_search_per_call"] = price
+                    if price is not None:
+                        listed.add((provider, model))
+                elif not _nonnegative_integer(rate["web_search_per_call"]):
+                    raise ConfigurationError("Expected a nonnegative integer for web_search_per_call")
                 text[provider, model] = TextRates(**rate)
             if "embeddings_input_per_token" in prices_by_type:
                 rate = prices_by_type["embeddings_input_per_token"]
@@ -355,11 +374,12 @@ def _model_prices(data: dict) -> tuple[dict[tuple[str, str], TextRates], _UnitPr
                 if provider not in ("openai", "elevenlabs") or not _nonnegative_integer(rate):
                     raise ConfigurationError("Expected a nonnegative integer speech price for OpenAI or ElevenLabs")
                 speech[provider, model] = rate
-    return text, _UnitPrices(embeddings, speech, frozenset(strict))
+    return text, _UnitPrices(embeddings, speech, frozenset(strict), frozenset(listed))
 
 
 def _describe_holds(text: Mapping[tuple[str, str], TextRates], units: _UnitPrices) -> str:
     """One line for the operator: how much each model holds before a call."""
+    listed = units.listed_searches
     named = {"strict": [], "strict, needs a limit in the request": [], "relaxed": []}
     for key, rate in text.items():
         mode = "relaxed"
@@ -369,6 +389,12 @@ def _describe_holds(text: Mapping[tuple[str, str], TextRates], units: _UnitPrice
     for key in units.embeddings.keys() - text.keys():
         named["strict" if key in units.strict_embeddings else "relaxed"].append("/".join(key))
     named["strict"] += ["/".join(key) for key in units.speech.keys() - text.keys() - units.embeddings.keys()]
+    for key, rate in text.items():
+        price = rate.web_search_per_call
+        mode = "web search refused, no price"
+        if price is not None:
+            mode = "web search at the list price of $10 per 1,000" if key in listed else "web search at the policy's price"
+        named.setdefault(mode, []).append("/".join(key) + ("" if price is None else f" ({price} units)"))
     return "Budget holds: " + "; ".join(f"{mode}: {', '.join(sorted(names))}" for mode, names in named.items() if names)
 
 
@@ -563,6 +589,9 @@ def load_policy(
         text_prices, unit_prices = _model_prices(data)
         # The default log level hides anything below a warning.
         logger.warning("%s", _describe_holds(text_prices, unit_prices))
+        kwargs["_web_search_limits"] = {
+            key: rate.max_web_searches for key, rate in text_prices.items() if rate.web_search_per_call is not None
+        }
         if response_cost:
             if not text_prices and not unit_prices.embeddings:
                 raise ConfigurationError("response_cost_header requires text or embeddings prices")

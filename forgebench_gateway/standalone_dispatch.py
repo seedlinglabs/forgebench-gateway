@@ -7,7 +7,7 @@ standalone_response the client's reply.
 """
 
 import os
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from functools import partial
 
@@ -29,7 +29,7 @@ from .gateway_core.text_pricing import NO_PRICE
 from .gateway_core.tool_permissions import ToolPermissionError, check_response_tools
 from .providers import (
     checked_chat_stream, checked_messages, execution, messages_bridge, messages_reply, native, transport,
-    unit_execution,
+    unit_execution, web_search,
 )
 from .providers.deployment_config import DeploymentGroup
 from .providers.gemini import routes as gemini
@@ -66,6 +66,7 @@ class ProviderDispatch:
     has_token_hook: bool  # An operator's hook. Minute limits can never price a call.
     embedding_cache: EmbeddingCache | None
     chat_cache: chat_reuse.ChatCache | None
+    search_limits: Mapping[tuple[str, str], int]  # By family and model, for requests that set none.
     # Apps can share a cache object, but never its entries.
     cache_scope: bytes = field(default_factory=partial(os.urandom, 32), init=False, repr=False)
 
@@ -88,6 +89,8 @@ class ProviderDispatch:
                 raw=[item for item in request.scope["headers"] if item[0] not in (b"authorization", b"x-api-key")]
             )
             token_hook, unit_hook = self.admission_hooks(access)
+            if isinstance(body, dict) and (most := self.search_limits.get((target.family, target.model))) is not None:
+                body = web_search.limited(path, body, most)
             operation = execution.CHAT if via_chat or path in gemini.POST else path
             options = {"chat_execute": _translated_chat} if via_chat else {}
 

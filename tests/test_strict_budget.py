@@ -165,7 +165,15 @@ class StrictBudgetTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(_describe_holds(text, units), (
             "Budget holds: strict: openai/gpt-4o-mini, openai/gpt-5, openai/text-embedding-3-small; "
             "strict, needs a limit in the request: azure/gpt-4o-mini, openai/unknown-9; "
-            "relaxed: openai/gpt-4.1, openai/text-embedding-3-large"))
+            "relaxed: openai/gpt-4.1, openai/text-embedding-3-large; "
+            "web search refused, no price: azure/gpt-4o-mini, openai/gpt-4.1, openai/gpt-4o-mini, openai/gpt-5, openai/unknown-9"))
+        text, units = _model_prices({"cost_estimate_units_per_usd": 10**6, "model_prices": {
+            "openai": {"a": {"text": price}, "b": {"text": {**price, "web_search_per_call": 5, "max_web_searches": 3}}},
+            "azure": {"c": {"text": price}}}})
+        self.assertEqual([(r.web_search_per_call, r.max_web_searches) for r in text.values()], [(10_000, 10), (5, 3), (None, 10)])
+        self.assertIn(
+            "web search at the list price of $10 per 1,000: openai/a (10000 units); web search at the policy's price: openai/b (5 units); "
+            "web search refused, no price: azure/c", _describe_holds(text, units))
         for wrong in ({"reserve_max_output": True}, {"text": price, "reserve_max_output": 1}, {"text": {**price, "max_output_tokens": 0}}):
             with self.assertRaises(ConfigurationError):
                 _model_prices({"model_prices": {"openai": {"m": wrong}}})

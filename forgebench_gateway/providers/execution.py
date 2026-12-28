@@ -30,8 +30,8 @@ from ..gateway_core.results import (
 from ..prompt_sizing import PromptBound, claude_media_sizes, claude_pdf_estimate, token_sizes, with_images
 from ..request_limits import BODY_LENGTH
 from ..sse_frame import event_pieces
-from . import customer_gateway, plausible
-from .responses import has_hosted_tools, images as response_images, responses_usage
+from . import customer_gateway, plausible, web_search
+from .responses import images as response_images, responses_usage
 from .streams import SseEvents
 from .usage import anthropic_usage
 
@@ -87,6 +87,7 @@ class Call:
     # For strict budgets. No fewer than the billed input tokens, apart from images.
     input_ceiling: int | None = None
     choices: int | None = 1  # None if the request asks for no valid number of them.
+    searches: int | None = 0  # The most web searches that can run. None if nothing limits them.
 
     @classmethod
     def from_request(
@@ -132,9 +133,7 @@ class Call:
         prompt, completion, bound = sizes
         if path == PATH_RESPONSES and (pictures := response_images(upstream)):
             prompt, completion, bound = with_images(sizes, extra, pictures)
-        if strict_holds.beyond_tokens(upstream, messages=path == PATH_MESSAGES) or (
-            path == PATH_RESPONSES and has_hosted_tools(upstream)
-        ):
+        if strict_holds.beyond_tokens(upstream, messages=path == PATH_MESSAGES):
             bound = replace(bound, unbounded=True)
         limit = upstream.get(
             "max_completion_tokens",
@@ -154,7 +153,7 @@ class Call:
             requested,
             *plausible.ceilings(BODY_LENGTH.get(), requested, upstream),
             input_ceiling=strict_holds.input_ceiling(BODY_LENGTH.get(), upstream, images=bound.images > 0),
-            choices=_choices(upstream),
+            choices=_choices(upstream), searches=web_search.most(path, upstream),
         )
 
 
@@ -225,6 +224,8 @@ class Outcome:
     implausible: bool = False
     # The provider was too busy to start, so it bills nothing.
     turned_away: bool = False
+    # Web searches that the provider charges for. None if it doesn't tell.
+    searches: int | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -325,6 +326,8 @@ class _ObservedStream:
         self.failed = False
         self.stream_error = False
         self.incomplete = False
+        self.searches = None
+        self.server_tool_seen = False
 
     def __aiter__(self):
         return self
@@ -332,6 +335,8 @@ class _ObservedStream:
     def _plain(self, chunk):
         # Small whole events that _observe would skip, checked before splitting them into frames.
         if chunk.find(b'"usage"') >= 0 or chunk.find(b'"error"') >= 0 or chunk.find(b"\\u") >= 0:
+            return False
+        if self.call.searches != 0:
             return False
         if self.call.path == CHAT:
             if self.usage_final or chunk.find(b"[DONE]") >= 0:
@@ -346,7 +351,7 @@ class _ObservedStream:
         # JSON name. Unicode escapes and large/deep events use the full parser.
         raw = frame.raw
         if (
-            self.call.path in (CHAT, PATH_MESSAGES) and len(raw) <= 512
+            self.call.path in (CHAT, PATH_MESSAGES) and len(raw) <= 512 and self.call.searches == 0
             and raw.find(b'"usage"') < 0 and raw.find(b'"error"') < 0 and raw.find(b"\\u") < 0
         ):
             if self.call.path == CHAT:
@@ -387,6 +392,7 @@ class _ObservedStream:
                     _responses_evidence(event["response"]["usage"]) if self.usage_final else None
                 )
                 self.usage = responses_usage(event)
+                self.searches = web_search.in_response(response)
             elif (
                 kind != "response.in_progress"
                 and isinstance(response, dict)
@@ -409,6 +415,8 @@ class _ObservedStream:
             kind = event.get("type")
             if kind == "message_stop":
                 self.terminal = True
+            if kind == "content_block_start" and isinstance(block := event.get("content_block"), dict):
+                self.server_tool_seen |= block.get("type") == "server_tool_use"
             if kind == "message_start":
                 self.message_input_seen = False
             if kind in ("message_start", "message_delta") or "usage" in event:
@@ -516,6 +524,7 @@ class _ObservedStream:
             finally:
                 usage = self.usage
                 if self.call.path == PATH_MESSAGES:
+                    self.searches = web_search.in_message(usage, ran=self.server_tool_seen)
                     usage = _message_usage(usage, self.usage_final and not self.stream_error)
                 state = (
                     "failed"
@@ -533,6 +542,7 @@ class _ObservedStream:
                     state, usage, 200, usage_final=final,
                     responses_evidence=self.responses_evidence if final else None,
                     messages_evidence=self.messages_evidence if final and self.terminal else None,
+                    searches=self.searches if final else None,
                 )))
 
 
@@ -585,6 +595,7 @@ async def execute(call: Call, admit: Admit, send: Callable[[], Awaitable]):
                 _responses_evidence(data["usage"])
                 if call.provider in ("openai", "azure") and verified and usage is not None else None
             ),
+            searches=web_search.in_response(data),
         )
     else:
         # Count endpoints return sizing information without inference usage.
@@ -598,6 +609,10 @@ async def execute(call: Call, admit: Admit, send: Callable[[], Awaitable]):
         outcome = Outcome(
             "complete", usage, result.status_code, usage_unverified=usage is not None and not verified,
             messages_evidence=_cache_evidence(raw) if verified and call.path == PATH_MESSAGES else None,
+            searches=web_search.in_message(raw, ran=any(
+                isinstance(block, dict) and block.get("type") == "server_tool_use"
+                for block in (result.json_body or {}).get("content") or ()
+            )),
         )
     with anyio.CancelScope(shield=True):
         await finish(plausible.checked(call, outcome))

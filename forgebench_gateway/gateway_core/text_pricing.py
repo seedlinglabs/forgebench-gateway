@@ -25,9 +25,12 @@ if TYPE_CHECKING:
     from ..providers.execution import Call, Finish, Outcome
 
 NOT_ONLY_TOKENS = (
-    "A budget covers tokens at the model's normal price only. Turn off web search in your client "
-    '(Codex: web_search = "disabled"), and remove other tools that the provider runs, faster service tiers, '
-    "audio and files from the request"
+    "A budget covers tokens at the model's normal price and web searches. Remove other tools that the provider "
+    "runs, faster service tiers, audio and files from the request"
+)
+NO_SEARCH_PRICE = (
+    "Web search has no price here, so it is unavailable with a budget. Turn it off in your client "
+    '(Codex: web_search = "disabled"), or ask the operator to set web_search_per_call in this model\'s price'
 )
 NO_PRICE = "This model has no price for this operation, so it is unavailable with a budget"
 NO_IMAGE_RULE = "No rule is known for how this model bills images, so they are unavailable with a budget"
@@ -45,9 +48,17 @@ class TextRates:
     # The longest reply the model can give. Responses clients like Codex send no limit of their own.
     max_output_tokens: int | None = field(default=None, kw_only=True, compare=False)
 
+    # Searches that the provider runs. The limit goes into requests that set none.
+    web_search_per_call: int | None = field(default=None, kw_only=True, compare=False)
+    max_web_searches: int = field(default=10, kw_only=True, compare=False)
+
     def __post_init__(self) -> None:
         _amount(self.input_per_token)
         _amount(self.output_per_token)
+        if self.web_search_per_call is not None:
+            _amount(self.web_search_per_call)
+        if type(self.max_web_searches) is not int or not 0 < self.max_web_searches <= 1000:
+            raise ConfigurationError("Expected 1 to 1000 for max_web_searches")
         if type(self.reserve_max_output) is not bool:
             raise ConfigurationError("Expected a boolean for reserve_max_output")
         if self.max_output_tokens is not None and (
@@ -263,6 +274,9 @@ def _text_admit(
     lookup: Callable[[str, Call], _Rate | None],
     attempt_id: Callable[[Call], str],
 ) -> Callable[[str, Call], Awaitable[Finish]]:
+    # Its package imports this module.
+    from ..providers import web_search
+
     async def admit(client_id: str, call: Call) -> Finish:
         if call.path == PATH_COUNT_TOKENS:
             # Anthropic's token counting guide: "Token counting is free to use".
@@ -321,11 +335,18 @@ def _text_admit(
                 prompt = max(prompt, ceil(ceiling) + pictures)
             if completion is None:
                 raise GatewayError(400, NO_LIMIT)
-            estimate = rate.cost(prompt, completion)
+            searched = 0
+            if call.searches != 0:
+                if not isinstance(rate, TextRates) or rate.web_search_per_call is None or call.searches is None:
+                    raise GatewayError(400, NO_SEARCH_PRICE)
+                block = web_search.block_tokens(call.upstream_model)
+                searched = call.searches * (rate.web_search_per_call + block * rate.input_per_token)
+                prompt += 0 if block else web_search.FOUND_TOKENS
+            estimate = rate.cost(prompt, completion) + searched
             # Keep maximum-output holds representable across both policy stores.
             if reserve_max and estimate > 2**53 - 1:
                 raise LimitExceeded("Gateway budget exceeded", code="insufficient_quota")
-            return Hold(attempt_id(call), estimate, strict=reserve_max)
+            return Hold(attempt_id(call), estimate, strict=reserve_max and call.searches == 0)
 
         def measure(call: Call, outcome: Outcome) -> int | None:
             if outcome.unsent or outcome.turned_away:
@@ -353,7 +374,14 @@ def _text_admit(
                 return rate.settle(usage, prompt, completion)
             if isinstance(rate, OpenAIResponsesRates):
                 return rate.settle(getattr(outcome, "responses_evidence", None), prompt, completion)
-            return rate.cost(prompt, completion)
+            total = rate.cost(prompt, completion)
+            if call.searches != 0:
+                if outcome.searches is None:
+                    return None
+                total += outcome.searches * (
+                    rate.web_search_per_call + web_search.block_tokens(call.upstream_model) * rate.input_per_token
+                )
+            return total
 
         finish = await budget_admit(store, quote, measure)(call)
         if call.path == PATH_RESPONSES_COMPACT or (

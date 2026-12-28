@@ -45,7 +45,7 @@ def _typed_tools(body: Mapping[str, Any]) -> list[str]:
     return [
         kind for tool in (tools if isinstance(tools, list) else ())
         if isinstance(tool, dict) and isinstance(kind := tool.get("type"), str)
-        and kind not in ("custom", "function", "namespace")
+        and kind not in ("custom", "function", "namespace", "web_search")
     ]
 
 
@@ -60,7 +60,8 @@ def beyond_tokens(body: Mapping[str, Any], *, messages: bool) -> bool:
     return (
         any(body.get(name) is not None for name in _BEYOND_MESSAGES)
         or body.get("speed") not in (None, "standard") or body.get("inference_geo") not in (None, "global")
-        or any(not kind.startswith(_CLIENT_TOOLS) for kind in _typed_tools(body))
+        # Web searches are counted and priced apart. See providers.web_search.
+        or any(not kind.startswith((*_CLIENT_TOOLS, "web_search_20")) for kind in _typed_tools(body))
         # Each compaction is another reply, which the usage of the message leaves out.
         or any(isinstance(edit, dict) and str(edit.get("type")).startswith("compact") for edit in edits or ())
     )

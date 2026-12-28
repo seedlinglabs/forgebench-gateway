@@ -199,6 +199,7 @@ def create_app(
     cost_estimate_rates: Mapping[tuple[str, str], QuoteRates] | None = None,
     _cost_estimate_clients: frozenset[str] | None = None,
     _response_cost_units_per_usd: int | None = None,
+    _web_search_limits: Mapping[tuple[str, str], int] | None = None,
     _key_info_team_members: frozenset[str] | None = None,
     self_usage: Callable[[str], Awaitable[dict[str, BudgetSnapshot] | None]] | None = None,
     compose_client_limits: bool = False,
@@ -813,7 +814,7 @@ def create_app(
     dispatch = ProviderDispatch(
         attempts=attempt_policy, acquire_slots=acquire_slots, admission_hooks=admission.hooks,
         deployment_group=deployments.select, has_token_hook=admission.has_operator_token_hook,
-        embedding_cache=embedding_cache, chat_cache=chat_cache,
+        embedding_cache=embedding_cache, chat_cache=chat_cache, search_limits=_web_search_limits or {},
     )
     dispatch_request = dispatch if _response_cost_units_per_usd is None else dispatch_with_cost
     gemini.install(app, invoke)

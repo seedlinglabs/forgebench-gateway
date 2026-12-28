@@ -62,7 +62,7 @@ CODEX = {
 
 
 class RealClientsTest(unittest.IsolatedAsyncioTestCase):
-    async def start(self, *, price=None, tools=None, models=MODELS, limits=None):
+    async def start(self, *, price=None, tools=None, models=MODELS, limits=None, search_limits=None):
         self.reply = None
         self.sent, self.budget = [], MemoryBudget(10**9)
         keys = MemoryClientKeys()
@@ -78,7 +78,7 @@ class RealClientsTest(unittest.IsolatedAsyncioTestCase):
                 "ANTHROPIC_API_KEY": "provider-key", "GEMINI_API_KEY": "provider-key", "COHERE_API_KEY": "provider-key",
                 "MISTRAL_API_KEY": "provider-key",
             },
-            client_keys=keys, mock_provider=self.provider, tool_allowlists=tools, client_limits=limits, **options,
+            client_keys=keys, mock_provider=self.provider, tool_allowlists=tools, client_limits=limits, _web_search_limits=search_limits, **options,
         )
         await self.enterAsyncContext(app.router.lifespan_context(app))
         self.api = await self.enterAsyncContext(httpx.AsyncClient(
@@ -89,7 +89,10 @@ class RealClientsTest(unittest.IsolatedAsyncioTestCase):
     def provider(self, request):
         self.sent.append(request)
         if self.reply is not None:
-            return httpx.Response(self.reply[0], json=self.reply[1], headers=self.reply[2] if len(self.reply) > 2 else None)
+            status, body, headers = (*self.reply, None)[:3]
+            if isinstance(body, str):
+                return httpx.Response(status, text=body, headers=headers)
+            return httpx.Response(status, json=body, headers=headers)
         if request.url.path == MESSAGES:
             return httpx.Response(200, json={
                 "id": "m", "type": "message", "role": "assistant", "model": "m", "stop_reason": "end_turn",
@@ -167,7 +170,7 @@ class RealClientsTest(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 TextRates(1, 1, max_output_tokens=wrong)
 
-    async def test_search_runs_only_without_a_budget(self):
+    async def test_search_needs_a_price(self):
         body = {"model": "mini", "input": "Hi", "tools": [function("shell"), SEARCH]}
         hidden = {"model": "mini", "input": [
             {"type": "additional_tools", "role": "developer", "tools": [SEARCH]}, {"role": "user", "content": "Hi"},
@@ -177,12 +180,63 @@ class RealClientsTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.api.post(RESPONSES, json=request)).status_code, 200)
         self.assertEqual(json.loads(self.sent[0].content)["tools"], body["tools"])
         await self.start(price=TextRates(2, 5))
-        for request in (body, hidden):
-            self.assertIn(NOT_ONLY_TOKENS, await self.refused(request))
+        for request in (body, hidden, {**body, "max_tool_calls": 3}):
+            self.assertIn('web_search = \\"disabled\\"', await self.refused(request))
         # An earlier search is history. It was charged when it ran.
         past = {"type": "web_search_call", "id": "ws_1", "status": "completed", "action": {"type": "search", "query": "ferry"}}
         reply = await self.api.post(RESPONSES, json={"model": "mini", "input": [past, {"role": "user", "content": "Hi"}]})
         self.assertEqual(reply.status_code, 200, reply.text)
+
+    async def test_priced_searches_are_bounded_held_and_counted(self):
+        found = {"id": "r", "object": "response", "status": "completed", "model": "m", "error": None,
+                 "usage": {"input_tokens": 5000, "output_tokens": 5, "total_tokens": 5005}}
+        call = {"type": "web_search_call", "id": "ws_1", "status": "completed"}
+        listed = [{**call, "action": {"type": "search"}}, {**call, "action": {"type": "open_page"}}, call]
+        claude = {"id": "m", "type": "message", "role": "assistant", "model": "m", "stop_reason": "end_turn",
+                  "content": [{"type": "server_tool_use", "id": "s", "name": "web_search", "input": {}}]}
+        spent = {"input_tokens": 5000, "output_tokens": 5}
+        openai = {"model": "mini", "input": "Hi", "max_output_tokens": 9, "tools": [SEARCH]}
+        messages = {"model": "claude", "max_tokens": 9, "messages": [{"role": "user", "content": "Hi"}],
+                    "tools": [{"type": "web_search_20250305", "name": "web_search"}]}
+        models = {**MODELS, "claude": "anthropic/claude-sonnet-5-6", "block": "openai/gpt-4.1-mini"}
+        limits = {tuple(name.split("/", 1)): 10 for name in models.values()}
+        for name, path, body, answer, searches in (
+            ("reported", RESPONSES, openai, {**found, "output": listed, "tool_usage": {"image_gen": {}, "web_search": {"num_requests": 4}}}, 4),
+            ("listed", RESPONSES, openai, {**found, "output": listed}, 2), ("none", RESPONSES, openai, {**found, "output": []}, 0),
+            ("broken", RESPONSES, openai, {**found, "output": [], "tool_usage": {"web_search": {"num_requests": "4"}}}, None),
+            ("fixed block", RESPONSES, {**openai, "model": "block"}, {**found, "output": listed}, 2),
+            ("claude", MESSAGES, messages, {**claude, "usage": {**spent, "server_tool_use": {"web_search_requests": 3}}}, 3),
+            ("claude, silent", MESSAGES, messages, {**claude, "usage": spent}, None),
+            ("claude, none", MESSAGES, messages, {**claude, "content": [], "usage": spent}, 0),
+        ):
+            for stream in (False, True):
+                with self.subTest(name=name, stream=stream):
+                    price = TextRates(1, 1, reserve_max_output=True, web_search_per_call=1000)
+                    await self.start(price=price, models=models, search_limits=limits)
+                    self.reply = 200, answer
+                    if stream:
+                        events = [{"type": "response.completed", "response": answer}] if path == RESPONSES else [
+                            {"type": "message_start", "message": {**answer, "content": [], "usage": spent}},
+                            *({"type": "content_block_start", "index": 0, "content_block": block} for block in answer.get("content", ())),
+                            {"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": answer["usage"]}, {"type": "message_stop"}]
+                        self.reply = 200, "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events), {"content-type": "text/event-stream"}
+                    reply = await self.api.post(path, json={**body, "stream": stream})
+                    self.assertEqual(reply.status_code, 200, reply.text)
+                    sent = json.loads(self.sent[0].content)
+                    self.assertEqual(sent["max_tool_calls"] if path == RESPONSES else sent["tools"][0]["max_uses"], 10)
+                    balance = await self.budget.snapshot()
+                    block = 8000 if name == "fixed block" else 0
+                    if searches is None:
+                        self.assertEqual(balance.committed, 0)
+                        self.assertGreater(balance.held, 10 * 1000 + 128_000)
+                    else:
+                        self.assertEqual((balance.committed, balance.held), (5005 + searches * (1000 + block), 0))
+        # The client's own limit is what is held, and it stays as it is.
+        await self.start(price=price, models=models, search_limits=limits)
+        self.reply = 500, {"error": {"message": "failed"}}
+        await self.api.post(RESPONSES, json={**openai, "max_tool_calls": 300})
+        self.assertEqual(json.loads(self.sent[0].content)["max_tool_calls"], 300)
+        self.assertGreater((await self.budget.snapshot()).held, 300 * 1000 + 128_000)
 
     async def test_images_hold_the_most_they_can_cost(self):
         small = "data:image/png;base64," + base64.b64encode(
@@ -215,7 +269,7 @@ class RealClientsTest(unittest.IsolatedAsyncioTestCase):
         hi = {"max_tokens": 9, "messages": [{"role": "user", "content": "Hi"}]}
         for path, extra in (
             *((MESSAGES, {"tools": [{"type": kind, "name": "x"}]}) for kind in (
-                "web_search_20250305", "web_fetch_20250910", "code_execution_20250825", "tool_search_tool_regex_20251119")),
+                "web_fetch_20250910", "code_execution_20250825", "tool_search_tool_regex_20251119")),
             (MESSAGES, {"mcp_servers": [{"type": "url", "url": "https://a.example", "name": "a"}]}), (MESSAGES, {"speed": "fast"}),
             (MESSAGES, {"inference_geo": "us"}), (MESSAGES, {"service_tier": "priority"}), (MESSAGES, {"container": "c"}),
             (MESSAGES, {"context_management": {"edits": [{"type": "compact_20260112"}]}}), (CHAT, {"service_tier": "priority"}),

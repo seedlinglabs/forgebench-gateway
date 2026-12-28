@@ -9,8 +9,11 @@
   without `reserve_max_output` changes its behaviour. Set it to `false` for a model
   to keep the old one, and `max_output_tokens` if the gateway doesn't know the model.
   See [strict and relaxed holds](docs/budgets.md#strict-and-relaxed-holds).
-- **Extra charges are refused under a budget.** Web search in Claude Code and in some
-  Codex models, priority tiers and other extras ran without a price before.
+- **Extra charges are refused under a budget.** Priority tiers, code execution and
+  other extras ran without a price before.
+- **Web searches count.** They use the list price if the policy sets
+  `cost_estimate_units_per_usd`, or your own `web_search_per_call`. Without either they
+  are refused. Requests without a limit get one of 10 searches.
 - A missing price is now HTTP 400 instead of 503, which clients repeat.
 
 ### Clients

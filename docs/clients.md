@@ -45,8 +45,8 @@ For offline examples of both client libraries, see the
 
 - **Codex CLI.** Add a provider with `wire_api = "responses"` and the gateway's `/v1`
   address. The gateway leaves out `client_metadata`, which describes the installation.
-  With a budget, set `web_search = "disabled"` for models that offer it.
-- **Claude Code.** Set `ANTHROPIC_BASE_URL`. Its web search needs a key without a budget.
+  With a budget, web search needs [a price](budgets.md#web-search), or `web_search = "disabled"`.
+- **Claude Code.** Set `ANTHROPIC_BASE_URL`. With a budget, its web search needs [a price](budgets.md#web-search).
 - **Vercel AI SDK with OpenAI.** Set `providerOptions.openai.store = false`. By default
   the SDK refers to stored replies, which this gateway doesn't keep.
 - **New OpenAI models.** Text models named like `gpt-6.2-sol` work in Chat before they

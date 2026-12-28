@@ -131,16 +131,42 @@ next to the prices for all of them. The hold is then the estimated input and hal
 of it as output, as before this became the default. More calls run in parallel, and a burst
 can spend many times the budget. At start, one log line names the mode of each model.
 
-A budget covers tokens at the normal price only. The gateway refuses with HTTP 400
-what costs extra: web search and other tools that the provider runs, remote MCP
+A budget covers tokens at the normal price and web searches. The gateway refuses with
+HTTP 400 what else costs extra: other tools that the provider runs, remote MCP
 servers, server-side compaction, priority and fast tiers, US-only inference, audio
-and PDFs. In Codex, set `web_search = "disabled"` for models that offer it.
+and PDFs.
 
-Searches can't have a price yet. That would need a price per search in the policy, a
-limit on the searches of one request that the provider enforces (`max_uses` at
-Anthropic, `max_tool_calls` at OpenAI), a hold for all of them and for the text they
-bring in, up to the model's context window, and a count of the searches from the final
-reply, also in streams.
+## Web search
+
+Codex and Claude Code search with tools that OpenAI and Anthropic run and charge for.
+Under a budget they need a price per search.
+
+| Setting in the `text` price | Meaning |
+| --- | --- |
+| `web_search_per_call` | Units per search. For models of `openai` and `anthropic` the default is their list price, $10 for 1,000 searches ([OpenAI](https://developers.openai.com/api/docs/pricing), [Anthropic](https://platform.claude.com/docs/en/about-claude/pricing#web-search-tool)). The gateway can only convert it if the policy sets `cost_estimate_units_per_usd`. Without a price, a request that offers search gets HTTP 400 |
+| `max_web_searches` | The limit for requests that set none, 10 by default. The gateway adds it as `max_tool_calls` for OpenAI, where it counts every built-in call, and as `max_uses` for Anthropic. A client's own limit stays as it is |
+
+The hold covers the highest number of searches. The charge uses the number that the
+provider reports. If it reports none, the hold stays pending. At start, a log line says
+for each model where its search price comes from.
+
+**Found text can pass a strict budget.** Providers bill the text of found pages as input
+and publish no limit for it. The hold includes 128,000 tokens for it. What a request
+finds beyond that is charged too, so the budget can be passed by that difference.
+
+For `gpt-4o-mini` and `gpt-4.1-mini` OpenAI bills 8,000 input tokens per search. Its
+documents don't say whether the reported usage contains them, so the gateway adds them.
+
+Other tools that a provider runs stay unavailable with a budget. Each would need a
+price, a limit that the provider enforces and a count in the reply:
+
+| Tool | What is missing |
+| --- | --- |
+| Code interpreter, code execution | A price per container and minute. No request field limits the time |
+| File search | A price per call, and one for storage, which no request pays |
+| Image generation | A price per image size and quality, and a limit on the number of images |
+| Web fetch, tool search | No extra charge, but no limit for the text they bring in unless the request sets one |
+| Hosted computer use, remote MCP | No published limit for the calls and their results |
 
 ## What happens on a call
 

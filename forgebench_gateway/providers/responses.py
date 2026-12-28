@@ -73,8 +73,6 @@ _SEARCH_FIELDS = {
     "type", "external_web_access", "filters", "user_location", "search_context_size", "search_content_types",
     "image_settings",
 }
-# OpenAI charges for each search and for the text it brings in.
-_HOSTED_TOOLS = frozenset({"web_search"})
 _CUSTOM_ITEMS = ("custom_tool_call", "custom_tool_call_output", "additional_tools", "web_search_call")
 
 
@@ -296,11 +294,6 @@ def _offered_tools(body: dict) -> list[dict]:
         if item.get("type") == "additional_tools" for tool in item["tools"]
     ]
     return [*(body.get("tools") or ()), *added]
-
-
-def has_hosted_tools(body: dict) -> bool:
-    """Whether OpenAI may run a tool that it charges for by use."""
-    return any(tool.get("type") in _HOSTED_TOOLS for tool in _offered_tools(body))
 
 
 def _sized_item(item: dict) -> dict:
