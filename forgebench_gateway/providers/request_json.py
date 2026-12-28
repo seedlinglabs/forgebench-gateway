@@ -45,7 +45,11 @@ def _client_json(raw: bytes, *, unique: bool = False) -> Any:
     # The stdlib accepts lone surrogate escapes. Check the decoded strings only
     # when one is possible, so ordinary prompts need no second serialization.
     if b"\\ud" in raw or b"\\uD" in raw:
-        to_json(value)
+        try:
+            to_json(value)
+        except ValueError:
+            # to_json also stops at about 250 levels. This refuses only a surrogate.
+            json.dumps(value, ensure_ascii=False).encode("utf-8")
     return value
 
 

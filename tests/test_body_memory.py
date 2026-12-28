@@ -177,6 +177,20 @@ class GatewayTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.call("a", [tiny], length=len(tiny)))[:2][0], 413)
         self.assertEqual(len(self.sent), 1)
 
+    async def test_every_decoder_has_the_same_depth_limit(self):
+        self.answer.set()
+        for text in (b"x", b"\\ud83d\\ude00", b"[{" * 9000, b"]" * 9000, b"\\\"[" * 700):
+            for depth, status in ((253, 200), (254, 200), (511, 200), (512, 400)):  # One more for the body itself.
+                body = b'{"model":"m","messages":[{"role":"user","content":"%b"}],"user":%b1%b}' % (
+                    text, b"[" * depth, b"]" * depth,
+                )
+                with self.subTest(text=text[:9], depth=depth):
+                    code, reply, _, _ = await self.call("a", [body], length=len(body))
+                    self.assertEqual(code, status, reply)
+        lone = self.body(1000).replace(b"xx", b"\\ud83d", 1)
+        for raw in (lone, lone[:-1] + b',"user":' + b"[" * 300 + b"1" + b"]" * 300 + b"}"):
+            self.assertEqual((await self.call("a", [raw], length=len(raw)))[0], 400)
+
     async def test_a_slow_upload_ends_and_asks_for_its_key_again(self):
         self.answer.set()
         small = self.body(1000)

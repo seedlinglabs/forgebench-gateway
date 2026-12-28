@@ -682,22 +682,22 @@ def create_app(
                 ) from exc
         prepared = None
         try:
-            if path == PATH_RESPONSES_INPUT_TOKENS:
-                body = responses.decode_input_tokens_json(await request.body())
-            elif path == PATH_RESPONSES_COMPACT:
-                body = strict_json(await request.body())
-            elif path == "/v1/images/edits":
+            if path == "/v1/images/edits":
                 body = await image_upload.read_upload(request)
             elif path in (audio_upload.PATH, audio_upload.TRANSLATIONS):
                 body = await audio_upload.read_upload(request)
             else:
-                if objects is not None and path == standalone_stored.CREATE:
+                raw = await request.body()
+                hold_values(request, raw)
+                if path == PATH_RESPONSES_INPUT_TOKENS:
+                    body = responses.decode_input_tokens_json(raw)
+                elif path == PATH_RESPONSES_COMPACT:
+                    body = strict_json(raw)
+                elif objects is not None and path == standalone_stored.CREATE:
                     from .providers.stored_responses import decode_object
 
-                    body = decode_object(await request.body())
+                    body = decode_object(raw)
                 else:
-                    raw = await request.body()
-                    hold_values(request, raw)
                     if engine is not None:
                         prepared = engine.prepare(path, raw)
                     body = decode(raw) if prepared is None else prepared
