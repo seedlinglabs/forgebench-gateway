@@ -149,6 +149,8 @@ class SQLiteClientKeys:
     @contextmanager
     def _write(self):
         with closing(self._connect("rw")) as db, db:
+            # FULL can undo a confirmed commit in a power failure, and with it a revocation.
+            db.execute("PRAGMA synchronous = EXTRA")
             db.execute("BEGIN IMMEDIATE")
             yield db
 

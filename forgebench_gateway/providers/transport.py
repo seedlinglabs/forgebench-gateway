@@ -169,6 +169,13 @@ def _aiohttp_backend(name: str | None = None) -> type[httpx.AsyncBaseTransport] 
 def validate_configuration(name: str | None = None) -> None:
     """Check the transport at startup without opening a pool or loading TLS."""
     if _aiohttp_backend(name) is None:
+        try:
+            httpx.AsyncClient(verify=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT))
+        except (httpx.InvalidURL, ValueError, ImportError):
+            raise ValueError(
+                "Cannot use the proxy variables. Check HTTP_PROXY, HTTPS_PROXY, ALL_PROXY and NO_PROXY. "
+                "NO_PROXY can't hold IPv6 ranges."
+            ) from None
         return
     # Provider destinations need not be known at startup. A host-specific
     # exclusion cannot guarantee direct connections for the whole gateway.

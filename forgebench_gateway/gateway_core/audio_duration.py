@@ -177,10 +177,13 @@ def _webm_seconds(data: bytes) -> Optional[Decimal]:
                 last = max(last, cluster + int.from_bytes(body[at:at + 2], "big", signed=True))
     else:
         return None
-    ticks = max(duration if math.isfinite(duration) else 0.0, float(last))
-    if ticks <= 0 or scale <= 0:
-        return None
-    return Decimal(str(round(ticks * scale / 1e9, 3)))
+    try:
+        ticks = max(duration if math.isfinite(duration) else 0.0, float(last))
+        if ticks <= 0 or scale <= 0:
+            return None
+        return Decimal(str(round(ticks * scale / 1e9, 3)))
+    except OverflowError:
+        return Decimal("Infinity")
 
 
 def bound_from_size(size_bytes: int) -> Decimal:

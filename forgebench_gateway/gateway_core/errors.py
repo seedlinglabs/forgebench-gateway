@@ -10,10 +10,12 @@ from typing import Any
 
 from .error_context import note_our_failure, note_provider_failure, redact
 
+# In raw JSON a key can follow an escape such as \\n, whose letter would hide the word boundary.
+_START = r"(?:\b|(?<=\\[bfnrt]))"
 _SECRET_PATTERNS = (
-    re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{8,}"),
-    re.compile(r"\bsk-[A-Za-z0-9_-]{8,}"),
-    re.compile(r"\bAIza[0-9A-Za-z_-]{20,}"),
+    re.compile(_START + r"(?i:Bearer)\s+[A-Za-z0-9._~+/=-]{8,}"),
+    re.compile(_START + r"sk-[A-Za-z0-9_-]{8,}"),
+    re.compile(_START + r"AIza[0-9A-Za-z_-]{20,}"),
 )
 
 

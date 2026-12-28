@@ -374,7 +374,13 @@ class Serving:
             await group.settle_operation(claimed.hold, 0, finish=partial(self.store.abort_unsent, job=claimed))
 
         claimed = await self._claim_for_send(request, access, owner, partial(self.store.dispatch, job), refund)
-        result = await jobs.exchange(self.store, claimed, route, create=True)
+        try:
+            result = await jobs.exchange(self.store, claimed, route, create=True)
+        except BaseException:
+            logging.getLogger(__name__).error(
+                "Batch submission without a usable answer. Budget hold %s stays pending", job.hold.attempt,
+            )
+            raise
         if await self.owner(request, access) != owner:
             raise Unavailable
         return JSONResponse(jobs.public(result), headers=_HEADERS)

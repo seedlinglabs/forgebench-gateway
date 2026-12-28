@@ -16,6 +16,7 @@ from hashlib import sha256
 from typing import Protocol
 
 from .errors import GatewayError
+from .settlement import unless_cancelled
 
 # One sorted set, all scores zero. Lexicographic ranges let us count each
 # scope's occupants and list pending tickets without scanning other scopes.
@@ -146,7 +147,8 @@ class ValkeySlots:
         if client is None and team is None:
             raise ValueError("Expected a client or team limit")
         ticket = secrets.token_hex(32)
-        accepted = await self._change("acquire", ticket, *_scope("c", client), *_scope("t", team), self._policy)
+        change = self._change("acquire", ticket, *_scope("c", client), *_scope("t", team), self._policy)
+        accepted = await unless_cancelled(change, lambda accepted: self.release(ticket) if accepted else None)
         return ticket if accepted else None
 
     async def release(self, ticket: str) -> bool:

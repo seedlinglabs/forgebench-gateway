@@ -21,15 +21,17 @@ Repeating is safe because stores ignore an identical settlement.
 import asyncio
 import logging
 import sys
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from contextlib import asynccontextmanager
 from functools import partial
+from typing import TypeVar
 from weakref import WeakKeyDictionary
 
 from .errors import GatewayError
 from .sqlite_writer import unavailable
 
 logger = logging.getLogger(__name__)
+T = TypeVar("T")
 
 PATIENCE = 2.0
 _RETRY = 0.05, 5.0
@@ -77,6 +79,29 @@ async def settle(write: Callable[[], Awaitable[object]], attempt: str, actual: i
     task.add_done_callback(waiting.tasks.discard)
     task.add_done_callback(lambda _: timer.cancel())
     return await ready
+
+
+async def unless_cancelled(operation: Coroutine[None, None, T], undo: Callable[[T], Awaitable[object] | None]) -> T:
+    """Take something from a shared store. Give it back if the caller is cancelled before it hears of it."""
+    task = _Task(operation, loop=asyncio.get_running_loop())
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+
+        async def give_back():
+            try:
+                if (undoing := undo(await task)) is not None:
+                    await undoing
+            except GatewayError:
+                logger.error("A cancelled request may have left something in the store. Reconcile it.")
+
+        returning = _Task(give_back(), loop=asyncio.get_running_loop())
+        while not returning.done():
+            try:
+                await asyncio.wait({returning})
+            except asyncio.CancelledError:
+                continue
+        raise
 
 
 class _Late:

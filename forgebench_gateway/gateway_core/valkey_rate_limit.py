@@ -21,6 +21,7 @@ import anyio
 
 from .errors import GatewayError
 from .rate_limit import Admission, MinuteLimiter, MinuteUsage, validate_model_scopes
+from .settlement import unless_cancelled
 
 # Both keys use one hash slot. Each scope has a counter pair and each live
 # receipt records its current token charge. All quota checks precede writes.
@@ -315,11 +316,14 @@ class ValkeyMinutes:
             return
 
         key = _Receipt("r:" + uuid4().hex, scopes)
-        decision = await self._admit("hold" if pending else "admit", key, tokens, usage)
+        refund = "release" if pending else "rollback"
+        decision = await unless_cancelled(
+            self._admit("hold" if pending else "admit", key, tokens, usage),
+            lambda decision: self._change(refund, key) if decision.accepted else None,
+        )
         if not decision.accepted:
             yield decision, None
             return
-        refund = "release" if pending else "rollback"
         try:
             await anyio.lowlevel.checkpoint_if_cancelled()
             yield decision, key
