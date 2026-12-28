@@ -139,9 +139,15 @@ class BodyMemory:
             return  # Checked before. A long upload authenticates twice.
         room.memory, room.client = self, client
         room.share = self.total if shared else self.share
-        declared = request.headers.get("content-length")
+        declared = None
+        unknown = False
+        for name, value in request.scope["headers"]:
+            if name == b"content-length":
+                declared = value
+            elif name == b"transfer-encoding":
+                unknown = True
         if declared is None:
-            if "transfer-encoding" not in request.headers:
+            if not unknown:
                 return
         else:
             length = int(declared)  # The server has checked it.
@@ -149,7 +155,7 @@ class BodyMemory:
                 raise BodyRefused(413, "Request body too large")
             room.hold(length)
             BODY_LENGTH.set(length)
-        request._receive = self._counted(request._receive, room, declared is None)
+        request._receive = self._counted(request._receive, room, unknown)
 
     def _counted(self, receive: Receive, room: Room, unknown: bool) -> Receive:
         length = 0
@@ -190,7 +196,8 @@ def hold_values(request: Request, raw: bytes) -> None:
     room = request.scope.get(ROOM)
     if room is None or room.memory is None:
         return
-    values = raw.count(b",") + raw.count(b"[") + raw.count(b"{") + 1
+    # Several times as fast as three calls of count.
+    values = len(raw) - len(raw.translate(None, b",[{")) + 1
     if values * _VALUE <= room.bytes:
         return
     if values * _VALUE > room.share:

@@ -8,6 +8,7 @@ highest one.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import replace
 from typing import Any
@@ -18,11 +19,11 @@ MOST_TOKENS = 1 << 24
 # do not count reasoning towards the output limit. This covers both several times over.
 _MARGIN = 1 << 17
 # Search models read the web without being asked.
-_SEARCHING = ("search", "research", "compound", "sonar")
-_OUTSIDE_FIELDS = (
+_SEARCHING = re.compile("search|compound|sonar")
+_OUTSIDE_FIELDS = frozenset((
     "previous_response_id", "conversation", "prompt", "container", "mcp_servers", "web_search_options",
     "cached_content", "cachedContent",
-)
+))
 _INLINE = frozenset({
     None, "text", "input_text", "output_text", "refusal", "thinking", "redacted_thinking", "tool_use",
     "tool_result", "message", "function_call", "function_call_output", "reasoning",
@@ -31,7 +32,7 @@ _INLINE = frozenset({
 
 def _self_contained(body: Mapping[str, Any]) -> bool:
     """Whether every input token comes from the text of this body. False if in doubt."""
-    if any(body.get(name) is not None for name in _OUTSIDE_FIELDS) or any(s in body["model"] for s in _SEARCHING):
+    if not _OUTSIDE_FIELDS.isdisjoint(body) or _SEARCHING.search(body["model"]):
         return False
     for tool in body.get("tools") or ():
         # Hosted tools have their own type, or in Gemini's format no type and no name.
@@ -48,9 +49,10 @@ def _self_contained(body: Mapping[str, Any]) -> bool:
             if type(item) is dict:
                 if item.get("type") not in _INLINE:
                     return False
-                for name in ("content", "output"):
-                    if type(item.get(name)) is list:
-                        stack.append(item[name])
+                if type(content := item.get("content")) is list:
+                    stack.append(content)
+                elif type(content := item.get("output")) is list:
+                    stack.append(content)
     return True
 
 
