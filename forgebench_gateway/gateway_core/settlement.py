@@ -11,18 +11,21 @@ budget store and to buffered and streamed calls:
   store accepts it. The whole estimate stays held, so no limit can be passed.
 - Before the reply goes out, a warning records the attempt and its exact spend. If
   the process ends first, the hold stays pending and an operator can settle it with
-  that amount. Nothing ever releases a hold by itself.
+  that amount. Nothing ever releases the hold of a call that was sent, except
+  that of a provider that was too busy to start (see errors.turned_away).
 - A store that answers and contradicts the reservation still fails the call. Then
   the hold may not be there to protect the limit.
 
 Repeating is safe because stores ignore an identical settlement.
+
+release() gives back a reservation that lost its reply. That call was refused and never sent.
 """
 
 import asyncio
 import logging
 import sys
 from collections.abc import Awaitable, Callable, Coroutine
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from functools import partial
 from typing import TypeVar
 from weakref import WeakKeyDictionary
@@ -35,6 +38,10 @@ T = TypeVar("T")
 
 PATIENCE = 2.0
 _RETRY = 0.05, 5.0
+# Releases that may wait at once, that may ask the store at once, and how long each is
+# tried, with the longest wait between two tries.
+_RELEASES, _TURNS = 10_000, 64
+_RELEASE = 600.0, 30.0
 _Task = partial(asyncio.Task, eager_start=True) if sys.version_info >= (3, 12) else asyncio.Task
 
 
@@ -49,6 +56,8 @@ class _Waiting:
         self.tasks: set[asyncio.Task] = set()
         self.nudge = asyncio.Event()
         self.apps = 0
+        self.releases = 0
+        self.turns = asyncio.Semaphore(_TURNS)
 
 
 _loops: WeakKeyDictionary[asyncio.AbstractEventLoop, _Waiting] = WeakKeyDictionary()
@@ -159,6 +168,63 @@ async def _repeat(write, attempt, actual, waiting, ready, late) -> None:
             _reconcile(attempt, actual, None)
         ready.cancel()
         raise
+
+
+def release(store, hold, exceeded: type[Exception]) -> None:
+    """Give back a hold that may exist, for a call that was refused and never sent.
+
+    The reservation can still be on its way: a store that was stopped reads what its closed
+    connections had sent once it goes on. So a missing attempt is no end. The same reservation
+    is made again, under the same limits, and then settled at zero. After that the ledger
+    answers every later copy with "replay" and holds nothing for it. Attempt IDs are random
+    and used once, so this can't meet another call's hold, and each step may be repeated.
+    """
+    waiting = _waiting()
+    logger.warning(
+        "Budget reservation of %d is uncertain. Nothing was sent. Attempt %s", hold.estimate, hold.attempt,
+    )
+    if waiting.releases >= _RELEASES:
+        return
+    waiting.releases += 1
+
+    def done(task: asyncio.Task) -> None:
+        waiting.releases -= 1
+        waiting.tasks.discard(task)
+
+    # Not eager: a cancelled caller must not run it.
+    task = asyncio.get_running_loop().create_task(_give_back(store, hold, exceeded, waiting))
+    waiting.tasks.add(task)
+    task.add_done_callback(done)
+
+
+async def _give_back(store, hold, exceeded, waiting) -> None:
+    delay = _RETRY[0]
+    try:
+        async with asyncio.timeout(_RELEASE[0]):
+            while True:
+                try:
+                    async with waiting.turns:
+                        try:
+                            await store.settle(hold, 0)
+                        except KeyError:
+                            await store.reserve(hold)
+                            await store.settle(hold, 0)
+                    logger.info("Budget reservation %s was released", hold.attempt)
+                    return
+                except exceeded:
+                    if waiting.nudge.is_set():
+                        return  # It holds nothing now, and nobody can wait for a latecomer.
+                except (GatewayError, OSError):
+                    pass  # Unavailable, or its day is over. The line above stands if this never works.
+                await asyncio.sleep(_RETRY[0])
+                with suppress(TimeoutError):
+                    async with asyncio.timeout(delay):
+                        await waiting.nudge.wait()
+                delay = min(2 * delay, _RELEASE[1])
+    except TimeoutError:
+        return
+    except Exception:  # noqa: BLE001 - The ledger contradicts the hold. Only a person can tell.
+        logger.error("Budget reservation %s could not be released. Reconcile it.", hold.attempt)
 
 
 def _reconcile(attempt: str, actual: int | None, error: Exception | None) -> None:

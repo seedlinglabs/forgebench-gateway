@@ -116,6 +116,11 @@ class _Attempt:
     evidence: budget_evidence.Capture
     stream_request_ids: bool = False
 
+    @property
+    def exact(self):
+        """The ledger itself, without allowances."""
+        return getattr(self.store, "exact", self.store)
+
     async def reserve(self, hold):
         fresh = await self.store.reserve(hold)
         if fresh and self.stream_request_ids and self.evidence.attempt == hold.attempt and self.evidence.provider:

@@ -4,6 +4,7 @@ Amounts are integer multiples of a caller-selected unit. The caller supplies
 pricing and a stable opaque ID per billable attempt, never a raw API key.
 """
 
+import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import contextmanager
@@ -14,7 +15,7 @@ from typing import Protocol, TypeVar
 
 from . import budget_evidence
 from .errors import GatewayError, LimitExceeded
-from .settlement import settle
+from .settlement import BudgetUnavailable, release, settle
 
 logger = logging.getLogger(__name__)
 
@@ -194,6 +195,10 @@ def budget_admit(
             raise LimitExceeded("Gateway budget exceeded", code="insufficient_quota") from None
         except BudgetConflict:
             fresh = False
+        except (BudgetUnavailable, asyncio.CancelledError):
+            # The hold may exist, now or later, but this call is never sent.
+            release(getattr(store, "exact", store), hold, BudgetExceeded)
+            raise
         if not fresh:
             raise GatewayError(409, "Budget attempt already reserved")
 

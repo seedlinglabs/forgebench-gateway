@@ -190,6 +190,11 @@ class AllowanceBudget:
         self._rate = self._call_rate = 0
         self._since = 0.0
 
+    @property
+    def exact(self):
+        """The ledger itself. It knows nothing of a request that an allowance holds."""
+        return self._exact
+
     async def reserve(self, hold: Hold) -> bool:
         allowance = self._current
         attempt = hold.attempt
