@@ -44,10 +44,12 @@ pub(crate) struct Failure {
     pub unsent: bool,
     /// The provider's ID of the job is stored, so whatever failed later, polling goes on.
     pub observed: bool,
+    /// The provider was too busy for the submission and took nothing. For the log.
+    pub busy: Option<String>,
 }
 impl From<Error> for Failure {
     fn from(error: Error) -> Self {
-        Self { error, unsent: false, observed: false }
+        Self { error, unsent: false, observed: false, busy: None }
     }
 }
 
@@ -99,7 +101,14 @@ pub(crate) async fn exchange(
     let answer = send(http, &route.target, &cx, ask).await;
     let answer = answer.map_err(|error| {
         let unsent = cx.sent() == Sent::No;
-        Failure { error, unsent, observed: false }
+        let busy = (step == Step::Create && cx.turned_away()).then(|| {
+            let id = cx.evidence.request_id().map_or("unknown", |(_, id)| id);
+            // `status` is what the client sees, a 502.
+            let status =
+                if let Error::Provider(status) = &error { *status } else { error.status() };
+            format!("The provider was too busy. Status {status}, its request {id}")
+        });
+        Failure { error, unsent, observed: false, busy }
     })?;
     let data = reply_object(&answer)?;
     evidence(is_batch(&data))?;

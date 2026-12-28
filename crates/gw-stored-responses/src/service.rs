@@ -775,6 +775,15 @@ impl Inner {
         if failed.unsent {
             return self.release(&call.hold, &call.op).await;
         }
+        if let Some(why) = &failed.busy {
+            // Nothing was made and nothing is billed. The minute keeps the request, not its tokens.
+            self.note(&format!("Released {}. {why}", call.hold.estimate), &call.op);
+            self.release(&call.hold, &call.op).await?;
+            if let (Some(minutes), Some(receipt)) = (&self.parts.minutes, &call.receipt) {
+                let _ = minutes.settle(receipt, 0).await; // Else it ends with its minute.
+            }
+            return Ok(());
+        }
         if let Some(usage) = &failed.usage {
             return self.settle(call, usage, self.store.abort(&call.op)).await;
         }

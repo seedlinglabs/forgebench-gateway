@@ -475,8 +475,8 @@ impl MinuteStore for Minutes {
         _: &'a MinuteReceipt,
         actual: u64,
     ) -> BoxFuture<'a, Result<(), StoreError>> {
-        assert_eq!(actual, 15);
-        Box::pin(std::future::ready(self.step("settle")))
+        assert!(actual == 15 || actual == 0);
+        Box::pin(std::future::ready(self.step(if actual == 0 { "give back" } else { "settle" })))
     }
 }
 
@@ -511,6 +511,49 @@ async fn minute_limits_come_before_money_and_never_lose_it() {
     });
     assert_eq!(lab.create().await["status"], 429);
     assert_eq!(*minutes.1.lock().unwrap(), ["hold", "release"]);
+}
+
+/// Answers every request with this status, as the provider client reports it.
+struct Refuses(u16, bool);
+impl StoredClient for Refuses {
+    fn send<'a>(
+        &'a self,
+        _: Verb,
+        _: Outbound,
+        _: &'a Target,
+        cx: &'a AttemptCx,
+    ) -> BoxFuture<'a, Result<ProviderReply, GatewayError>> {
+        cx.mark_sent();
+        cx.evidence.observe("openai", Some("req-9"));
+        if self.1 {
+            cx.mark_busy();
+        }
+        Box::pin(std::future::ready(Err(GatewayError::provider(self.0, "no"))))
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_busy_provider_costs_nothing_and_leaves_a_line() {
+    for (status, busy) in [(429, true), (429, false), (500, false)] {
+        let minutes = Arc::new(Minutes("", Mutex::default()));
+        let used = minutes.clone();
+        let lab = Lab::new(|parts| {
+            parts.minutes = Some(used);
+            parts.client = Arc::new(Refuses(status, busy));
+        });
+        assert_eq!(lab.create().await["status"], 502);
+        let lines = lab.lines.lock().unwrap().join("\n");
+        let mut steps = vec!["hold", "commit"];
+        if busy {
+            steps.push("give back");
+            assert_eq!(lab.row(), (text("0"), None));
+            assert!(lines.contains("too busy. Status 429, its request req-9"), "{lines}");
+        } else {
+            assert_eq!(lab.row(), (None, text("dispatched")));
+            assert!(lines.contains("Reconcile it"), "{lines}");
+        }
+        assert_eq!(*minutes.1.lock().unwrap(), steps);
+    }
 }
 
 #[tokio::test]

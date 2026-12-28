@@ -69,6 +69,8 @@ pub(crate) struct Failed {
     pub usage: Option<Usage>,
     /// The provider's name for the request.
     pub request_id: Option<(&'static str, String)>,
+    /// The provider was too busy and did nothing ([`AttemptCx::turned_away`]). For the log.
+    pub busy: Option<String>,
 }
 
 pub(crate) struct Upstream<'a> {
@@ -94,10 +96,14 @@ impl Upstream<'_> {
             unsent: false,
             usage,
             request_id: cx.evidence.request_id().map(|(name, id)| (name, id.to_owned())),
+            busy: None,
         };
         let data = match answer {
             Ok(data) => data,
             Err(Failed { unsent: true, .. }) => return Err(unsent()),
+            Err(Failed { status, .. }) if cx.turned_away() => {
+                return Err(Failed { busy: Some(busy(status, &cx)), ..failed(status, None) });
+            }
             Err(Failed { status, .. }) => return Err(failed(status, None)),
         };
         let (key, limit) = (self.target.key.expose(), wire.output);
@@ -182,6 +188,14 @@ impl Upstream<'_> {
             Err(_) => Err(Failed { unsent: cx.sent() == Sent::No, ..Failed::default() }),
         }
     }
+}
+
+/// What a released attempt leaves in the log, in case the provider bills it all the same.
+fn busy(status: Option<u16>, cx: &AttemptCx) -> String {
+    let show = |text: Option<String>| text.unwrap_or_else(|| "unknown".to_owned());
+    let status = show(status.map(|status| status.to_string()));
+    let id = cx.evidence.request_id().map(|(_, id)| id.to_owned());
+    format!("The provider was too busy. Status {status}, its request {}", show(id))
 }
 
 async fn collect(answer: &mut ProviderReply) -> Option<Vec<u8>> {

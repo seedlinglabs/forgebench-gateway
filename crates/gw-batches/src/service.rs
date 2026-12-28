@@ -677,7 +677,7 @@ impl Inner {
         let hold = job.hold(caps.clone())?;
 
         let tokens = totals.prompt.saturating_add(totals.completion);
-        self.admit(caller, &route, &job, &hold, tokens).await?;
+        let receipt = self.admit(caller, &route, &job, &hold, tokens).await?;
         if let Err(error) = self.still(caller, owner).await {
             self.refund(&job.attempt, &hold).await;
             return Err(error);
@@ -706,16 +706,27 @@ impl Inner {
         let sent = exchange(store, &**http, &route, job, Step::Create, room).await;
         let known = match &sent {
             Ok(_) => true,
-            Err(failure) => failure.unsent || failure.observed,
+            Err(failure) => failure.unsent || failure.observed || failure.busy.is_some(),
         };
         unconfirmed.status = sent.as_ref().err().map(|failure| failure.error.status());
         unconfirmed.open = !known;
         drop(unconfirmed);
         let job = match sent {
             Ok(job) => job,
-            Err(Failure { error, unsent, .. }) => {
-                if unsent {
+            Err(Failure { error, unsent, busy, .. }) => {
+                if let Some(why) = &busy {
+                    // In case the provider bills it all the same.
+                    let (amount, attempt) = (hold.estimate, &claimed.attempt);
+                    (self.settings.log)(&format!("Released {amount} of batch {attempt}. {why}"));
+                }
+                if unsent || busy.is_some() {
                     self.refund(&claimed.attempt, &hold).await;
+                }
+                if let (Some(_), Some(minutes), Some(receipt)) =
+                    (&busy, &self.stores.minutes, &receipt)
+                {
+                    // The minute keeps the request, not its tokens.
+                    let _ = minutes.settle(receipt, 0).await;
                 }
                 return Err(error);
             }
@@ -732,7 +743,7 @@ impl Inner {
         job: &Arc<Job>,
         hold: &Hold,
         tokens: u64,
-    ) -> Result<()> {
+    ) -> Result<Option<MinuteReceipt>> {
         let receipt = self.hold_minute(caller, &route.alias, tokens).await?;
         let held = self.reserve(job, hold).await;
         if let Err(error) = held {
@@ -746,7 +757,7 @@ impl Inner {
             self.refund(&job.attempt, hold).await;
             return Err(error);
         }
-        Ok(())
+        Ok(receipt)
     }
 
     async fn reserve(self: &Arc<Self>, job: &Arc<Job>, hold: &Hold) -> Result<()> {
