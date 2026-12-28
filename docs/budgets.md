@@ -132,7 +132,7 @@ of it as output, as before this became the default. More calls run in parallel, 
 can spend many times the budget. At start, one log line names the mode of each model.
 
 A budget covers tokens at the normal price and web searches. The gateway refuses with
-HTTP 400 what else costs extra: other tools that the provider runs, remote MCP
+HTTP 400 what else costs extra: other tools that the provider runs, plugins, fallback models, remote MCP
 servers, server-side compaction, priority and fast tiers, US-only inference, audio
 and PDFs.
 

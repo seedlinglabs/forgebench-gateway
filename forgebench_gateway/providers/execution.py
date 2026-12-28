@@ -133,7 +133,7 @@ class Call:
         prompt, completion, bound = sizes
         if path == PATH_RESPONSES and (pictures := response_images(upstream)):
             prompt, completion, bound = with_images(sizes, extra, pictures)
-        if strict_holds.beyond_tokens(upstream, messages=path == PATH_MESSAGES):
+        if strict_holds.beyond_tokens(upstream, path):
             bound = replace(bound, unbounded=True)
         limit = upstream.get(
             "max_completion_tokens",
@@ -435,12 +435,21 @@ class _ObservedStream:
                 elif kind == "message_delta":
                     # Never use the opening output count to fill a missing final count.
                     # A cumulative update cannot revise an already observed input count.
-                    if any(k in previous and k in snapshot and previous[k] != snapshot[k]
-                           for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")):
+                    # Only a tool that ran at the provider adds input, such as search results.
+                    changes = [
+                        (previous[k], snapshot[k])
+                        for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
+                        if k in previous and k in snapshot and previous[k] != snapshot[k]
+                    ]
+                    grew = (
+                        (self.server_tool_seen or snapshot.get("server_tool_use"))
+                        and all(_count(old) and _count(new) and new > old for old, new in changes)
+                    )
+                    if changes and not grew:
                         self.message_input_seen = False
                     if self.messages_evidence is not None and "cache_creation" in self.usage:
                         evidence = _cache_evidence(self.usage)
-                        if self.messages_evidence and evidence != self.messages_evidence:
+                        if self.messages_evidence and evidence != self.messages_evidence and not (changes and grew):
                             self.messages_evidence = None
                         else:
                             self.messages_evidence = evidence

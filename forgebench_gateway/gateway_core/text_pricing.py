@@ -368,7 +368,7 @@ def _text_admit(
                 return None
             if strict and not strict_holds.possible(
                 call.provider, call.upstream_model, prompt, completion,
-                (rate.max_output_tokens or call.requested_output_tokens or 0) * (call.choices or 1),
+                (rate.max_output_tokens or call.requested_output_tokens or 0) * (call.choices or 1), call.searches or 0,
             ):
                 return None
             if isinstance(rate, MessagesRates):

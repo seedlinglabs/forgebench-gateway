@@ -26,6 +26,8 @@ _MARGIN, _TYPED_TOOL, _TOOLSET = 1280, 1024, 8192
 # them by use and bills what they bring in as input.
 _CLIENT_TOOLS = ("bash_", "text_editor_", "memory_", "computer_", "browser_")
 _BEYOND_MESSAGES = ("mcp_servers", "container", "fallbacks", "compaction")
+# Searches and other add-ons of OpenRouter, xAI and OpenAI, and other models at other prices.
+_BEYOND_CHAT = ("plugins", "web_search_options", "search_parameters", "models", "route")
 _PLAIN_TIERS = (None, "auto", "default", "standard_only", "flex")
 _RESULTS = ("function_call_output", "custom_tool_call_output")
 _IMAGE_URL = re.compile(r"data:image/[a-z+.-]{1,20};base64,", re.IGNORECASE)
@@ -51,12 +53,17 @@ def _known(family: str, model: str) -> list:
     return _longest().get(family, {}).get(model) or [None, None]
 
 
-def possible(family: str, model: str, prompt: int, completion: int, longest: int | None) -> bool:
-    """Whether one reply of this model can use that much, even if our ceiling was wrong."""
+def possible(
+    family: str, model: str, prompt: int, completion: int, longest: int | None, searches: int = 0,
+) -> bool:
+    """Whether one reply of this model can use that much, even if our ceiling was wrong.
+
+    After each search the model reads everything again.
+    """
     window = _known(family, model)[1] or _LARGEST_WINDOW
     if family == "anthropic":
         window = max(window, 1_000_000)
-    return prompt <= window and completion <= (longest or _LARGEST_WINDOW)
+    return prompt <= window * (searches + 1) and completion <= (longest or _LARGEST_WINDOW)
 
 
 def _typed_tools(body: Mapping[str, Any]) -> list[str]:
@@ -68,12 +75,23 @@ def _typed_tools(body: Mapping[str, Any]) -> list[str]:
     ]
 
 
-def beyond_tokens(body: Mapping[str, Any], *, messages: bool) -> bool:
+def _plain_tool(tool: Any) -> bool:
+    """A tool that the client runs. Some adapters have already taken off the type of a function."""
+    if not isinstance(tool, dict):
+        return False
+    if "type" in tool:
+        return tool["type"] in ("function", "custom")
+    return "function" in tool or "name" in tool or tool.keys() <= {"functionDeclarations", "function_declarations"} and bool(tool)
+
+
+def beyond_tokens(body: Mapping[str, Any], path: str) -> bool:
     """Whether the provider can charge for more than the tokens of this body at the normal price."""
     if body.get("service_tier") not in _PLAIN_TIERS:
         return True
-    if not messages:
-        return False
+    if path == PATH_RESPONSES:
+        return False  # Its validator knows every tool by name.
+    if path != PATH_MESSAGES:
+        return any(body.get(name) for name in _BEYOND_CHAT) or not all(map(_plain_tool, body.get("tools") or ()))
     context = body.get("context_management")
     edits = context.get("edits") if isinstance(context, dict) else None
     return (

@@ -76,6 +76,7 @@ class RealClientsTest(unittest.IsolatedAsyncioTestCase):
             environ={
                 "FORGEBENCH_GATEWAY_MODELS": json.dumps(models), "OPENAI_API_KEY": "provider-key",
                 "ANTHROPIC_API_KEY": "provider-key", "GEMINI_API_KEY": "provider-key", "COHERE_API_KEY": "provider-key",
+                "OPENROUTER_API_KEY": "provider-key",
                 "MISTRAL_API_KEY": "provider-key",
             },
             client_keys=keys, mock_provider=self.provider, tool_allowlists=tools, client_limits=limits, _web_search_limits=search_limits, **options,
@@ -237,6 +238,47 @@ class RealClientsTest(unittest.IsolatedAsyncioTestCase):
         await self.api.post(RESPONSES, json={**openai, "max_tool_calls": 300})
         self.assertEqual(json.loads(self.sent[0].content)["max_tool_calls"], 300)
         self.assertGreater((await self.budget.snapshot()).held, 300 * 1000 + 128_000)
+
+    async def test_search_results_raise_the_input_of_a_streamed_answer(self):
+        price = TextRates(1, 1, reserve_max_output=True, web_search_per_call=1000)
+        ran = {"type": "content_block_start", "index": 0, "content_block": {"type": "server_tool_use", "id": "s", "name": "web_search", "input": {}}}
+        body = {"model": "claude", "max_tokens": 9, "stream": True, "messages": [{"role": "user", "content": "Hi"}],
+                "tools": [{"type": "web_search_20250305", "name": "web_search", "max_uses": 5}]}
+        first = {"input_tokens": 2679, "cache_read_input_tokens": 100, "output_tokens": 3}
+        for name, blocks, last, cut, charged in (
+            ("one search", [ran], {"input_tokens": 10682, "output_tokens": 5, "server_tool_use": {"web_search_requests": 1}}, False, 10682 + 100 + 5 + 1000),
+            ("three, with cache", [ran] * 3, {"input_tokens": 9000, "cache_read_input_tokens": 700, "output_tokens": 5, "server_tool_use": {"web_search_requests": 3}}, False, 9705 + 3000),
+            ("hidden blocks", [], {"input_tokens": 9000, "output_tokens": 5, "server_tool_use": {"web_search_requests": 2}}, False, 9105 + 2000),
+            ("over several windows", [ran] * 5, {"input_tokens": 5_000_000, "output_tokens": 5, "server_tool_use": {"web_search_requests": 5}}, False, 5_000_105 + 5000),
+            ("impossible", [ran] * 5, {"input_tokens": 7_000_000, "output_tokens": 5, "server_tool_use": {"web_search_requests": 5}}, False, None),
+            ("lower", [ran], {"input_tokens": 9, "output_tokens": 5, "server_tool_use": {"web_search_requests": 1}}, False, None),
+            ("no tool ran", [], {"input_tokens": 9000, "output_tokens": 5}, False, None),
+            ("cut", [ran], {"input_tokens": 9000, "output_tokens": 5}, True, None),
+        ):
+            with self.subTest(name=name):
+                await self.start(price=price, models={"claude": "anthropic/claude-sonnet-5-6"})
+                events = [{"type": "message_start", "message": {"id": "m", "type": "message", "role": "assistant", "model": "m", "content": [], "usage": first}}, *blocks]
+                if not cut:
+                    events += [{"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": last}, {"type": "message_stop"}]
+                self.reply = 200, "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events), {"content-type": "text/event-stream"}
+                self.assertEqual((await self.api.post(MESSAGES, json=body)).status_code, 200)
+                balance = await self.budget.snapshot()
+                self.assertEqual((balance.committed, balance.held > 0), (charged or 0, charged is None))
+
+    async def test_chat_runs_no_provider_tools_under_a_budget(self):
+        hi = {"model": "any", "max_tokens": 9, "messages": [{"role": "user", "content": "Hi"}]}
+        plain = {"type": "function", "function": {"name": "f", "parameters": {"type": "object"}}}
+        for change in (
+            {"tools": [{"type": "openrouter:web_search"}]}, {"tools": [plain, {"type": "web_search_preview"}]}, {"tools": [{"googleSearch": {}}]},
+            {"plugins": [{"id": "web"}]}, {"models": ["x/y"]}, {"route": "fallback"}, {"web_search_options": {"a": 1}}, {"search_parameters": {"mode": "on"}},
+        ):
+            for strict in (False, True):
+                with self.subTest(change=change, strict=strict):
+                    await self.start(price=TextRates(1, 1, reserve_max_output=strict), models={"any": "openrouter/vendor/model"})
+                    await self.refused({**hi, **change}, path=CHAT)
+        await self.start(price=TextRates(1, 1), models={"any": "openrouter/vendor/model"})
+        self.reply = 500, {"error": {"message": "failed"}}
+        self.assertEqual((await self.api.post(CHAT, json={**hi, "tools": [plain]})).status_code, 500)
 
     async def test_images_hold_the_most_they_can_cost(self):
         small = "data:image/png;base64," + base64.b64encode(
