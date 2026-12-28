@@ -60,6 +60,8 @@ class UnitOutcome:
     unsent: bool = False
     # More usage than the request allows. Also unverified. See plausible.
     implausible: bool = False
+    # The provider was too busy to start, so it bills nothing.
+    turned_away: bool = False
 
 
 UnitFinish = Callable[[UnitOutcome], Awaitable[None]]
@@ -327,6 +329,8 @@ async def execute(
     except GatewayError as exc:
         if budget_evidence.local_refusal(exc):
             outcome = UnitOutcome("failed", exc.status_code, unsent=True)
+        elif budget_evidence.turned_away(exc):
+            outcome = UnitOutcome("failed", exc.status_code, turned_away=True)
         else:
             outcome = _outcome(call, "failed", exc.status_code, {"usage": exc.usage})
         raise

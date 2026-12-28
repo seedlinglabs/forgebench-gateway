@@ -204,7 +204,7 @@ def withhold_http_error(
     error: NativeHTTPError, encrypted: tuple[str, ...], message: str = COMPACTION_ERROR,
 ) -> NativeHTTPError:
     """Keep the provider's status, retry delay and error identifiers without its message."""
-    return NativeHTTPError(
+    withheld = NativeHTTPError(
         error.status_code, message,
         headers={"retry-after": error.retry_after} if error.retry_after is not None else {},
         fields={
@@ -212,3 +212,5 @@ def withhold_http_error(
             if not any(value in secret or secret in value for secret in encrypted)
         },
     )
+    withheld.turned_away = error.turned_away
+    return withheld

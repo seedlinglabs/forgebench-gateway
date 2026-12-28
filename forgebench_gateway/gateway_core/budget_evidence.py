@@ -127,6 +127,15 @@ def local_refusal(error: GatewayError | None) -> bool:
     )
 
 
+def turned_away(error: GatewayError | None) -> bool:
+    """Whether the only send of this attempt met a provider that was too busy to start."""
+    state = _current.get()
+    return (
+        state is not None and state.sends == 1 and error is not None
+        and getattr(error, "turned_away", False) and error.usage is None
+    )
+
+
 def _overlaps_secret(value: str, secrets: Iterable[str]) -> bool:
     # Never consume an iterator needed for upstream error redaction.
     if type(secrets) not in (tuple, list) or redact(value) != value:

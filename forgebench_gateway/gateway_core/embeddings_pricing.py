@@ -78,7 +78,7 @@ def scoped_embeddings_budget_admit(
             return Hold(attempt_id(request), int(estimate) * rate)
 
         def measure(request: UnitCall, outcome: UnitOutcome) -> int | None:
-            if outcome.unsent:
+            if outcome.unsent or outcome.turned_away:
                 return 0
             tokens = _verified_tokens(outcome)
             return None if tokens is None else tokens * rate

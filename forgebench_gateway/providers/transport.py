@@ -609,6 +609,18 @@ def track_dispatch():
         _tracker.reset(token)
 
 
+@contextmanager
+def track_retry():
+    """Track another send apart. A request counts as sent if any of its sends does."""
+    earlier = _tracker.get()
+    with track_dispatch() as tracker:
+        try:
+            yield tracker
+        finally:
+            if earlier is not None and tracker.started:
+                earlier.started = True
+
+
 def in_native_dispatch() -> bool:
     return _attempts.get() is not None
 
@@ -812,6 +824,8 @@ async def _connect(
 ) -> httpx.Response:
     # Count sends even if no response arrives. A second possible transmission
     # makes a single provider receipt ambiguous for manual spend reconciliation.
+    tracker = _tracker.get()
+    previously_sent = tracker is not None and tracker.started
     capturing = budget_evidence.current() is not None
     if capturing:
         budget_evidence.sent()
@@ -841,7 +855,10 @@ async def _connect(
             if observe_error is not None:
                 # Only the bounded, fully decoded diagnostic. Never attach raw bodies to exceptions.
                 observe_error(response, body)
-            raise errors.http_error(response, body, secrets=secrets)
+            error = errors.http_error(response, body, secrets=secrets, openai=request.url.host == "api.openai.com")
+            if error.turned_away and tracker is not None:
+                tracker.started = previously_sent  # A client may repeat this request under the same key.
+            raise error
         await response.aread()
         return response
     except (httpx.HTTPError, TimeoutError, asyncio.CancelledError):

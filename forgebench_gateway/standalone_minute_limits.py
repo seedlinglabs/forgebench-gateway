@@ -105,6 +105,8 @@ def rate_tokens(call: Call) -> int:
 
 def actual_tokens(call, outcome) -> int | None:
     """Verified final usage, or None when the admission estimate must stand."""
+    if outcome.turned_away:
+        return 0
     if outcome.usage_unverified:
         return None
     if isinstance(call, unit_execution.UnitCall):

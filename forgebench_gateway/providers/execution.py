@@ -209,6 +209,8 @@ class Outcome:
     unsent: bool = False
     # More usage than the request allows. Also unverified. See plausible.
     implausible: bool = False
+    # The provider was too busy to start, so it bills nothing.
+    turned_away: bool = False
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -536,6 +538,7 @@ async def execute(call: Call, admit: Admit, send: Callable[[], Awaitable]):
                     error.usage if error else None,
                     error.status_code if error else None,
                     unsent=budget_evidence.local_refusal(error),
+                    turned_away=budget_evidence.turned_away(error),
                 ))
             )
         raise

@@ -297,7 +297,7 @@ def _text_admit(
             return Hold(attempt_id(call), estimate)
 
         def measure(call: Call, outcome: Outcome) -> int | None:
-            if outcome.unsent:
+            if outcome.unsent or outcome.turned_away:
                 return 0
             if outcome.usage_unverified or (call.stream and not outcome.usage_final):
                 return None

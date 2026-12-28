@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from threading import Lock
 from typing import Protocol, TypeVar
 
+from . import budget_evidence
 from .errors import GatewayError, LimitExceeded
 from .settlement import settle
 
@@ -209,6 +210,13 @@ def budget_admit(
                 logger.warning(
                     "Budget hold %s stays pending. The provider reported more usage than the request allows: %s",
                     hold.attempt, _reported(outcome),
+                )
+            if actual == 0 and getattr(outcome, "turned_away", False):
+                evidence = budget_evidence.current()
+                match = evidence.match(hold.attempt) if evidence is not None else None
+                logger.warning(
+                    "Budget hold %s is released. The provider was too busy and answered %s. Its request: %s",
+                    hold.attempt, outcome.status, match[1] if match else "not named",
                 )
             settled = await settle(lambda: store.settle(hold, actual), hold.attempt, actual)
             # A late settlement completes no receipt, so its reply carries no cost header.

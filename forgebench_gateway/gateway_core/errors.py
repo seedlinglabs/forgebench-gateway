@@ -130,6 +130,8 @@ class NativeHTTPError(GatewayError):
 
     # A 429 with a complete JSON error and no usage report. Anything less is ambiguous.
     unmetered_429: bool = False
+    # The provider was too busy to start. It said so in a complete error without usage, so nothing is billed.
+    turned_away: bool = False
 
     def __init__(self, status: int, detail: str, *, headers: Mapping[str, str], fields: dict[str, str]) -> None:
         super().__init__(status, detail, retry_after=headers.get("retry-after"), headers=headers, upstream=True)

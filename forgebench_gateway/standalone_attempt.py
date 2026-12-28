@@ -96,8 +96,8 @@ class ProviderAttempt:
         self._target = targets[other.index]
         self._cap_timeout(remaining, stream)
         # Each send is admitted separately, so one budget hold never covers two. Track this one
-        # apart, since the first already marked the caller's idempotency tracker.
-        with transport.track_dispatch() as self._retry_sent:
+        # apart, since the first may have marked the caller's idempotency tracker.
+        with transport.track_retry() as self._retry_sent:
             return await self._send(send)
 
     async def _send(self, send):

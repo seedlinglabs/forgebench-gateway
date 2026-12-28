@@ -52,8 +52,37 @@ def _rate_limit_rejection(body: bytes) -> bool:
     )
 
 
-def http_error(response: httpx.Response, body: bytes, *, secrets: Iterable[str] = ()) -> NativeHTTPError:
-    """The provider answered, but not with a 2xx: its status (a 1xx or 3xx is a 502), its message and headers."""
+def _names_usage(value: object) -> bool:
+    if isinstance(value, dict):
+        return any("usage" in key.lower() for key in value) or any(map(_names_usage, value.values()))
+    return isinstance(value, list) and any(map(_names_usage, value))
+
+
+def _turned_away(status: int, body: bytes, *, openai: bool) -> bool:
+    """Whether a complete error reply says that the provider was too busy to start.
+
+    OpenAI's error guide names its own overload with a code. No other provider documents a 503
+    of that kind, and any other 503 can come from a proxy after the work was done.
+    """
+    if status not in (429, 529) and not (status == 503 and openai):
+        return False
+    try:
+        reply = strict_json(body)
+        if not isinstance(reply, dict) or _names_usage(reply):
+            return False
+    except (ValueError, RecursionError):
+        return False  # Cut off, too large, or not from the provider's API.
+    error = reply.get("error")
+    return status != 503 or (isinstance(error, dict) and error.get("code") == "server_is_overloaded")
+
+
+def http_error(
+    response: httpx.Response, body: bytes, *, secrets: Iterable[str] = (), openai: bool = False,
+) -> NativeHTTPError:
+    """The provider answered, but not with a 2xx: its status (a 1xx or 3xx is a 502), its message and headers.
+
+    Set ``openai`` if the request went to OpenAI itself.
+    """
     secrets = tuple(secrets)
     headers = {name: mask(value, secrets) for name, value in response.headers.items()}
     text = body.decode("utf-8", errors="replace")
@@ -72,6 +101,7 @@ def http_error(response: httpx.Response, body: bytes, *, secrets: Iterable[str] 
     }
     result = NativeHTTPError(status, detail, headers=headers, fields=fields)
     result.unmetered_429 = status == 429 and _rate_limit_rejection(body)
+    result.turned_away = _turned_away(response.status_code, body, openai=openai)
     return result
 
 

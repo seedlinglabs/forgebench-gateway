@@ -207,7 +207,7 @@ def _speech_admission(stores, rates, attempt_id):
         return Hold(attempt_id(call), int(length) * rate)
 
     def measure(call, outcome):
-        if outcome.unsent:
+        if outcome.unsent or outcome.turned_away:
             return 0
         actual = outcome.actual_quantity
         if (
