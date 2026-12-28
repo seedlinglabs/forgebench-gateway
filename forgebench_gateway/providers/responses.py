@@ -58,6 +58,20 @@ _ALLOWED = RESPONSES_FIELDS & {
     "top_logprobs",
 }
 _OPENAI_ALLOWED = _ALLOWED | (RESPONSES_FIELDS & {"prompt_cache_key"})
+UNSUPPORTED = "Unsupported OpenAI Responses request"
+# Codex describes its installation and session here. OpenAI's API reference has no such
+# field, so check it and leave it out of the request.
+_CLIENT_ONLY = "client_metadata"
+_TOOL_NAME = re.compile(r"[A-Za-z0-9_-]{1,128}")
+_FUNCTION_FIELDS = {"type", "name", "description", "parameters", "strict", "output_schema"}
+_CUSTOM_FIELDS = {"type", "name", "description", "format"}
+_SEARCH_FIELDS = {
+    "type", "external_web_access", "filters", "user_location", "search_context_size", "search_content_types",
+    "image_settings",
+}
+# OpenAI charges for each search and for the text it brings in.
+_HOSTED_TOOLS = frozenset({"web_search"})
+_CUSTOM_ITEMS = ("custom_tool_call", "custom_tool_call_output", "additional_tools", "web_search_call")
 
 
 def responses_usage(body_or_event: dict[str, Any]) -> dict[str, Any] | None:
@@ -91,6 +105,11 @@ def _text_output_parts(value: Any) -> bool:
 
 
 _OUTPUT_ITEM_IDS = {"message": "msg_", "function_call": "fc_", "reasoning": "rs_"}
+# Items that only clients make, or that OpenAI alone understands. Codex gives each of them an ID.
+_CLIENT_ITEM_IDS = {
+    "message": "msg_", "function_call_output": "fco_", "custom_tool_call": "ctc_",
+    "custom_tool_call_output": "ctco_", "additional_tools": "at_",
+}
 _PARSED_FIELDS = {"parsed", "parsed_arguments"}
 
 
@@ -105,6 +124,15 @@ def _sent_fields(value: dict, *, plain_text: bool = False) -> dict:
 
 def _replayed_item(item: Any, *, plain: bool) -> Any:
     kind = item.get("type") if isinstance(item, dict) else None
+    if (
+        not plain and isinstance(kind, str) and kind in _CLIENT_ITEM_IDS and item.get("role") != "assistant"
+        and response_compaction.has_item_id(item.get("id"), _CLIENT_ITEM_IDS[kind])
+    ):
+        # Nothing is stored upstream, so no later request can refer to these.
+        sent = {k: v for k, v in item.items() if k != "id"}
+        if kind == "custom_tool_call" and sent.get("status") == "completed":
+            del sent["status"]
+        return sent
     prefix = _OUTPUT_ITEM_IDS.get(kind) if isinstance(kind, str) else None
     if (
         prefix is None
@@ -168,6 +196,122 @@ def reasoning_text(value: Any) -> tuple[str, ...]:
     )
 
 
+def _optional(value: dict, field: str, kind: type) -> bool:
+    return value.get(field) is None or isinstance(value[field], kind)
+
+
+def _client_tool(tool: Any) -> bool:
+    """A function or custom tool that the client runs itself, with no field that changes who runs it."""
+    if not isinstance(tool, dict) or not isinstance(tool.get("name"), str) or not _TOOL_NAME.fullmatch(tool["name"]):
+        return False
+    if not _optional(tool, "description", str):
+        return False
+    if tool.get("type") == "function":
+        return (
+            not tool.keys() - _FUNCTION_FIELDS and _optional(tool, "parameters", dict)
+            and _optional(tool, "strict", bool) and _optional(tool, "output_schema", dict)
+        )
+    if tool.get("type") != "custom" or tool.keys() - _CUSTOM_FIELDS:
+        return False
+    layout = tool.get("format", {"type": "text"})
+    return layout == {"type": "text"} or (
+        isinstance(layout, dict) and layout.keys() == {"type", "syntax", "definition"}
+        and layout["type"] == "grammar" and all(isinstance(value, str) for value in layout.values())
+    )
+
+
+def _openai_tool(tool: Any) -> bool:
+    """A tool that only OpenAI itself accepts, apart from plain functions."""
+    kind = tool.get("type") if isinstance(tool, dict) else None
+    if kind == "namespace":
+        return (
+            tool.keys() == {"type", "name", "description", "tools"}
+            and isinstance(tool["name"], str) and _TOOL_NAME.fullmatch(tool["name"]) is not None
+            and isinstance(tool["description"], str)
+            and isinstance(tool["tools"], list) and bool(tool["tools"]) and all(map(_client_tool, tool["tools"]))
+        )
+    if kind == "web_search":
+        return not tool.keys() - _SEARCH_FIELDS
+    return _client_tool(tool)
+
+
+def _openai_item(item: dict) -> bool:
+    """The input items of :data:`_CUSTOM_ITEMS`, after :func:`replay_output` took out their IDs."""
+    kind = item["type"]
+    if kind == "additional_tools":
+        return (
+            item.keys() == {"type", "role", "tools"} and item["role"] == "developer"
+            and isinstance(item["tools"], list) and all(map(_openai_tool, item["tools"]))
+        )
+    if kind == "web_search_call":
+        # An earlier search. It was charged when it ran.
+        return (
+            not item.keys() - {"type", "id", "status", "action"} and isinstance(item.get("action"), dict)
+            and ("id" not in item or response_compaction.has_item_id(item["id"], "ws_"))
+            and item.get("status") in ("completed", "failed")
+        )
+    if not isinstance(item.get("call_id"), str):
+        return False
+    if kind == "custom_tool_call_output":
+        return item.keys() == {"type", "call_id", "output"} and (
+            isinstance(item["output"], str) or _text_output_parts(item["output"])
+        )
+    return (
+        not item.keys() - {"type", "call_id", "name", "input", "namespace"}
+        and isinstance(item.get("name"), str) and isinstance(item.get("input"), str)
+        and isinstance(item.get("namespace", ""), str)
+    )
+
+
+def _offered_tools(body: dict) -> list[dict]:
+    """Every declared tool, wherever the validated request declares it."""
+    items = body.get("input")
+    added = [
+        tool for item in (items if isinstance(items, list) else ())
+        if item.get("type") == "additional_tools" for tool in item["tools"]
+    ]
+    return [*(body.get("tools") or ()), *added]
+
+
+def has_hosted_tools(body: dict) -> bool:
+    """Whether OpenAI may run a tool that it charges for by use."""
+    return any(tool.get("type") in _HOSTED_TOOLS for tool in _offered_tools(body))
+
+
+def _sized_item(item: dict) -> dict:
+    kind, space = item.get("type"), item.get("namespace")
+    if kind == "web_search_call":
+        return {
+            "type": "function_call", "call_id": item.get("id", ""), "name": kind,
+            "arguments": json.dumps(item["action"], ensure_ascii=False, separators=(",", ":")),
+        }
+    if kind == "custom_tool_call_output":
+        return {**item, "type": "function_call_output"}
+    if kind == "custom_tool_call" or (kind == "function_call" and isinstance(space, str)):
+        name = f"{space}.{item.get('name')}" if isinstance(space, str) else item.get("name")
+        return {
+            "type": "function_call", "call_id": item["call_id"], "name": name,
+            "arguments": item["input"] if kind == "custom_tool_call" else item["arguments"],
+        }
+    return item
+
+
+def sized_body(body: dict) -> dict:
+    """``body`` with OpenAI's own tool shapes as plain functions and calls, for estimates only.
+
+    Tools count wherever the request declares them.
+    """
+    items = body.get("input")
+    if not isinstance(items, list) or not any(
+        item.get("type") in _CUSTOM_ITEMS or "namespace" in item for item in items
+    ):
+        return body
+    sized = {**body, "input": [_sized_item(item) for item in items if item.get("type") != "additional_tools"]}
+    if tools := _offered_tools(body):
+        sized["tools"] = tools
+    return sized
+
+
 def _assistant_refusal(item: dict, part: Any) -> bool:
     return (
         item.get("role") == "assistant" and isinstance(part, dict)
@@ -186,10 +330,15 @@ def is_text_input(value: Any, *, allow_output_parts: bool, allow_reasoning: bool
             if not _encrypted_reasoning(item):
                 return False
             continue
-        if not isinstance(item, dict) or "id" in item:
+        if not isinstance(item, dict) or ("id" in item and not (
+            allow_output_parts and item.get("type") == "web_search_call"
+        )):
             return False
         kind = item.get("type", "message")
-        if kind in ("function_call", "function_call_output"):
+        if allow_output_parts and isinstance(kind, str) and kind in _CUSTOM_ITEMS:
+            if not _openai_item(item):
+                return False
+        elif kind in ("function_call", "function_call_output"):
             if not isinstance(item.get("call_id"), str):
                 return False
             if kind == "function_call":
@@ -227,7 +376,7 @@ def _validate(body: dict, *, direct_openai: bool = False, allow_reasoning: bool 
     if not is_text_input(
         body.get("input"), allow_output_parts=direct_openai, allow_reasoning=allow_reasoning,
     ):
-        raise GatewayError(400, "Unsupported OpenAI Responses request")
+        raise GatewayError(400, UNSUPPORTED)
 
 
 def _allowed_tools(choice: Any, tools: list[dict]) -> bool:
@@ -241,7 +390,10 @@ def _allowed_tools(choice: Any, tools: list[dict]) -> bool:
         or not choice["tools"]
     ):
         return False
-    declared = {name for tool in tools if isinstance(name := tool.get("name"), str) and name.strip()}
+    declared = {
+        name for tool in tools
+        if tool["type"] == "function" and isinstance(name := tool.get("name"), str) and name.strip()
+    }
     return all(
         isinstance(tool, dict) and tool.keys() == {"type", "name"} and tool["type"] == "function"
         and isinstance(tool["name"], str) and tool["name"] in declared
@@ -264,7 +416,8 @@ def _validate_options(body: dict, *, direct_openai: bool = False) -> None:
         or body.get("service_tier", "default") != "default"
         or not isinstance(tools, list)
         or any(
-            not isinstance(tool, dict) or tool.get("type") != "function"
+            not isinstance(tool, dict)
+            or (tool.get("type") != "function" and not (direct_openai and _openai_tool(tool)))
             for tool in tools
         )
         or not (
@@ -273,7 +426,19 @@ def _validate_options(body: dict, *, direct_openai: bool = False) -> None:
             or (direct_openai and _allowed_tools(choice, tools))
         )
     ):
-        raise GatewayError(400, "Unsupported OpenAI Responses request")
+        raise GatewayError(400, UNSUPPORTED)
+
+
+def without_client_metadata(body: dict) -> dict:
+    """Drop the one top-level field that only Codex and its own service understand."""
+    if _CLIENT_ONLY not in body:
+        return body
+    metadata = body[_CLIENT_ONLY]
+    if metadata is not None and not (
+        isinstance(metadata, dict) and all(isinstance(value, str) for value in metadata.values())
+    ):
+        raise GatewayError(400, UNSUPPORTED)
+    return {k: v for k, v in body.items() if k != _CLIENT_ONLY}
 
 
 def _encode(data: dict) -> bytes:

@@ -319,9 +319,11 @@ def _model_prices(data: dict) -> tuple[dict[tuple[str, str], TextRates], _UnitPr
                 rate = prices_by_type["text"]
                 if (
                     not isinstance(rate, dict)
-                    or rate.keys() - {"reserve_max_output"} != {"input_per_token", "output_per_token"}
+                    or rate.keys() - {"reserve_max_output", "max_output_tokens"} != {"input_per_token", "output_per_token"}
                 ):
-                    raise ConfigurationError("Expected input_per_token, output_per_token and optional reserve_max_output")
+                    raise ConfigurationError(
+                        "Expected input_per_token, output_per_token and optional reserve_max_output or max_output_tokens"
+                    )
                 if not all(_nonnegative_integer(rate[key]) for key in ("input_per_token", "output_per_token")):
                     raise ConfigurationError("Use nonnegative whole units per token in the ledger's pricing unit.")
                 text[provider, model] = TextRates(**rate)

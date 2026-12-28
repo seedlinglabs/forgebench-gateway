@@ -37,7 +37,7 @@ def _self_contained(body: Mapping[str, Any]) -> bool:
     for tool in body.get("tools") or ():
         # Hosted tools have their own type, or in Gemini's format no type and no name.
         if type(tool) is not dict or not (
-            tool.get("type") in ("function", "custom") or "type" not in tool and "name" in tool
+            tool.get("type") in ("function", "custom", "namespace") or "type" not in tool and "name" in tool
         ):
             return False
     stack = [body.get("messages"), body.get("input")]

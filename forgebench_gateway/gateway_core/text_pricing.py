@@ -21,18 +21,26 @@ from .results import PATH_MESSAGES, PATH_RESPONSES, PATH_RESPONSES_COMPACT
 if TYPE_CHECKING:
     from ..providers.execution import Call, Finish, Outcome
 
+NOT_ONLY_TOKENS = "A budget covers text tokens only. Remove web search, images, audio and files from the request"
+
 
 @dataclass(frozen=True, slots=True)
 class TextRates:
     input_per_token: int
     output_per_token: int
     reserve_max_output: bool = field(default=False, kw_only=True, compare=False)
+    # The longest reply the model can give. Responses clients like Codex send no limit of their own.
+    max_output_tokens: int | None = field(default=None, kw_only=True, compare=False)
 
     def __post_init__(self) -> None:
         _amount(self.input_per_token)
         _amount(self.output_per_token)
         if type(self.reserve_max_output) is not bool:
             raise ConfigurationError("Expected a boolean for reserve_max_output")
+        if self.max_output_tokens is not None and (
+            type(self.max_output_tokens) is not int or not 0 < self.max_output_tokens < 2**53
+        ):
+            raise ConfigurationError("Expected a positive integer for max_output_tokens")
 
     def cost(self, prompt: int, completion: int) -> int:
         _amount(prompt)
@@ -263,21 +271,23 @@ def _text_admit(
                 call.path not in (PATH_RESPONSES, PATH_RESPONSES_COMPACT) or call.provider != "openai"
             ):
                 raise GatewayError(503, "Text pricing unavailable")
+            if call.path not in ("/v1/chat/completions", PATH_MESSAGES, PATH_RESPONSES, PATH_RESPONSES_COMPACT):
+                raise GatewayError(400, "This operation is unavailable with a budget")
             bound = call.prompt_bound
             if (
-                call.path not in (
-                    "/v1/chat/completions", PATH_MESSAGES, PATH_RESPONSES, PATH_RESPONSES_COMPACT,
-                )
-                or bound.unbounded
+                bound.unbounded
                 or bound.images
                 or bound.pdf_pages
                 or bound.audio_seconds
                 or bound.audio_tokens
                 or bound.audio_out
             ):
-                raise GatewayError(503, "Text pricing unavailable")
+                # Clients retry a 503, and this request will never fit.
+                raise GatewayError(400, NOT_ONLY_TOKENS)
             reserve_max = isinstance(rate, TextRates) and rate.reserve_max_output
             completion = call.requested_output_tokens if reserve_max else call.estimated_completion_tokens
+            if completion is None and reserve_max and call.path == PATH_RESPONSES:
+                completion = rate.max_output_tokens
             if completion is None:
                 raise GatewayError(400, "Provide one positive output limit and a valid choice count")
             estimate = rate.cost(call.estimated_prompt_tokens, completion)

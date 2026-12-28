@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Literal
 
 import anyio
@@ -31,7 +31,7 @@ from ..prompt_sizing import PromptBound, claude_media_sizes, claude_pdf_estimate
 from ..request_limits import BODY_LENGTH
 from ..sse_frame import event_pieces
 from . import customer_gateway, plausible
-from .responses import responses_usage
+from .responses import has_hosted_tools, responses_usage
 from .streams import SseEvents
 from .usage import anthropic_usage
 
@@ -122,6 +122,8 @@ class Call:
             # Chat already includes image_url and file parts. Messages exposes text only.
             sizes = claude_media_sizes(sizes, extra, None if path == CHAT else upstream.get("messages"))
         prompt, completion, bound = sizes
+        if path == PATH_RESPONSES and has_hosted_tools(upstream):
+            bound = replace(bound, unbounded=True)  # Its results are input that nobody can foresee.
         limit = upstream.get(
             "max_completion_tokens",
             upstream.get("max_tokens", upstream.get("max_output_tokens")),

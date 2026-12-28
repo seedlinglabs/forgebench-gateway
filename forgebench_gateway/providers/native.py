@@ -283,6 +283,8 @@ def _replayable(target, path, body):
         return body
     # Azure takes plain input items without output status or annotations.
     plain = target.family == "azure"
+    if not plain:
+        body = responses.without_client_metadata(body)
     return {**body, "input": responses.replay_output(body.get("input"), plain=plain)}
 
 
@@ -290,7 +292,8 @@ def _prepare_responses(target, path, body, headers, *, allow_reasoning=False):
     send = responses.prepare_stateless(
         body, family=target.family, model=target.model, allow_reasoning=allow_reasoning,
     )
-    return target.family, {**body, "model": target.model}, send
+    # Only estimates read this body. The prepared send holds the encoded request.
+    return target.family, responses.sized_body({**body, "model": target.model}), send
 
 
 async def _compacted_window(prepare, target, path, body, admit):
