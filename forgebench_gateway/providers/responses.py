@@ -19,7 +19,7 @@ from ..gateway_core.results import (
 from ..gateway_core.wire_fields import RESPONSES_FIELDS
 from . import errors, response_compaction, transport
 from .request_json import strict_json
-from .streams import SseEvents
+from .streams import SseEvents, each_event
 from .usage import decode_usage_response
 from ..sse_frame import SseFrame
 
@@ -498,7 +498,7 @@ class _ResponsesStream:
         self.secrets = secrets
 
     def feed(self, chunk: bytes) -> bytes:
-        return b"".join(self._frame(frame) for frame in self.events.feed(chunk))
+        return each_event(self.events.feed(chunk), self._frame)
 
     def finish(self) -> bytes:
         tail = self.events.finish()

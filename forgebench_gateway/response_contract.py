@@ -92,6 +92,7 @@ class StreamPeek:
         self._bytes = 0
         self._reported = False
         self.released = False
+        self.late = False  # The violation came after the release, even if in the same read.
         self.usage: Optional[dict[str, Any]] = None
 
     def feed(self, chunk: bytes) -> Optional[Violation]:
@@ -135,6 +136,7 @@ class StreamPeek:
                 calls, legacy = delta.get("tool_calls"), delta.get("function_call")
                 if (calls or legacy) and not self._tools and not self._reported and found is None:
                     found = _violation(self.usage)
+                    self.late = self.released
                 if (
                     _non_empty(delta.get("content")) or _non_empty(delta.get("reasoning_content"))
                     or _non_empty(delta.get("reasoning")) or calls or legacy or choice.get("finish_reason")
@@ -145,6 +147,10 @@ class StreamPeek:
         if found is not None:
             self._reported = True
         return found
+
+    def report_again(self) -> None:
+        """Forget the violation, for a caller that will feed the same read again."""
+        self._reported = False
 
     @property
     def events(self) -> int:

@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse
 
 from ... import gemini_formats as formats
 from ...gateway_core.errors import GatewayError
-from ...gateway_core.results import GatewayCompletion, OwnedStream
+from ...gateway_core.results import GatewayCompletion, OwnedStream, by_event
 from ...prompt_sizing import token_sizes
 from .. import direct_chat, execution, vertex_express
 from .chat import _MODEL
@@ -344,5 +344,5 @@ def convert(result, alias):
         result.body = formats.from_chat(result.body, alias)
     else:
         # OwnedStream also closes a never-started relay on response.start failure.
-        result.chunks = OwnedStream(_relay(result.chunks, alias), result.chunks)
+        result.chunks = OwnedStream(_relay(by_event(result.chunks), alias), result.chunks)
     return result

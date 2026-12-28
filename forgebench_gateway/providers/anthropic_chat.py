@@ -17,7 +17,7 @@ from ..gateway_core.results import PATH_MESSAGES, GatewayCompletion, GatewayStre
 from . import anthropic_messages, transport
 from .errors import mask, raise_reported_error, stream_error
 from .openai_chat import replay_message
-from .streams import NativeUsageEvidence, SseEvents
+from .streams import NativeUsageEvidence, SseEvents, each_event
 from .strict_schema import closed_object_schema
 from .usage import anthropic_usage
 
@@ -529,10 +529,7 @@ class _Stream:
         )
 
     def feed(self, chunk):
-        try:
-            return b"".join(self._event(frame) for frame in self.events.feed(chunk))
-        except _INVALID as exc:
-            raise UnusableReply("Invalid Anthropic stream") from exc
+        return each_event(self.events.feed(chunk), self._event, _INVALID, "Invalid Anthropic stream")
 
     def finish(self):
         try:

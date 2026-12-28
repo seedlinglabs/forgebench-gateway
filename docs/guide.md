@@ -1334,6 +1334,8 @@ because the defaults always leave room for two of the longest bodies.
 A body made of very many small values counts by its number of values instead of
 its bytes, because their objects take more memory than the text.
 
+JSON can nest up to 512 levels, whichever decoder you use. Deeper requests get 400.
+
 A body also has 30 seconds to arrive, and one more for each 16 KiB received.
 Then the gateway answers 408. If an upload takes a second or more, the gateway
 checks the client's key again before it sends anything to the provider.

@@ -15,7 +15,7 @@ from .bedrock_converse import (
 )
 from .errors import mask, stream_error
 from .request_json import json_decoder
-from .streams import NativeUsageEvidence
+from .streams import NativeUsageEvidence, each_event
 
 _STATUS = {
     "throttlingException": 429,
@@ -81,6 +81,7 @@ class BedrockStream:
         return self._delta(tool_calls=[{"index": len(self.ids) - 1, "function": {"arguments": fragment}}])
 
     def _event(self, frame):
+        self.pending -= frame.prelude.total_length
         headers = frame.headers
         kind = headers[":message-type"]
         if kind == "error":
@@ -158,14 +159,8 @@ class BedrockStream:
         # Botocore retains incomplete frames without exposing an EOF check.
         self.pending += len(chunk)
         self.buffer.add_data(chunk)
-        out = []
-        try:
-            for frame in self.buffer:
-                self.pending -= frame.prelude.total_length
-                out.append(self._event(frame))
-        except (*_INVALID, self._parser_error, struct.error, IndexError, OverflowError):
-            raise UnusableReply("Invalid Bedrock Converse stream") from None
-        return b"".join(out)
+        invalid = (*_INVALID, self._parser_error, struct.error, IndexError, OverflowError)
+        return each_event(self.buffer, self._event, invalid, "Invalid Bedrock Converse stream")
 
     def finish(self):
         if self.pending or self.usage is None:

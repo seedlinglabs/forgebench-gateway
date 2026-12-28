@@ -6,9 +6,9 @@ Adapters that forward raw bytes can use ``transport.open_stream`` directly.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable, Iterable
 from contextlib import suppress
-from typing import NamedTuple, Optional
+from typing import NamedTuple, Optional, TypeVar
 
 import anyio
 import httpx
@@ -16,6 +16,8 @@ import httpx
 from ..gateway_core.errors import GatewayError, UnusableReply
 from ..sse_frame import JsonDecoder, SseFrame, split_events
 from .errors import mask, stream_error
+
+T = TypeVar("T")
 
 # Limit buffering until a complete event arrives.
 _MAX_PENDING = 16 * 1024 * 1024
@@ -48,13 +50,28 @@ async def drain_usage_tail(chunks: AsyncIterator[bytes]) -> None:
     remaining = _DRAIN_BYTES
     # A failed read for usage must not replace the refusal that ended the reply.
     with anyio.move_on_after(_DRAIN_SECONDS), suppress(GatewayError, httpx.HTTPError, TimeoutError):
-        for _ in range(128):
-            chunk = await anext(chunks, None)
-            if chunk is None:
-                return
+        # Never count reads. How many there are depends on the network.
+        while remaining > 0 and (chunk := await anext(chunks, None)) is not None:
             remaining -= len(chunk)
-            if remaining <= 0:
-                return
+
+
+def each_event(
+    frames: Iterable[T], translate: Callable[[T], bytes], invalid: tuple[type[Exception], ...] = (), detail: str = "",
+) -> bytes:
+    """Translate the events of one read. A failure carries the output of the events before it as ``delivered``.
+
+    How a network groups events into reads must not decide what a client gets or pays:
+    what came before a broken event counts, as if it had arrived alone.
+    """
+    out = []
+    try:
+        for frame in frames:
+            out.append(translate(frame))
+    except Exception as exc:
+        error = UnusableReply(detail) if isinstance(exc, invalid) else exc
+        error.delivered = b"".join(out)
+        raise error from None
+    return b"".join(out)
 
 
 class SseEvents:

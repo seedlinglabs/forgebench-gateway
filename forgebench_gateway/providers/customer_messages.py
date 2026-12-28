@@ -9,7 +9,7 @@ from ..gateway_core.errors import GatewayError, UnusableReply
 from ..gateway_core.results import PATH_MESSAGES, OwnedStream, PassthroughResult
 from . import anthropic_messages, customer_gateway, errors, execution, transport
 from .request_json import encode_request, strict_json
-from .streams import SseEvents
+from .streams import SseEvents, each_event
 
 _REQUEST = {
     "model", "messages", "system", "max_tokens", "stream", "stop_sequences", "temperature", "top_p", "top_k",
@@ -198,10 +198,7 @@ class _TextStream:
         return out
 
     def feed(self, chunk):
-        try:
-            return b"".join(self._event(frame) for frame in self.events.feed(chunk))
-        except _INVALID:
-            raise UnusableReply("Invalid customer Messages stream") from None
+        return each_event(self.events.feed(chunk), self._event, _INVALID, "Invalid customer Messages stream")
 
     def finish(self):
         if not self.stopped or self.events.finish() is not None:

@@ -636,6 +636,7 @@ class _Relay:
     def feed(self, chunk: bytes) -> bytes:
         # Most reads hold one compact delta. Skip the frame when only its prefix can change.
         if (self._started and not self._ended and self._events.whole(chunk) and chunk.find(b'"error"') < 0
+                and chunk.find(b"\\u00") < 0  # A name can be written with escapes.
                 and (out := self._compact(chunk)) is not None):
             return out
         return self._emit(self._events.feed(chunk))
@@ -648,10 +649,20 @@ class _Relay:
         try:
             return self._translate_frames(frames)
         except (RecursionError, UnicodeEncodeError) as exc:
-            raise UnusableReply("the provider's stream event could not be decoded") from exc
+            error = UnusableReply("the provider's stream event could not be decoded")
+            error.delivered = exc.delivered
+            raise error from exc
 
     def _translate_frames(self, frames: list[SseFrame]) -> bytes:
-        out = []
+        out: list[bytes] = []
+        try:
+            self._append(frames, out)
+        except Exception as exc:
+            exc.delivered = b"".join(out)  # See streams.each_event.
+            raise
+        return b"".join(out)
+
+    def _append(self, frames: list[SseFrame], out: list[bytes]) -> None:
         for frame in frames:
             if self._ended:
                 break
@@ -660,7 +671,7 @@ class _Relay:
             # compact translation path, which only needs the wire bytes.
             if not raw.startswith(b"data:") and frame.data is None:
                 continue  # a comment (": OPENROUTER PROCESSING") or an empty event: LiteLLM sends neither
-            if raw.find(b'"error"') >= 0 and isinstance(event := frame.event, dict) and "error" in event:
+            if (raw.find(b'"error"') >= 0 or raw.find(b"\\u00") >= 0) and isinstance(event := frame.event, dict) and "error" in event:
                 status, message = _provider_error(event)
                 if not self._started:
                     raise errors.stream_error(status, errors.mask(message, self._secrets))
@@ -669,7 +680,6 @@ class _Relay:
                 continue
             self._started = True
             out.append(self._translate(frame))
-        return b"".join(out)
 
     def _compact(self, raw: bytes) -> bytes | None:
         # Compact OpenAI deltas put the model before any nested object or array.

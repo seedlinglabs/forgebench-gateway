@@ -16,7 +16,7 @@ from ..gateway_core.results import PATH_RESPONSES, OwnedStream, PassthroughResul
 from . import direct_chat, errors, openai_response_contract, responses, transport
 from .openai_chat import Family
 from .request_json import strict_json
-from .streams import NativeUsageEvidence, SseEvents
+from .streams import NativeUsageEvidence, SseEvents, each_event
 
 EMBEDDINGS = "openai_compatible_embeddings"
 RESPONSES = "openai_compatible_responses"
@@ -366,10 +366,9 @@ class _TextStream(NativeUsageEvidence):
         return out
 
     def feed(self, chunk):
-        try:
-            return b"".join(self._event(frame) for frame in self.events.feed(chunk))
-        except (ValueError, RecursionError):
-            raise UnusableReply("Invalid customer Responses stream") from None
+        return each_event(
+            self.events.feed(chunk), self._event, (ValueError, RecursionError), "Invalid customer Responses stream",
+        )
 
     def finish(self):
         if not self.terminal or self.events.finish() is not None:

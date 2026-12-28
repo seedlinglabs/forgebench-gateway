@@ -8,6 +8,7 @@ call. Keep credentials and request headers out of both callbacks.
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
@@ -28,6 +29,7 @@ from ..gateway_core.results import (
 )
 from ..prompt_sizing import PromptBound, claude_media_sizes, claude_pdf_estimate, token_sizes
 from ..request_limits import BODY_LENGTH
+from ..sse_frame import event_pieces
 from . import customer_gateway, plausible
 from .responses import responses_usage
 from .streams import SseEvents
@@ -289,6 +291,8 @@ class _ObservedStream:
         self.chunks = chunks
         self.call = call
         self.finish = finish
+        self.by_event = False  # Set by results.by_event.
+        self.pieces: deque[bytes] = deque()
         self.visible: Callable[[bytes], bytes] | None = None  # Applied after settlement has seen the chunk.
         self.events = SseEvents()
         self.usage = None
@@ -432,10 +436,18 @@ class _ObservedStream:
             raise StopAsyncIteration
         try:
             while True:
-                try:
-                    chunk = await self.chunks.__anext__()
-                except StopAsyncIteration:
-                    break
+                if self.pieces:
+                    chunk = self.pieces.popleft()
+                else:
+                    try:
+                        chunk = await self.chunks.__anext__()
+                    except StopAsyncIteration:
+                        break
+                    if self.by_event and (
+                        self.usage_final or chunk.find(b'"usage"') >= 0 or chunk.find(b"\\u") >= 0
+                    ):
+                        self.pieces.extend(event_pieces(chunk))
+                        chunk = self.pieces.popleft()
                 if not self._plain(chunk):
                     for frame in self.events.feed(chunk):
                         self._observe(frame)

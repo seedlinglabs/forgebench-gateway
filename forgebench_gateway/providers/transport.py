@@ -41,6 +41,7 @@ import httpx
 from anyio import CancelScope
 
 from ..gateway_core import budget_evidence
+from ..gateway_core.errors import GatewayError
 from . import errors
 from .streams import NativeUsageEvidence
 
@@ -883,7 +884,8 @@ async def send(
 class Translator(Protocol):
     """Turns a provider's stream into the one the leaf returns. ``feed`` takes each network chunk and returns the
     bytes to relay (``b""`` for none yet); ``finish`` returns the last bytes once the body has ended. Either may
-    raise ``GatewayError``. ``streams`` has the readers to build one on."""
+    raise ``GatewayError``. Its ``delivered`` is the output of earlier events in the same read, if any. ``streams``
+    has the readers to build one on."""
 
     def feed(self, chunk: bytes) -> bytes: ...
 
@@ -962,7 +964,7 @@ class ProviderStream:
 class _DirectRelay:
     """``_relay`` for a transport's own stream, with one coroutine per read and no nested generators."""
 
-    __slots__ = ("_closed", "_idle", "_response", "_started", "_stream", "_translate", "on_error")
+    __slots__ = ("_closed", "_failure", "_idle", "_response", "_started", "_stream", "_translate", "on_error")
 
     def __init__(self, response: httpx.Response, stream, translate: Optional[Translator]) -> None:
         self._response = response
@@ -971,6 +973,7 @@ class _DirectRelay:
         self._idle = _stream_idle.get()  # Capture while dispatch is scoped.
         self._started = False
         self._closed = False
+        self._failure: Exception | None = None
         self.on_error: Callable[[httpx.HTTPError], bytes] | None = None
 
     def __aiter__(self) -> "_DirectRelay":
@@ -981,10 +984,18 @@ class _DirectRelay:
             raise StopAsyncIteration
         translate = self._translate
         try:
+            if self._failure is not None:
+                failure, self._failure = self._failure, None
+                raise failure
             # The idle limit never covers downstream backpressure or the wait
             # for the first translated output.
             while chunk := await self._stream.read(self._idle if self._started else None):
-                out = chunk if translate is None else translate.feed(chunk)
+                try:
+                    out = chunk if translate is None else translate.feed(chunk)
+                except GatewayError as exc:
+                    if not (out := getattr(exc, "delivered", None)):
+                        raise
+                    self._failure = exc  # Raised by the next read.
                 if out:
                     self._started = True
                     return out
@@ -1019,6 +1030,7 @@ async def _relay(response: httpx.Response, translate: Optional[Translator]) -> A
     else:
         chunks = response.aiter_bytes()
     started = False
+    failure = None
     try:
         while True:
             if started and idle is not None:
@@ -1031,10 +1043,17 @@ async def _relay(response: httpx.Response, translate: Optional[Translator]) -> A
                 chunk = await anext(chunks, None)
             if chunk is None:
                 break
-            out = chunk if translate is None else translate.feed(chunk)
+            try:
+                out = chunk if translate is None else translate.feed(chunk)
+            except GatewayError as exc:
+                if not (out := getattr(exc, "delivered", None)):
+                    raise
+                failure = exc
             if out:
                 started = True
                 yield out
+            if failure is not None:
+                raise failure
         if translate is not None and (tail := translate.finish()):
             yield tail
     finally:

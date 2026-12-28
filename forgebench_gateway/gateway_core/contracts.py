@@ -167,6 +167,9 @@ async def contract_stream(
         async for chunk in chunks:
             held.append(chunk)
             violation = peek.feed(chunk)
+            if violation is not None and peek.late:
+                violation = None  # As if it had come in a later read. _Watch reports it.
+                peek.report_again()
             if violation is not None or peek.released:
                 break
     except BaseException:

@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from ...gateway_core.errors import GatewayError
 from ...gateway_core.results import PassthroughResult
 from .. import errors, transport
-from ..streams import SseEvents
+from ..streams import SseEvents, each_event
 
 PATH = "/v1beta/interactions"
 _URL = "https://generativelanguage.googleapis.com" + PATH
@@ -129,7 +129,7 @@ class _InteractionStream:
         return frame.raw
 
     def feed(self, chunk: bytes) -> bytes:
-        return b"".join(self._frame(frame) for frame in self.events.feed(chunk))
+        return each_event(self.events.feed(chunk), self._frame)
 
     def finish(self) -> bytes:
         tail = self.events.finish()

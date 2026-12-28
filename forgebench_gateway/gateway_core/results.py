@@ -62,6 +62,16 @@ class _Closable(Protocol):
     async def aclose(self) -> None: ...
 
 
+def by_event(chunks: AsyncIterator[bytes]) -> AsyncIterator[bytes]:
+    """Let the reader of ``chunks`` judge each event before settlement sees usage that follows it."""
+    source = chunks
+    while isinstance(source, OwnedStream):
+        source = source.opened
+    if hasattr(source, "by_event"):
+        source.by_event = True
+    return chunks
+
+
 class OwnedStream:
     """Close the response even if the client never iterates the relay generator."""
 

@@ -11,6 +11,7 @@
 - **Request bodies have limits.** One body can have up to 64 MiB, and all open
   bodies of a worker share a quarter of the memory. Requests beyond that get
   413, 429 or 503 before they are read. A body that arrives too slowly gets 408.
+  JSON can nest up to 512 levels with every decoder. Deeper requests get 400.
   See [the settings](docs/guide.md#limit-the-memory-of-request-bodies).
 - **Proxy settings.** The gateway doesn't start if `httpx` can't use the proxy
   variables, for example with an IPv6 range in `NO_PROXY`. Before, it started
@@ -27,6 +28,13 @@
   workers take turns.
 - `valkey_budget_allowances` and `valkey_pipeline` reduce round trips to Valkey.
   Both are off by default.
+
+- Impossible usage doesn't count towards minute limits either.
+- A stream's charge and content depend on the order of its events, no longer on
+  how the network grouped them. Usage counts if it came before the event that
+  broke the stream.
+- With `aiohttp`, a reply that ends in a connection reset is a failure and its
+  hold stays pending. Before, it could pass for a complete reply and be charged.
 
 ### Safety
 
@@ -50,6 +58,10 @@
 
 ### Fixes
 
+- With `aiohttp`, a reply with broken chunks fails at once. Before, the client could
+  wait until the request timeout.
+- An emoji written as a JSON escape no longer limits a request to 253 levels.
+- An error event whose name is written with escapes ends a Chat stream as an error.
 - A client that is cancelled while it takes a slot or minute in Valkey gives it back.
 - A WebM upload with an impossible length gets 413 instead of 500.
 - A batch submission without a usable answer is logged with its budget hold.

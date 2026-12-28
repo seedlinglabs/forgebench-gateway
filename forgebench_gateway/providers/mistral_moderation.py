@@ -4,7 +4,6 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
-from ..gateway_core.errors import GatewayError
 from ..gateway_core.results import PassthroughResult
 from . import errors, transport
 from .json_operations import _options, _require, _strings, _text

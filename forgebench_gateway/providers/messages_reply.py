@@ -10,7 +10,7 @@ from typing import Any
 import httpx
 
 from ..gateway_core.errors import GatewayError
-from ..gateway_core.results import GatewayCompletion, GatewayStream, OwnedStream, PassthroughResult
+from ..gateway_core.results import GatewayCompletion, GatewayStream, OwnedStream, PassthroughResult, by_event
 from ..harness_wire import error_body_anthropic, iter_sse_frames
 from .anthropic_messages import _valid_tool_use_id
 from .messages_bridge import _NAME
@@ -318,5 +318,5 @@ def convert(
         body = chat_to_message(result.body, alias)
         return PassthroughResult(200, {}, json_body=body, served_model=result.served_model)
     # OwnedStream also closes the source if the relay never starts.
-    chunks = OwnedStream(relay(result.chunks, alias, offered), result.chunks)
+    chunks = OwnedStream(relay(by_event(result.chunks), alias, offered), result.chunks)
     return PassthroughResult(200, {}, chunks=chunks, served_model=result.served_model)

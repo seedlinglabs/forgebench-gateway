@@ -8,7 +8,7 @@ from typing import Any
 from ..gateway_core.errors import GatewayError, UnusableReply
 from ..gateway_core.results import GatewayCompletion, GatewayStream
 from . import errors, transport
-from .streams import SseEvents
+from .streams import SseEvents, each_event
 from ..sse_frame import SseFrame
 
 _URL = "https://api.cohere.com/v2/chat"
@@ -207,7 +207,7 @@ class _Stream:
             raise UnusableReply("Invalid Cohere stream") from exc
 
     def feed(self, chunk: bytes) -> bytes:
-        return b"".join(self._event(frame) for frame in self.events.feed(chunk))
+        return each_event(self.events.feed(chunk), self._event)
 
     def finish(self) -> bytes:
         tail = self.events.finish()

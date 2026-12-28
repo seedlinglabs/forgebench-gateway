@@ -15,7 +15,7 @@ from typing import Any
 import httpx
 
 from ..gateway_core.errors import GatewayError
-from ..gateway_core.results import OwnedStream
+from ..gateway_core.results import OwnedStream, by_event
 from ..gateway_core.tool_permissions import ToolPermissionError, check_response_tools
 from . import reply_members
 from .request_json import strict_json
@@ -244,4 +244,4 @@ def check_stream(
     Pass azure=True to accept Azure's content filter annotations, which are checked and then dropped.
     """
     # OwnedStream also closes the source if the relay never starts.
-    return OwnedStream(_relay(chunks, _Reply(offered, azure=azure, named=named)), chunks)
+    return OwnedStream(_relay(by_event(chunks), _Reply(offered, azure=azure, named=named)), chunks)

@@ -233,7 +233,11 @@ class GeminiStream(NativeUsageEvidence):
             for frame in self._events.feed(chunk):
                 out.append(self._read(frame))
         except GatewayError as exc:
-            out.append(self._failure(exc))
+            try:
+                out.append(self._failure(exc))
+            except GatewayError:
+                exc.delivered = b"".join(out)  # See streams.each_event.
+                raise
         return b"".join(out)
 
     def finish(self) -> bytes:

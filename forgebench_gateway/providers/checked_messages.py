@@ -15,7 +15,7 @@ import httpx
 
 from ..gateway_core import tool_permissions
 from ..gateway_core.errors import GatewayError
-from ..gateway_core.results import OwnedStream
+from ..gateway_core.results import OwnedStream, by_event
 from ..gateway_core.tool_permissions import ToolPermissionError
 from . import reply_members
 from .request_json import encode_request, strict_json
@@ -259,4 +259,4 @@ async def _relay(chunks: AsyncIterator[bytes], offered: frozenset[str]) -> Async
 def check_stream(chunks: AsyncIterator[bytes], offered: frozenset[str]) -> OwnedStream:
     """Wrap a native Messages stream while preserving its original close callback."""
     # OwnedStream also closes the source if the relay never starts.
-    return OwnedStream(_relay(chunks, offered), chunks)
+    return OwnedStream(_relay(by_event(chunks), offered), chunks)

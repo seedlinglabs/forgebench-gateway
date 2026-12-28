@@ -86,6 +86,19 @@ class SseFrame:
         return value if isinstance(value, dict) else None
 
 
+def event_pieces(chunk: bytes) -> list[bytes]:
+    """Cut one read of a stream after each event, so that every piece ends at most one."""
+    if chunk[:1] not in (b"\n", b"\r"):  # Those can finish an event that the last read began.
+        end = chunk.find(b"\n\n")
+        if end + 2 == len(chunk) or end < 0 and chunk.find(b"\r") < 0:
+            return [chunk]
+        start = 0
+    else:
+        start = len(chunk) - len(chunk.lstrip(b"\r\n"))
+    ends = [*(m.end() for m in _EVENT_END.finditer(chunk, start)), len(chunk)]
+    return [chunk[i:j] for i, j in zip([0, start, *ends], [start, *ends]) if i < j]
+
+
 def split_events(pending: bytearray, chunk: bytes, decode: JsonDecoder | None = None) -> list[SseFrame]:
     """Leave only the incomplete event in pending. Each frame owns immutable bytes."""
     scan = 0
