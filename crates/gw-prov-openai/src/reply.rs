@@ -239,10 +239,8 @@ pub(crate) fn buffered(
         return Err(GatewayError::provider(status, mask(&message, [key])));
     }
 
-    let usage = facts.usage.clone().and_then(|span| {
-        let raw = Bytes::copy_from_slice(text.as_bytes().get(span)?);
-        Some(JsonText::provider(raw).ok()?.value())
-    });
+    let usage = facts.usage.clone();
+    let usage = usage.and_then(|span| observe::usage_value(text.as_bytes().get(span)?));
     let report = Value::Object(usage.map(|u| ("usage".to_owned(), u)).into_iter().collect());
     let outcome = observe::buffered(Operation::Chat, family, &report).outcome(Some(200));
     // The provider did its work, so the usage counts even if the client can't have the reply.
@@ -403,6 +401,13 @@ mod tests {
         let text =
             r#"{"a":"\ud800","usage":{"prompt_tokens":1,"completion_tokens":2,"total_tokens":3}}"#;
         assert!(matches!(run(text).unwrap_err().proof, Proof::Final(_)));
+        for odd in [r#""\ud800""#, "NaN", "-Infinity", r#"{"b":["\udfff"]}"#] {
+            let usage = format!(r#"{{"prompt_tokens":1,"completion_tokens":2,"zz":{odd}}}"#);
+            let error = run(&format!(r#"{{"usage":{usage}}}"#)).unwrap_err();
+            assert!(matches!(error.proof, Proof::Final(_)), "{odd}");
+        }
+        let none = r#"{"usage":{"prompt_tokens":1,"completion_tokens":NaN}}"#;
+        assert_eq!(run(none).unwrap_err().proof, Proof::Unknown);
         let call = r#"{"choices":[{"message":{"tool_calls":[{}]}}]}"#;
         let error = run(call).unwrap_err();
         assert_eq!(error.code.as_deref(), Some("upstream_contract_violation"));

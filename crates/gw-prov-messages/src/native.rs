@@ -16,7 +16,7 @@ use gw_types::{
     Operation, Outbound, Outcome, Prepared, Proof, PyStyle, ReplyHead, ReplyReader, Secret, Splice,
     StreamStage, Target, Translator, Value, py_dumps,
 };
-use gw_wire::observe::{Ending, Evidence, UsageObserver, buffered};
+use gw_wire::observe::{Ending, Evidence, UsageObserver, buffered, usage_value};
 use std::sync::Arc;
 
 pub(crate) const FAMILY: Family = Family("anthropic");
@@ -224,8 +224,7 @@ impl ReplyReader for NativeReply {
         let parsed = parse(&text).map_err(|problem| refuse(problem.message(&text)))?;
         let root = &parsed.root;
 
-        let usage = root.get("usage").map(|usage| Bytes::copy_from_slice(usage.raw));
-        let usage = usage.and_then(|raw| JsonText::provider(raw).ok()).map(|text| text.value());
+        let usage = root.get("usage").and_then(|usage| usage_value(usage.raw));
         let seen = usage.map(|usage| ("usage".to_owned(), usage)).into_iter().collect();
         let outcome =
             buffered(self.op, self.family, &Value::Object(seen)).outcome(Some(head.status));

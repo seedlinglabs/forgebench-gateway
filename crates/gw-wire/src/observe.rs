@@ -439,6 +439,12 @@ fn blank(text: &str) -> bool {
     text.chars().all(|c| c.is_whitespace() || matches!(c, '\u{1c}'..='\u{1f}'))
 }
 
+/// The `usage` member of a buffered reply, from its raw text. Like Python it accepts `NaN`, infinities
+/// and half a surrogate pair: they spoil the reply, but not the counters beside them.
+pub fn usage_value(raw: &[u8]) -> Option<Value> {
+    project(raw, &Want::All)
+}
+
 /// The end of a complete 2xx reply. `body` is the provider's JSON, or for Chat the body in
 /// the client's format. Count endpoints report no usage.
 pub fn buffered(op: Operation, family: Family, body: &Value) -> Observed {
