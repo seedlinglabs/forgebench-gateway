@@ -153,6 +153,8 @@ pub struct Deployment {
 pub struct AuthConfig {
     /// The source of keys.
     pub source: KeySource,
+    /// Supplies the keys of an external source, unless the embedding process does.
+    pub feed: Option<crate::FeedConfig>,
     /// SHA-256 of provider, storage and metrics credentials. Never accept one as a client key.
     pub reserved: HashSet<[u8; 32]>,
     /// Paths whose handlers need the digest of the caller's key.

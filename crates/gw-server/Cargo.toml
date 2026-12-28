@@ -19,6 +19,7 @@ gw-batches = { path = "../gw-batches" }
 gw-bridges = { path = "../gw-bridges" }
 gw-cli = { path = "../gw-cli" }
 gw-discovery = { path = "../gw-discovery" }
+gw-grant-feed = { path = "../gw-grant-feed" }
 gw-http-client = { path = "../gw-http-client" }
 gw-http-server = { path = "../gw-http-server" }
 gw-policy-config = { path = "../gw-policy-config" }

@@ -16,6 +16,7 @@ mod auth;
 mod build;
 mod caches;
 mod checks;
+mod feed;
 #[cfg(feature = "lab")]
 pub mod lab;
 mod managed;

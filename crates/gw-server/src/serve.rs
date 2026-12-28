@@ -1,6 +1,7 @@
 //! `forgebench-gateway serve`: from the environment to a listening server and back.
 
 use crate::build::{Extras, MAX_BODY, build};
+use crate::feed::Waits;
 use gw_http_server::{Config as Http, Server, raise_descriptor_limit, stop_on_signals, tls};
 use gw_policy_config::Config;
 use std::net::SocketAddr;
@@ -166,7 +167,12 @@ async fn serve(config: Config, options: &Options, extras: Extras) -> Result<(), 
         http.tls =
             Some(loaded.map_err(|error| format!("Unable to load the certificate: {error}"))?);
     }
+    let feed = config.auth.feed.as_ref();
+    let feed = feed.map(|feed| crate::feed::open(feed, extras.clock.clone(), log.clone()));
+    let feed = feed.transpose()?;
+    let keys = feed.as_ref().map(|feed| feed.grants() as Arc<dyn gw_types::KeyStore>);
     let extras = Extras {
+        keys: keys.or(extras.keys),
         python: options.python.clone(),
         python_only: options.python_only,
         max_body: options.max_body,
@@ -180,15 +186,19 @@ async fn serve(config: Config, options: &Options, extras: Extras) -> Result<(), 
         Server::bind(options.listen, http).map_err(|error| format!("Unable to listen: {error}"))?;
     log(&format!("Serving on {}", server.address()));
     app.start();
+    // A load balancer must not send anyone here before both halves can answer, nor without grants.
+    let waits = Waits::new(server.readiness(), options.python.is_none(), feed.is_none());
+    let feed = feed.map(|feed| {
+        let waits = waits.clone();
+        feed.start(Arc::new(move |fresh| waits.grants(fresh)))
+    });
+    let feed = feed.transpose()?;
     if let Some(socket) = options.python.clone() {
-        // A load balancer must not send anyone here before both halves can answer.
-        let ready = server.readiness();
-        ready.set(false);
         tokio::spawn(async move {
             while tokio::net::UnixStream::connect(&socket).await.is_err() {
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
-            ready.set(true);
+            waits.python();
         });
     }
     server.serve(Arc::new(app.clone()), stop).await;
@@ -196,6 +206,8 @@ async fn serve(config: Config, options: &Options, extras: Extras) -> Result<(), 
     if !app.shutdown(Duration::from_secs(1), gw_attempts::Attempts::DRAIN).await {
         log("Some calls were still open at the end. Their holds stay pending.");
     }
+    // Not before: requests look at their grants again until the last upload has ended.
+    drop(feed);
     for (reason, count) in app.bridged().into_iter().filter(|(_, count)| *count > 0) {
         log(&format!("{count} requests went to Python: {reason}"));
     }

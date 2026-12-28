@@ -13,6 +13,7 @@
 
 mod access;
 mod config;
+mod feed;
 mod files;
 mod json;
 mod policy;
@@ -24,6 +25,7 @@ mod whole;
 
 pub use access::AccessPolicy;
 pub use config::*;
+pub use feed::{FeedConfig, FeedListen};
 pub use tables::{CATALOG_JSON, Catalog, catalog};
 pub use url::{ValkeyAddress, ValkeyConfig};
 
@@ -80,19 +82,24 @@ pub fn load_process() -> Result<Config, ConfigError> {
 }
 
 /// Like [`load`]. Pass `external_keys` if this process supplies client keys itself. The policy must
-/// then say `"key_source": "external"`.
+/// then say `"key_source": "external"`. A grant feed in `env` supplies them too.
 pub fn load_with(env: Env<'_>, external_keys: bool) -> Result<Config, ConfigError> {
     tables::check()?;
+    let feed = feed::load(env)?;
+    if feed.is_some() && external_keys {
+        return refuse("This process supplies the client keys itself. Unset the grant feed.");
+    }
+    let external_keys = external_keys || feed.is_some();
     let Some(path) = env("FORGEBENCH_GATEWAY_POLICY") else {
         if external_keys {
             return refuse("An external key registry requires FORGEBENCH_GATEWAY_POLICY");
         }
-        return assemble(env, Policy::default());
+        return assemble(env, Policy::default(), None);
     };
     if env("FORGEBENCH_GATEWAY_TOKEN").is_some_and(|token| !token.is_empty()) {
         return refuse("Configure either FORGEBENCH_GATEWAY_POLICY or FORGEBENCH_GATEWAY_TOKEN");
     }
-    assemble(env, policy::load(&path, env, external_keys)?)
+    assemble(env, policy::load(&path, env, external_keys)?, feed)
 }
 
 pub(crate) fn positive_seconds(env: Env<'_>, name: &str) -> Result<Option<f64>, ConfigError> {
@@ -148,7 +155,11 @@ fn no_effect(name: &str) -> String {
 }
 
 /// `create_app` from the point where the policy is known.
-fn assemble(env: Env<'_>, mut policy: Policy) -> Result<Config, ConfigError> {
+fn assemble(
+    env: Env<'_>,
+    mut policy: Policy,
+    feed: Option<FeedConfig>,
+) -> Result<Config, ConfigError> {
     let mut notices = Vec::new();
     if policy.names_pipeline {
         notices.push(no_effect("valkey_pipeline"));
@@ -238,12 +249,18 @@ fn assemble(env: Env<'_>, mut policy: Policy) -> Result<Config, ConfigError> {
         }
     }
 
+    if let Some(token) = feed.as_ref().and_then(|feed| feed.token.as_ref())
+        && !reserved.insert(digest(token.expose()))
+    {
+        return refuse("Use a dedicated FORGEBENCH_GATEWAY_GRANT_FEED_TOKEN");
+    }
+
     let alias_order = routes.0.iter().map(|(alias, _)| alias.clone()).collect();
     let digest_paths = digest_paths(&policy, stored.is_some(), batches.is_some());
     Ok(Config {
         routes: routes.0.into_iter().collect(),
         alias_order,
-        auth: AuthConfig { source, reserved, digest_paths },
+        auth: AuthConfig { source, feed, reserved, digest_paths },
         discovery: DiscoveryConfig {
             key_info: policy.self_key_info,
             key_info_clients: match &access.membership {

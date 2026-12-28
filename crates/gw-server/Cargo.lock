@@ -415,6 +415,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "gw-grant-feed"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "gw-types",
+ "httparse",
+ "rand",
+ "rustix",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "tokio-rustls",
+]
+
+[[package]]
 name = "gw-http-client"
 version = "0.1.0"
 dependencies = [
@@ -580,6 +597,7 @@ dependencies = [
  "gw-cli",
  "gw-discovery",
  "gw-golden",
+ "gw-grant-feed",
  "gw-http-client",
  "gw-http-server",
  "gw-policy-config",
