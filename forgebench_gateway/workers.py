@@ -502,6 +502,9 @@ def _worker_server():
 def _run_worker(options, index, board, inbox, outboxes, control) -> int:
     import uvicorn
 
+    from . import body_memory
+
+    body_memory.processes = options.workers
     config = uvicorn.Config(
         options.app, factory=options.factory, host=options.host, port=options.port,
         loop=options.loop, http=options.http, access_log=False, log_level=options.log_level,

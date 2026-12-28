@@ -1307,6 +1307,36 @@ for TLS, timeouts and proxies.
 - **Load balancers.** Set `--keep-alive` above the idle timeout of the load
   balancer. Otherwise it can send a request on a connection that is closing.
 
+### Limit the memory of request bodies
+
+Each worker process counts the bodies of its open requests, from before the
+first byte is read until the request ends. A request that doesn't fit is
+refused before it is read, reserved or charged.
+
+| Variable | Default | A request beyond it gets |
+| --- | --- | --- |
+| `FORGEBENCH_GATEWAY_MAX_BODY_BYTES` | 64 MiB for one body | 413 |
+| `FORGEBENCH_GATEWAY_MAX_CLIENT_BODY_MEMORY` | A quarter of the total for one client, at least one longest body | 429, `rate_limit_exceeded` and `Retry-After: 1` |
+| `FORGEBENCH_GATEWAY_MAX_BODY_MEMORY` | A quarter of the memory for all clients, at least two longest bodies | 503 and `Retry-After: 1` |
+
+All values are bytes. Only requests up to 1 MiB can use the last eighth of the
+total. With a shared gateway token there is one client, who can use all of it.
+
+**The limits hold for each worker, not for the host.** The default total is a
+quarter of the memory of the machine or container, divided by `--workers`. If
+you start workers another way, such as `uvicorn --workers`, set the total
+yourself. While the gateway waits for the provider it can hold three copies of
+a body: as received, parsed and as sent. So plan for three times the total in
+each worker. On small hosts, lower `FORGEBENCH_GATEWAY_MAX_BODY_BYTES` too,
+because the defaults always leave room for two of the longest bodies.
+
+A body made of very many small values counts by its number of values instead of
+its bytes, because their objects take more memory than the text.
+
+A body also has 30 seconds to arrive, and one more for each 16 KiB received.
+Then the gateway answers 408. If an upload takes a second or more, the gateway
+checks the client's key again before it sends anything to the provider.
+
 ### Correlating requests with LiteLLM clients
 
 Every response has a fresh `x-request-id`. Set

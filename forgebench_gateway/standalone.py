@@ -59,6 +59,7 @@ from .providers.resource_request import (
     validate_input_tokens_headers,
 )
 from . import standalone_discovery as discovery
+from .body_memory import ROOM, BodyMemory, hold_values
 from .standalone_admission import RequestAdmission
 from .standalone_attempt import AttemptPolicy, timed_chunks as _timed_chunks  # noqa: F401
 from .standalone_auth import ClientKeyAuth, SharedTokenAuth
@@ -490,11 +491,17 @@ def create_app(
     app.add_middleware(_ProviderScope, pools=provider_pools)
 
     if client_keys is not None:
-        authenticate = ClientKeyAuth(
+        identify = ClientKeyAuth(
             client_keys, policy, reserved=provider_keys, digest_paths=digest_paths,
         ).authenticate
     else:
-        authenticate = SharedTokenAuth(token, policy).authenticate
+        identify = SharedTokenAuth(token, policy).authenticate
+    memory = BodyMemory.configure(environ)
+
+    async def authenticate(request: Request):
+        access = await identify(request)
+        memory.admit(request, None if access is None else access.client_id, shared=access is None)
+        return access
 
     batch_key = environ.get("FORGEBENCH_BATCH_API_KEY")
     if batch_key is not None:
@@ -690,13 +697,14 @@ def create_app(
                     body = decode_object(await request.body())
                 else:
                     raw = await request.body()
+                    hold_values(request, raw)
                     if engine is not None:
                         prepared = engine.prepare(path, raw)
                     body = decode(raw) if prepared is None else prepared
         except (ValueError, RecursionError) as exc:
             raise HTTPException(400, "Expected JSON") from exc
-        # A stalled upload can outlive the grant checked at the headers.
-        if recheck_after_upload and await authenticate(request) != access:
+        # A stalled upload can outlive the grant checked at the headers. A quick one can't by much.
+        if (recheck_after_upload or request.scope[ROOM].slow) and await authenticate(request) != access:
             raise HTTPException(403, "Gateway grant changed during upload")
         if prepared is not None:
             # The engine accepts only fields that the checks below would leave alone.

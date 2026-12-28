@@ -18,6 +18,7 @@ from starlette.routing import Match, Route as StarletteRoute, Router
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from . import standalone_discovery as discovery
+from .body_memory import ROOM, BodyRefused, Room
 from .gateway_core.results import PATH_COUNT_TOKENS, PATH_MESSAGES, PATH_RESPONSES_COMPACT
 from .providers import cost_estimate, token_counter
 from .providers.request_json import strict_json
@@ -112,6 +113,7 @@ def _with_request_ids(app: ASGIApp, *, litellm_correlation: bool, direct: bool =
         if litellm_correlation:
             scope[_GRANTED_ALIAS] = _GrantedAlias()
         scope[DIRECT_SEND] = send if direct else None
+        scope[ROOM] = room = Room()
 
         def send_with_request_id(message: Message) -> Awaitable[None]:
             if message["type"] == "http.response.start":
@@ -141,6 +143,7 @@ def _with_request_ids(app: ASGIApp, *, litellm_correlation: bool, direct: bool =
             # The server's send refers to this scope. Left in place, every request
             # would wait for the garbage collector, whose pauses delay other requests.
             scope[DIRECT_SEND] = None
+            room.release()
 
     return with_request_id
 
@@ -168,6 +171,8 @@ async def _refusal(request: Request, exc: StarletteHTTPException) -> Response:
     param = None
     if isinstance(exc, discovery.ModelNotConfigured):
         code, param = "model_not_found", "model"
+    elif isinstance(exc, BodyRefused):
+        code = exc.code
     body = refusal_body(request, status, exc.detail, code=code, param=param)
     return JSONResponse(body | {"detail": exc.detail}, status_code=status, headers=exc.headers)
 
