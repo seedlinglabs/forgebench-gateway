@@ -11,6 +11,7 @@ import logging
 import os
 import random
 import unittest
+from dataclasses import replace
 from hashlib import sha256
 from time import time
 from unittest.mock import patch
@@ -462,7 +463,9 @@ class PreparedRequestTest(unittest.TestCase):
             ]}]}
             raw = json.dumps({"model": "chat", **body}).encode()
             call = execution.Call.from_request(CHAT, "chat", "openai", False, {"model": CHAT_MODEL, **body})
-            self.assertEqual(engine.prepare(CHAT, raw).call, call)
+            made = engine.prepare(CHAT, raw).call
+            self.assertGreaterEqual(made.input_ceiling, len(raw))  # Without a server, only the engine knows the length.
+            self.assertEqual(replace(made, input_ceiling=call.input_ceiling), call)
 
     def test_hostile_input_is_declined_quickly(self):
         engine = self.engine()
