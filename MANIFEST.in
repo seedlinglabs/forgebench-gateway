@@ -1,4 +1,4 @@
-include CONTRIBUTING.md THIRD_PARTY_NOTICES.md
+include CHANGELOG.md CONTRIBUTING.md THIRD_PARTY_NOTICES.md
 include docs/*.md docs/brand/*.png
 include gateway_accel/*.c gateway_accel/*.h gateway_accel/pyproject.toml
 include requirements-test.txt

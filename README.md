@@ -153,4 +153,4 @@ before using provider-specific options.
 - [Refresh client grants from a trusted publisher](docs/guide.md#accept-grants-from-a-trusted-publisher)
 - [Handle SDK errors](docs/guide.md#handle-gateway-errors-from-an-sdk)
 
-[Contributor guide](CONTRIBUTING.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+[Changelog](CHANGELOG.md) · [Contributor guide](CONTRIBUTING.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)

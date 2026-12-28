@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "forgebench-gateway"
-version = "1.0.0rc4"
+version = "1.0.0rc5"
 description = "Self-hosted AI gateway with model routing, client permissions and shared spending limits"
 readme = "README.md"
 requires-python = ">=3.12,<3.14"

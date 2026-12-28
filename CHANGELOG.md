@@ -1,0 +1,55 @@
+# Changelog
+
+## 1.0.0rc5
+
+### Check before you upgrade
+
+- **Valkey over TLS.** The gateway now checks that the server's certificate
+  names the host in a `rediss://` URL. If your URL has an IP address or another
+  name, [fix the URL or the certificate](docs/guide.md#managed-storage-and-shared-policy-state)
+  first. Otherwise every call that needs Valkey gets a 503.
+- **Request bodies have limits.** One body can have up to 64 MiB, and all open
+  bodies of a worker share a quarter of the memory. Requests beyond that get
+  413, 429 or 503 before they are read. A body that arrives too slowly gets 408.
+  See [the settings](docs/guide.md#limit-the-memory-of-request-bodies).
+- **Proxy settings.** The gateway doesn't start if `httpx` can't use the proxy
+  variables, for example with an IPv6 range in `NO_PROXY`. Before, it started
+  and every provider request failed.
+
+### Budgets
+
+- Usage that can't be true for a request is no longer charged. The reply is
+  delivered, [the hold stays pending](docs/budgets.md#what-happens-on-a-call) and a
+  warning names it. On Valkey, such a reply was lost with a 503 that SDKs retry.
+- A paid reply is delivered even if its settlement is late. The settlement
+  repeats in the background.
+- SQLite writes the waiting charges of a worker in one transaction, and
+  workers take turns.
+- `valkey_budget_allowances` and `valkey_pipeline` reduce round trips to Valkey.
+  Both are off by default.
+
+### Safety
+
+- An error after a provider's 2xx answer always has `x-should-retry: false`, so
+  that SDKs don't pay twice. This now also covers embeddings, images, audio,
+  reranking, moderation, OCR, Responses and failures of the gateway itself.
+- Checked aliases pass only known members of a buffered reply, a Messages reply
+  and a stored reply, so that a tool call can't hide in an unknown one.
+- If an upload takes a second or more, the client's key is checked again before
+  anything is sent to the provider.
+- Idempotency claims and key revocations survive a power failure.
+- Error texts also hide keys that follow a JSON escape such as `\n`.
+
+### Performance
+
+- `python -m forgebench_gateway.workers` serves one port from several processes.
+- The optional C extension can read, check and write whole requests. See
+  [the settings](docs/guide.md#speed-up-large-requests).
+- Provider connections are reused more, and streams, tools and long
+  conversations need less CPU.
+
+### Fixes
+
+- A client that is cancelled while it takes a slot or minute in Valkey gives it back.
+- A WebM upload with an impossible length gets 413 instead of 500.
+- A batch submission without a usable answer is logged with its budget hold.

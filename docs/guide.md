@@ -85,7 +85,7 @@ When installing a wheel, use the wheel path with the extra names in brackets.
 For example, from the directory that contains the downloaded wheel, run
 
 ```sh
-python -m pip install "./forgebench_gateway-1.0.0rc4-py3-none-any.whl[metrics,valkey]"
+python -m pip install "./forgebench_gateway-1.0.0rc5-py3-none-any.whl[metrics,valkey]"
 ```
 
 For each `requirements-NAME.txt` below, the matching wheel extra is `NAME`.
