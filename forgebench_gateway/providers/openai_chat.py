@@ -107,6 +107,25 @@ def _openai_registry() -> frozenset[str]:
     return frozenset(k for k, v in rows.items() if isinstance(v, dict) and v.get("mode") == "chat")
 
 
+# Search and audio models charge for more than tokens. The chat models take other parameters.
+_NEW_MODEL = re.compile(r"gpt-[5-9](?:\.[0-9]+)?(?:-[a-z0-9]+)*")
+_SPECIAL_MODEL = re.compile("search|audio|realtime|live|image|transcribe|tts|video|chat")
+_EFFORTS = frozenset({"minimal", "low", "medium", "high", "xhigh", "max"})
+
+
+def new_model(upstream: str) -> bool:
+    """Whether a model that is not in the catalog is an ordinary text model by its name.
+
+    The catalog decides which parameters a model takes and keeps out models with other
+    charges. A new model gets no parameter dropped or renamed on a guess: what OpenAI's
+    current text models refuse is refused here, and OpenAI checks the rest.
+    """
+    return (
+        _NEW_MODEL.fullmatch(upstream) is not None and _SPECIAL_MODEL.search(upstream) is None
+        and upstream not in _openai_registry()
+    )
+
+
 def _snapshot_function_choice(tools: Any, choice: Any) -> bool:
     if not isinstance(tools, list):
         return False
@@ -479,10 +498,11 @@ class _Request:
             raise HandBack("invalid stream_options")
         openai_wire = family.litellm_prefix == "openai/"
         openai_host = family.name == "openai"
-        gpt5 = openai_wire and _gpt5(upstream)
+        fresh = openai_host and new_model(upstream)
+        gpt5 = openai_wire and (fresh or _gpt5(upstream))
         if openai_host:
             # LiteLLM picks its parameter rules by registry membership and name; outside the snapshot both are unknown.
-            if upstream not in _openai_registry():
+            if upstream not in _openai_registry() and not fresh:
                 raise UnknownChatModel("an OpenAI model outside the pinned registry snapshot")
             if re.match(r"o\d", upstream):
                 raise HandBack("o-series: LiteLLM's o-series rules")
@@ -514,11 +534,12 @@ class _Request:
             ):
                 raise HandBack("GPT-5/6 sampling parameters LiteLLM keeps or drops by its model map")
             if effort not in (None, "none") and effort not in _GPT5_PLAIN_EFFORT and not (
-                upstream == "gpt-5" and effort in ("max", "low")
+                fresh and effort in _EFFORTS
+            ) and not (                upstream == "gpt-5" and effort in ("max", "low")
             ):
                 raise HandBack("a GPT-5/6 effort LiteLLM checks against its model map")
             if upstream != "gpt-5" and payload.get("tools") and "tool_choice" in payload:
-                if upstream not in _GPT5_TOOL_SNAPSHOTS or not _snapshot_function_choice(
+                if not (fresh or upstream in _GPT5_TOOL_SNAPSHOTS) or not _snapshot_function_choice(
                     payload["tools"], payload["tool_choice"]
                 ):
                     raise HandBack("tool_choice, which LiteLLM keeps by its model map")

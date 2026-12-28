@@ -206,7 +206,11 @@ def withhold_http_error(
     """Keep the provider's status, retry delay and error identifiers without its message."""
     withheld = NativeHTTPError(
         error.status_code, message,
-        headers={"retry-after": error.retry_after} if error.retry_after is not None else {},
+        headers={
+            name: value for name, value in (
+                ("retry-after", error.retry_after), ("x-should-retry", error.headers.get("x-should-retry")),
+            ) if value is not None
+        },
         fields={
             name: value for name, value in error.provider_fields.items()
             if not any(value in secret or secret in value for secret in encrypted)

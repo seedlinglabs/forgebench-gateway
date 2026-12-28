@@ -12,20 +12,24 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
-from math import ceil
+from math import ceil, inf
 from typing import TYPE_CHECKING
 
+from . import media_sizing
 from .budget import BudgetStore, Hold, _amount, budget_admit
 from .errors import ConfigurationError, GatewayError, LimitExceeded
-from .results import PATH_MESSAGES, PATH_RESPONSES, PATH_RESPONSES_COMPACT
+from .rate_limit import keep_estimate
+from .results import PATH_COUNT_TOKENS, PATH_MESSAGES, PATH_RESPONSES, PATH_RESPONSES_COMPACT
 
 if TYPE_CHECKING:
     from ..providers.execution import Call, Finish, Outcome
 
 NOT_ONLY_TOKENS = (
     "A budget covers tokens at the model's normal price only. Remove web search and other tools that the provider "
-    "runs, faster service tiers, images, audio and files from the request"
+    "runs, faster service tiers, audio and files from the request"
 )
+NO_PRICE = "This model has no price for this operation, so it is unavailable with a budget"
+NO_IMAGE_RULE = "No rule is known for how this model bills images, so they are unavailable with a budget"
 NO_LIMIT = "Provide one positive output limit and a valid choice count"
 NO_LONGEST = (
     "Set an output limit in the request, or ask the operator to set max_output_tokens in this model's price"
@@ -259,32 +263,34 @@ def _text_admit(
     attempt_id: Callable[[Call], str],
 ) -> Callable[[str, Call], Awaitable[Finish]]:
     async def admit(client_id: str, call: Call) -> Finish:
+        if call.path == PATH_COUNT_TOKENS:
+            # Anthropic's token counting guide: "Token counting is free to use".
+            return keep_estimate
         store = stores.get(client_id)
         if store is None:
             raise GatewayError(403, "Gateway budget unavailable")
         rate = lookup(client_id, call)
         if rate is None:
-            raise GatewayError(503, "Text pricing unavailable")
+            raise GatewayError(400, NO_PRICE)
 
         def quote(call: Call) -> Hold:
             if isinstance(rate, MessagesRates) and (
                 call.path != PATH_MESSAGES or call.provider != "anthropic"
             ):
-                raise GatewayError(503, "Text pricing unavailable")
+                raise GatewayError(400, NO_PRICE)
             if isinstance(rate, OpenAIChatRates) and (
                 call.path != "/v1/chat/completions" or call.provider != "openai"
             ):
-                raise GatewayError(503, "Text pricing unavailable")
+                raise GatewayError(400, NO_PRICE)
             if isinstance(rate, OpenAIResponsesRates) and (
                 call.path not in (PATH_RESPONSES, PATH_RESPONSES_COMPACT) or call.provider != "openai"
             ):
-                raise GatewayError(503, "Text pricing unavailable")
+                raise GatewayError(400, NO_PRICE)
             if call.path not in ("/v1/chat/completions", PATH_MESSAGES, PATH_RESPONSES, PATH_RESPONSES_COMPACT):
-                raise GatewayError(400, "This operation is unavailable with a budget")
+                raise GatewayError(400, NO_PRICE)
             bound = call.prompt_bound
             if (
                 bound.unbounded
-                or bound.images
                 or bound.pdf_pages
                 or bound.audio_seconds
                 or bound.audio_tokens
@@ -292,16 +298,26 @@ def _text_admit(
             ):
                 # Clients retry a 503, and this request will never fit.
                 raise GatewayError(400, NOT_ONLY_TOKENS)
+            pictures = 0
+            if bound.images:
+                pictures = media_sizing.billed_image_tokens(
+                    call.provider, call.upstream_model, bound.images, bound.low_detail_images, bound.image_dims,
+                )
+                if pictures == inf:
+                    raise GatewayError(400, NO_IMAGE_RULE)
             reserve_max = isinstance(rate, TextRates) and rate.reserve_max_output
             completion = call.requested_output_tokens if reserve_max else call.estimated_completion_tokens
-            prompt = call.estimated_prompt_tokens
+            # The estimate has a typical size for each image. Hold the largest one instead.
+            prompt = call.estimated_prompt_tokens + max(0, pictures - bound.images * (
+                media_sizing.CLAUDE_IMAGE_TOKENS if call.provider == "anthropic" else 1500
+            ))
             if reserve_max:
                 if completion is None and call.choices is not None and rate.max_output_tokens is not None:
                     completion = rate.max_output_tokens * call.choices
                 if completion is None:
                     raise GatewayError(400, NO_LIMIT if call.choices is None else NO_LONGEST)
                 ceiling = bound.text if call.input_ceiling is None else call.input_ceiling
-                prompt = max(prompt, ceil(ceiling))
+                prompt = max(prompt, ceil(ceiling) + pictures)
             if completion is None:
                 raise GatewayError(400, NO_LIMIT)
             estimate = rate.cost(prompt, completion)

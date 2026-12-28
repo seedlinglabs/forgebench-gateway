@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 from .budget import BudgetStore, Hold, _amount, budget_admit
 from .errors import GatewayError
+from .text_pricing import NO_PRICE
 
 if TYPE_CHECKING:
     from ..providers.unit_execution import UnitCall, UnitFinish, UnitOutcome
@@ -74,7 +75,7 @@ def scoped_embeddings_budget_admit(
             or not isinstance(estimate, Decimal) or not estimate.is_finite()
             or estimate <= 0 or estimate != estimate.to_integral_value()
         ):
-            raise GatewayError(503, "Embeddings pricing unavailable")
+            raise GatewayError(400, NO_PRICE)
 
         def quote(request: UnitCall) -> Hold:
             tokens = int(estimate)

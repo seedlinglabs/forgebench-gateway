@@ -47,6 +47,26 @@ def gemini_tiles(dims: Dims) -> float:
     return 258 * math.ceil(w / crop) * math.ceil(h / crop)
 
 
+def openai_image_tokens(dims: Dims) -> int:
+    """The dearest of OpenAI's two size rules, for an image whose size is known. Images are only made
+    smaller. Patches of 32 px cost up to 2.46 tokens each. Tile models take at most 8 tiles, 1,445 tokens."""
+    if dims is None:
+        return 73_800
+    patches = min(30_000, math.ceil(dims[0] / 32) * math.ceil(dims[1] / 32))
+    return max(1445, math.ceil(patches * 246 / 100))
+
+
+def billed_image_tokens(family: str, model: str, images: int, low: int, dims: tuple[Dims, ...]) -> float:
+    """The most tokens that all images of a request are billed as. math.inf if no rule is published.
+
+    The family decides where it can, because the operator chooses Azure's deployment names."""
+    if family in ("openai", "azure"):
+        if "gpt-4o-mini" in model or family == "azure":
+            return images * 73_800
+        return sum(map(openai_image_tokens, dims + (None,) * (images - len(dims))))
+    return image_tokens_bound("claude" if family == "anthropic" else model, images, low, dims, None)
+
+
 def image_token_bound(model: Optional[str], low_detail: bool, dims: Dims = None) -> float:
     """Documented maximum tokens ONE image can cost on ``model``'s provider, math.inf if none is
     published. ``model=None`` = the dearest bound across the providers below. ``dims`` (pixels,

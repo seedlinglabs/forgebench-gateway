@@ -27,11 +27,11 @@ from ..gateway_core.results import (
     PATH_RESPONSES_INPUT_TOKENS,
     GatewayCompletion,
 )
-from ..prompt_sizing import PromptBound, claude_media_sizes, claude_pdf_estimate, token_sizes
+from ..prompt_sizing import PromptBound, claude_media_sizes, claude_pdf_estimate, token_sizes, with_images
 from ..request_limits import BODY_LENGTH
 from ..sse_frame import event_pieces
 from . import customer_gateway, plausible
-from .responses import has_hosted_tools, responses_usage
+from .responses import has_hosted_tools, images as response_images, responses_usage
 from .streams import SseEvents
 from .usage import anthropic_usage
 
@@ -130,6 +130,8 @@ class Call:
             # Chat already includes image_url and file parts. Messages exposes text only.
             sizes = claude_media_sizes(sizes, extra, None if path == CHAT else upstream.get("messages"))
         prompt, completion, bound = sizes
+        if path == PATH_RESPONSES and (pictures := response_images(upstream)):
+            prompt, completion, bound = with_images(sizes, extra, pictures)
         if strict_holds.beyond_tokens(upstream, messages=path == PATH_MESSAGES) or (
             path == PATH_RESPONSES and has_hosted_tools(upstream)
         ):

@@ -373,6 +373,18 @@ def token_sizes(
     return prompt, completion_size(prompt, extra), bound
 
 
+def with_images(
+    sizes: tuple[int, int, PromptBound], extra: dict[str, Any], images: list[dict[str, Any]],
+) -> tuple[int, int, PromptBound]:
+    """Add the images that a Responses text view leaves out. Each has a url and a detail."""
+    prompt, _, bound = sizes
+    prompt += len(images) * _IMAGE_PART_TOKEN_ESTIMATE
+    return prompt, completion_size(prompt, extra), replace(
+        bound, images=len(images), low_detail_images=sum(image["detail"] == "low" for image in images),
+        image_dims=tuple(media_sizing.inline_image_dims(image["url"]) for image in images),
+    )
+
+
 _MEDIA_BLOCKS = ("image", "document", "search_result")
 
 

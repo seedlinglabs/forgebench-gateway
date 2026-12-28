@@ -81,7 +81,7 @@ def _image_bytes(value: Any) -> int:
                 if isinstance(child, (dict, list)):
                     stack.append(child)
                 elif isinstance(child, str) and key in _IMAGE_KEYS and (
-                    child.startswith("data:image/")
+                    child[:11].lower() == "data:image/"
                     or key == "data" and str(node.get("media_type") or node.get("mimeType")).startswith("image/")
                 ):
                     size += len(child)

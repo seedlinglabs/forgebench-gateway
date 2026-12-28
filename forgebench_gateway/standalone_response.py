@@ -193,7 +193,9 @@ def limit_refusal(
     body = refusal_body(request, status, message)
     if code is not None:
         body["error"]["code"] = code
-    headers = None if retry_after is None else {"Retry-After": retry_after}
+    headers = {} if retry_after is None else {"Retry-After": retry_after}
+    if code == "insufficient_quota":
+        headers["x-should-retry"] = "false"  # The next call will not fit either. Clients would try ten times.
     return JSONResponse(body, status_code=status, headers=headers)
 
 

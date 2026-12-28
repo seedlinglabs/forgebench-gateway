@@ -18,7 +18,8 @@ from .embeddings_pricing import scoped_embeddings_budget_admit
 from .errors import ConfigurationError, GatewayError
 from .media_sizing import MAX_SPEECH_CHARACTERS
 from .sqlite_budget import SQLiteBudgetGroup, prepare_ledger
-from .text_pricing import TextRates, scoped_text_budget_admit
+from .rate_limit import keep_estimate
+from .text_pricing import NO_PRICE, TextRates, scoped_text_budget_admit
 
 _CLIENT_NAMESPACE = "standalone-policy-client"
 
@@ -207,7 +208,7 @@ def _speech_admission(stores, rates, attempt_id):
             or not isinstance(length, Decimal) or not length.is_finite()
             or not 0 < length <= MAX_SPEECH_CHARACTERS or length != length.to_integral_value()
         ):
-            raise GatewayError(503, "Speech pricing unavailable")
+            raise GatewayError(400, NO_PRICE)
         return Hold(attempt_id(call), int(length) * rate)
 
     def measure(call, outcome):
@@ -241,6 +242,8 @@ def priced_hooks(
             raise GatewayError(503, "Gateway budget unavailable") from None
 
     async def units(client, call):
+        if call.path == "/v1/moderations" and call.provider == "openai":
+            return keep_estimate  # OpenAI's moderation guide: "The moderation endpoint is free to use".
         try:
             if call.path == "/v1/audio/speech":
                 return await admit_speech(client, call)

@@ -17,7 +17,7 @@ from ..gateway_core.results import (
     PATH_RESPONSES_COMPACT,
     PATH_RESPONSES_INPUT_TOKENS,
 )
-from ..gateway_core.text_pricing import PricedTextFinish
+from ..gateway_core.text_pricing import NO_PRICE, PricedTextFinish
 from . import (
     anthropic_chat,
     anthropic_messages,
@@ -342,15 +342,15 @@ async def _customer_responses(target, path, body, headers, admit):
 def _priced(admit):
     """Refuse a send unless admission reserved it at an exact catalog price."""
     if admit is None:
-        raise GatewayError(503, "Text pricing unavailable")
+        raise GatewayError(400, NO_PRICE)
 
     async def admit_priced(call):
         finish = await admit(call)
         if isinstance(finish, PricedTextFinish):
             return finish
         with anyio.CancelScope(shield=True):
-            await finish(execution.Outcome("failed", None, 503))
-        raise GatewayError(503, "Text pricing unavailable")
+            await finish(execution.Outcome("failed", None, 400))
+        raise GatewayError(400, NO_PRICE)
 
     return admit_priced
 
@@ -563,7 +563,7 @@ def _text_deployment_request(path, body) -> bool:
     if path == PATH_RESPONSES:
         return isinstance(body.get("instructions", ""), str) and responses.is_text_input(
             body.get("input"), allow_output_parts=True,
-        )
+        ) and not responses.images(body)
     if path == PATH_MESSAGES and not _text_content(body.get("system")):
         return False
     return all(

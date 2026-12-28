@@ -1,5 +1,6 @@
 """Requests as real applications send them, reduced to synthetic text, with and without a budget."""
 
+import base64
 import copy
 import json
 import unittest
@@ -9,10 +10,11 @@ import httpx
 
 from forgebench_gateway.gateway_core.budget import MemoryBudget
 from forgebench_gateway.gateway_core.client_keys import ClientAccess, MemoryClientKeys
+from forgebench_gateway.gateway_core.rate_limit import MinuteLimiter
 from forgebench_gateway.gateway_core.text_pricing import NOT_ONLY_TOKENS, TextRates, scoped_text_budget_admit
 from forgebench_gateway.standalone import create_app
 
-RESPONSES, CHAT = "/v1/responses", "/v1/chat/completions"
+RESPONSES, CHAT, MESSAGES = "/v1/responses", "/v1/chat/completions", "/v1/messages"
 MODELS = {"sol": "openai/gpt-6.2-sol", "mini": "openai/gpt-5.4-mini"}
 SEARCH = {"type": "web_search", "external_web_access": True}
 
@@ -60,7 +62,8 @@ CODEX = {
 
 
 class RealClientsTest(unittest.IsolatedAsyncioTestCase):
-    async def start(self, *, price=None, tools=None, models=MODELS):
+    async def start(self, *, price=None, tools=None, models=MODELS, limits=None):
+        self.reply = None
         self.sent, self.budget = [], MemoryBudget(10**9)
         keys = MemoryClientKeys()
         keys.register("client", ClientAccess("a", frozenset(models)))
@@ -72,9 +75,10 @@ class RealClientsTest(unittest.IsolatedAsyncioTestCase):
         app = create_app(
             environ={
                 "FORGEBENCH_GATEWAY_MODELS": json.dumps(models), "OPENAI_API_KEY": "provider-key",
-                "ANTHROPIC_API_KEY": "provider-key",
+                "ANTHROPIC_API_KEY": "provider-key", "GEMINI_API_KEY": "provider-key", "COHERE_API_KEY": "provider-key",
+                "MISTRAL_API_KEY": "provider-key",
             },
-            client_keys=keys, mock_provider=self.provider, tool_allowlists=tools, **options,
+            client_keys=keys, mock_provider=self.provider, tool_allowlists=tools, client_limits=limits, **options,
         )
         await self.enterAsyncContext(app.router.lifespan_context(app))
         self.api = await self.enterAsyncContext(httpx.AsyncClient(
@@ -84,6 +88,12 @@ class RealClientsTest(unittest.IsolatedAsyncioTestCase):
 
     def provider(self, request):
         self.sent.append(request)
+        if self.reply is not None:
+            return httpx.Response(self.reply[0], json=self.reply[1], headers=self.reply[2] if len(self.reply) > 2 else None)
+        if request.url.path == MESSAGES:
+            return httpx.Response(200, json={
+                "id": "m", "type": "message", "role": "assistant", "model": "m", "stop_reason": "end_turn",
+                "content": [], "usage": {"input_tokens": 4, "output_tokens": 3}})
         return httpx.Response(200, json={
             "id": "resp_1", "object": "response", "status": "completed", "model": "m", "error": None, "output": [],
             "usage": {"input_tokens": 30, "output_tokens": 5, "total_tokens": 35,
@@ -150,7 +160,7 @@ class RealClientsTest(unittest.IsolatedAsyncioTestCase):
     async def test_a_reply_without_a_limit_needs_the_models_maximum(self):
         body = {"model": "sol", "input": "Hi"}
         await self.start(price=TextRates(2, 5, reserve_max_output=True))
-        self.assertIn("output limit", await self.refused(body))
+        self.assertIn("max_output_tokens", await self.refused(body))
         await self.start(price=TextRates(0, 10**9, reserve_max_output=True, max_output_tokens=2))
         self.assertIn("insufficient_quota", await self.refused(body, 429))
         for wrong in (0, -1, True, "9", 2**53):
@@ -173,6 +183,106 @@ class RealClientsTest(unittest.IsolatedAsyncioTestCase):
         past = {"type": "web_search_call", "id": "ws_1", "status": "completed", "action": {"type": "search", "query": "ferry"}}
         reply = await self.api.post(RESPONSES, json={"model": "mini", "input": [past, {"role": "user", "content": "Hi"}]})
         self.assertEqual(reply.status_code, 200, reply.text)
+
+    async def test_images_hold_the_most_they_can_cost(self):
+        small = "data:image/png;base64," + base64.b64encode(
+            b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR" + (1920).to_bytes(4) + (1080).to_bytes(4) + bytes(3000)).decode()
+        chat = {"model": "mini", "max_tokens": 100, "messages": [{"role": "user", "content": [
+            {"type": "text", "text": "What?"}, {"type": "image_url", "image_url": {"url": small}}]}]}
+        shot = {"type": "input_image", "image_url": small, "detail": "high"}
+        body = {"model": "mini", "max_output_tokens": 100, "input": [
+            {"role": "user", "content": [{"type": "input_text", "text": "What?"}, shot]},
+            {"type": "custom_tool_call", "call_id": "c", "name": "exec", "input": "look"},
+            {"type": "custom_tool_call_output", "call_id": "c", "output": [shot]},
+        ]}
+        picture = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": small[22:]}}
+        messages = {"model": "claude", "max_tokens": 100, "messages": [{"role": "user", "content": [
+            picture, {"type": "tool_result", "tool_use_id": "t", "content": [picture]}]}]}
+        for path, request, tokens in ((CHAT, chat, 5019), (RESPONSES, body, 2 * 5019), (MESSAGES, messages, 2 * 4784)):
+            for strict in (False, True):
+                with self.subTest(path=path, strict=strict):
+                    await self.start(price=TextRates(1, 0, reserve_max_output=strict), models={**MODELS, "claude": "anthropic/claude-sonnet-5-6"})
+                    self.reply = 500, {"error": {"message": "failed"}}
+                    reply = await self.api.post(path, json=request)
+                    self.assertEqual((reply.status_code, len(self.sent)), (500, 1), reply.text)
+                    held = (await self.budget.snapshot()).held
+                    # The strict hold adds every byte that is not part of an image, and the margins.
+                    self.assertTrue(tokens <= held < tokens + (2500 if strict else 300), (tokens, held))
+        await self.start(price=TextRates(1, 1), models={"own": "cohere/command-r-plus-08-2024"})
+        await self.refused({**chat, "model": "own"}, path=CHAT)
+
+    async def test_what_a_provider_charges_beyond_tokens_never_runs_unpriced(self):
+        hi = {"max_tokens": 9, "messages": [{"role": "user", "content": "Hi"}]}
+        for path, extra in (
+            *((MESSAGES, {"tools": [{"type": kind, "name": "x"}]}) for kind in (
+                "web_search_20250305", "web_fetch_20250910", "code_execution_20250825", "tool_search_tool_regex_20251119")),
+            (MESSAGES, {"mcp_servers": [{"type": "url", "url": "https://a.example", "name": "a"}]}), (MESSAGES, {"speed": "fast"}),
+            (MESSAGES, {"inference_geo": "us"}), (MESSAGES, {"service_tier": "priority"}), (MESSAGES, {"container": "c"}),
+            (MESSAGES, {"context_management": {"edits": [{"type": "compact_20260112"}]}}), (CHAT, {"service_tier": "priority"}),
+        ):
+            for strict in (False, True):
+                with self.subTest(extra=extra, strict=strict):
+                    await self.start(price=TextRates(1, 1, reserve_max_output=strict), models={"claude": "anthropic/claude-sonnet-5-6", "chat": "openai/gpt-4.1-mini"})
+                    text = await self.refused({**hi, "model": "claude" if path == MESSAGES else "chat", **extra}, path=path)
+                    self.assertIn("budget covers tokens", text)
+        await self.start(price=TextRates(1, 1), models={"claude": "anthropic/claude-sonnet-5-6"})
+        tools = [{"type": "bash_20250124", "name": "bash"}, {"name": "f", "input_schema": {"type": "object"}}]
+        self.assertEqual((await self.api.post(MESSAGES, json={**hi, "model": "claude", "tools": tools})).status_code, 200)
+
+    async def test_a_spent_budget_tells_clients_to_stop(self):
+        models = {**MODELS, "claude": "anthropic/claude-sonnet-5-6", "gemini": "gemini/gemini-2.5-flash"}
+        await self.start(price=TextRates(10**9, 1), models=models)
+        hi = [{"role": "user", "content": "Hi"}]
+        for path, body in (
+            (CHAT, {"model": "mini", "messages": hi, "max_tokens": 9}), (MESSAGES, {"model": "claude", "messages": hi, "max_tokens": 9}),
+            (RESPONSES, {"model": "mini", "input": "Hi"}),
+            ("/v1beta/models/gemini:generateContent", {"contents": [{"role": "user", "parts": [{"text": "Hi"}]}]}),
+        ):
+            reply = await self.api.post(path, json=body)
+            self.assertEqual((reply.status_code, reply.headers.get("x-should-retry")), (429, "false"), (path, reply.text))
+        await self.start(price=None, limits={"a": MinuteLimiter(rpm=1)})
+        for status in (200, 429):
+            reply = await self.api.post(RESPONSES, json={"model": "mini", "input": "Hi"})
+            self.assertEqual((reply.status_code, reply.headers.get("x-should-retry")), (status, None))
+        self.assertIn("retry-after", reply.headers)
+
+    async def test_the_providers_own_advice_reaches_the_client(self):
+        await self.start()
+        for body in ({"model": "mini", "input": "Hi"}, CODEX):
+            for value, expected in (("false", "false"), ("true", None), ("secret", None)):
+                self.reply = 500, {"error": {"message": "failed"}}, {"x-should-retry": value}
+                reply = await self.api.post(RESPONSES, json=body)
+                self.assertEqual((reply.status_code, reply.headers.get("x-should-retry")), (500, expected))
+
+    async def test_stored_references_name_the_setting(self):
+        await self.start()
+        user = {"role": "user", "content": "Hi"}
+        for change in (
+            {"input": [user, {"type": "item_reference", "id": "msg_1"}]}, {"previous_response_id": "resp_1"}, {"store": True},
+        ):
+            self.assertIn("Set store to false", await self.refused({"model": "mini", "input": [user], **change}))
+
+    async def test_free_calls_need_no_price_and_take_no_money(self):
+        models = {"claude": "anthropic/claude-sonnet-5-6", "moderate": "openai/omni-moderation-latest", "other": "mistral/mistral-moderation-latest"}
+        await self.start(price=TextRates(10**9, 10**9), models=models)
+        self.reply = 200, {"input_tokens": 9}
+        reply = await self.api.post(MESSAGES + "/count_tokens", json={"model": "claude", "messages": [{"role": "user", "content": "Hi"}]})
+        self.assertEqual((reply.status_code, reply.json()), (200, {"input_tokens": 9}))
+        self.assertEqual((await self.budget.snapshot()).held, 0)
+
+    async def test_a_new_text_model_works_in_chat(self):
+        names = ("gpt-6.2-sol", "gpt-7", "gpt-6.2-search", "gpt-6-audio", "gpt-7-realtime", "gpt-6-tts", "my-model", "gpt-5-chat-9")
+        await self.start(models={name: "openai/" + name for name in names})
+        self.reply = 200, {"id": "c", "object": "chat.completion", "created": 1, "model": "m", "choices": [
+            {"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "Hi"}}]}
+        body = {"messages": [{"role": "user", "content": "Hi"}], "max_completion_tokens": 9, "reasoning_effort": "low",
+                "tools": [{"type": "function", "function": {"name": "f", "parameters": {"type": "object"}}}], "tool_choice": "auto"}
+        for name in names[:2]:
+            self.assertEqual((await self.api.post(CHAT, json={"model": name, **body})).status_code, 200, name)
+            sent = json.loads(self.sent[-1].content)
+            self.assertEqual((sent["model"], sent["reasoning_effort"], sent["tool_choice"]), (name, "low", "auto"))
+        for name in names[2:]:
+            self.assertIn("bundled", await self.refused({"model": name, **body}, path=CHAT))
 
     async def test_nothing_else_gets_through(self):
         await self.start()
@@ -199,7 +309,6 @@ class RealClientsTest(unittest.IsolatedAsyncioTestCase):
         for change in (
             {"client_metadata": {"a": 1}}, {"client_metadata": "a"}, {"client_data": {}}, {"metadata": {"a": "b"}},
             {"input": [{**user, "id": "ms_1"}]}, {"input": [{**user, "type": "message", "id": 1}]},
-            {"input": [user, {"type": "item_reference", "id": "msg_1"}]},
             {"input": [{"type": "additional_tools", "role": "user", "tools": []}, user]},
             {"input": [{"type": "custom_tool_call", "call_id": "c", "name": "a", "input": "", "caller": {}}, user]},
             {"input": [{"type": "custom_tool_call_output", "call_id": "c", "output": [{"type": "input_file", "file_id": "f"}]}]},

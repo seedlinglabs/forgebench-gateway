@@ -25,6 +25,7 @@ from .gateway_core.results import (
     PATH_COUNT_TOKENS, PATH_MESSAGES, PATH_RESPONSES, PATH_RESPONSES_COMPACT,
     GatewayCompletion, GatewayStream, PassthroughResult,
 )
+from .gateway_core.text_pricing import NO_PRICE
 from .gateway_core.tool_permissions import ToolPermissionError, check_response_tools
 from .providers import (
     checked_chat_stream, checked_messages, execution, messages_bridge, messages_reply, native, transport,
@@ -81,7 +82,7 @@ class ProviderDispatch:
             path = request.scope["route"].path
             if path == PATH_RESPONSES_COMPACT and not self.has_token_hook:
                 # Refuse here, before minute admission spends the client's quota.
-                raise GatewayError(503, "Text pricing unavailable")
+                raise GatewayError(400, NO_PRICE)
             release_slot = await self.acquire_slots(access)
             headers = MutableHeaders(
                 raw=[item for item in request.scope["headers"] if item[0] not in (b"authorization", b"x-api-key")]

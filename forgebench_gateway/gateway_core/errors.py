@@ -224,4 +224,7 @@ def standalone_error(exc: GatewayError) -> tuple[dict, dict]:
 
     error.update({name: exc.provider_fields[name] for name in ("code", "type") if name in exc.provider_fields})
     value = public_retry_after(exc.retry_after)
-    return body, {"Retry-After": value} if value is not None else {}
+    headers = {"Retry-After": value} if value is not None else {}
+    if exc.headers.get("x-should-retry") == "false":
+        headers["x-should-retry"] = "false"  # The provider knows that a repeat can't work.
+    return body, headers

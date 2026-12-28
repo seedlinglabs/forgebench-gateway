@@ -886,7 +886,7 @@ static size_t request(reader *r, size_t i, int claude)
         } else if (IS("max_tokens")) i = positive(r, i, &rec[R_MAX]);
         else if (claude) {
             if (!(IS("system") || IS("temperature") || IS("top_p") || IS("top_k") || IS("stop_sequences") || IS("metadata")
-                  || IS("thinking") || IS("service_tier"))) return fail(r, FIELD);
+                  || IS("thinking"))) return fail(r, FIELD);
             if (IS("system")) {
                 view v = {0};
                 if ((i = texts(r, i, &v)) == FAIL) return FAIL;
@@ -899,7 +899,7 @@ static size_t request(reader *r, size_t i, int claude)
         else if (IS("n")) i = positive(r, i, &rec[R_N]);
         else if (IS("temperature") || IS("top_p") || IS("stop") || IS("presence_penalty") || IS("frequency_penalty")
                  || IS("logit_bias") || IS("logprobs") || IS("top_logprobs") || IS("seed") || IS("parallel_tool_calls")
-                 || IS("service_tier") || IS("store") || IS("prompt_cache_key") || IS("safety_identifier") || IS("user"))
+                 || IS("store") || IS("prompt_cache_key") || IS("safety_identifier") || IS("user"))
             i = value(r, i, NULL, ANY, 0);
         else return fail(r, FIELD);
         if (i == FAIL) return FAIL;

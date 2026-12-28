@@ -59,6 +59,10 @@ _ALLOWED = RESPONSES_FIELDS & {
 }
 _OPENAI_ALLOWED = _ALLOWED | (RESPONSES_FIELDS & {"prompt_cache_key"})
 UNSUPPORTED = "Unsupported OpenAI Responses request"
+NOT_STORED = (
+    "This gateway doesn't store responses. Set store to false in your client "
+    "(Vercel AI SDK: providerOptions.openai.store = false)."
+)
 # Codex describes its installation and session here. OpenAI's API reference has no such
 # field, so check it and leave it out of the request.
 _CLIENT_ONLY = "client_metadata"
@@ -92,7 +96,7 @@ def responses_usage(body_or_event: dict[str, Any]) -> dict[str, Any] | None:
     return usage
 
 
-def _text_output_parts(value: Any) -> bool:
+def _text_output_parts(value: Any, *, images: bool = False) -> bool:
     # OpenAI FunctionCallOutput.output also accepts a content list. Keep only
     # plain input_text parts within this adapter's stateless text contract.
     return isinstance(value, list) and bool(value) and all(
@@ -100,8 +104,29 @@ def _text_output_parts(value: Any) -> bool:
         and part.keys() == {"type", "text"}
         and part["type"] == "input_text"
         and isinstance(part["text"], str)
+        or images and _image(part)
         for part in value
     )
+
+
+def _image(part: Any) -> bool:
+    """An inline or linked image. Stored files belong to an account, not to a client."""
+    return (
+        isinstance(part, dict) and part.get("type") == "input_image"
+        and not part.keys() - {"type", "image_url", "detail"} and isinstance(part.get("image_url"), str)
+        and part.get("detail", "auto") in ("auto", "low", "high", "original")
+    )
+
+
+def images(body: dict) -> list[dict]:
+    """The images of a validated request, as Chat writes them."""
+    items = body.get("input")
+    return [
+        {"url": part["image_url"], "detail": part.get("detail")}
+        for item in (items if isinstance(items, list) else ())
+        for parts in (item.get("content"), item.get("output")) if isinstance(parts, list)
+        for part in parts if isinstance(part, dict) and part.get("type") == "input_image"
+    ]
 
 
 _OUTPUT_ITEM_IDS = {"message": "msg_", "function_call": "fc_", "reasoning": "rs_"}
@@ -254,7 +279,7 @@ def _openai_item(item: dict) -> bool:
         return False
     if kind == "custom_tool_call_output":
         return item.keys() == {"type", "call_id", "output"} and (
-            isinstance(item["output"], str) or _text_output_parts(item["output"])
+            isinstance(item["output"], str) or _text_output_parts(item["output"], images=True)
         )
     return (
         not item.keys() - {"type", "call_id", "name", "input", "namespace"}
@@ -345,7 +370,7 @@ def is_text_input(value: Any, *, allow_output_parts: bool, allow_reasoning: bool
                 if not isinstance(item.get("arguments"), str):
                     return False
             elif not isinstance(item.get("output"), str) and not (
-                allow_output_parts and _text_output_parts(item.get("output"))
+                allow_output_parts and _text_output_parts(item.get("output"), images=True)
             ):
                 return False
         elif kind == "message":
@@ -362,7 +387,9 @@ def is_text_input(value: Any, *, allow_output_parts: bool, allow_reasoning: bool
                     or part.get("type") not in ("input_text", "output_text")
                     or not isinstance(part.get("text"), str)
                     for part in content
-                    if not (allow_output_parts and _assistant_refusal(item, part))
+                    if not (allow_output_parts and (
+                        _assistant_refusal(item, part) or item["role"] == "user" and _image(part)
+                    ))
                 )
             ):
                 return False
@@ -401,7 +428,18 @@ def _allowed_tools(choice: Any, tools: list[dict]) -> bool:
     )
 
 
+def _needs_storage(body: dict) -> bool:
+    """Whether the request refers to something that only a stored response could provide."""
+    items = body.get("input")
+    return (
+        body.get("store") is True or body.get("previous_response_id") is not None
+        or isinstance(items, list) and any(isinstance(i, dict) and i.get("type") == "item_reference" for i in items)
+    )
+
+
 def _validate_options(body: dict, *, direct_openai: bool = False) -> None:
+    if _needs_storage(body):
+        raise GatewayError(400, NOT_STORED)
     allowed = _OPENAI_ALLOWED if direct_openai else _ALLOWED
     tools = body.get("tools", [])
     choice = body.get("tool_choice", "auto")
