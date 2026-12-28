@@ -101,6 +101,10 @@ fn every_end_of_a_claim() {
     let cases: Vec<(Act, Job, Option<ClaimEnd>)> = vec![
         (Act::json(200, REPLY), chat(false), Some(stored)),
         (Act::json(400, "{}"), chat(false), Some(ClaimEnd::Uncertain)),
+        // The client may send it again: a busy provider did nothing.
+        (Act::json(429, "{}"), chat(false), Some(ClaimEnd::Release)),
+        (Act::json(429, r#"{"usage":{"total_tokens":3}}"#), chat(false), Some(ClaimEnd::Uncertain)),
+        (Act::json(503, "{}"), chat(true), Some(ClaimEnd::Uncertain)),
         (Act::Fail("read".into()), chat(false), Some(ClaimEnd::Uncertain)),
         // Nothing was sent, so a repeat is safe.
         (Act::Fail("connect".into()), chat(false), Some(ClaimEnd::Release)),
@@ -345,6 +349,17 @@ fn minute_limits_are_written_once_and_corrected() {
         let total = REPLY.replace(r#""prompt_tokens":11,"completion_tokens":7,"#, "");
         let (_, log, _) = minutes(Act::json(200, &total), chat(false), false, false).await;
         assert_eq!(log[1..], ["settle 18".to_owned()]);
+        // A provider that was too busy gives the tokens back. The request stays counted.
+        for (status, body, left) in [
+            (429, r#"{"error":{"message":"slow"}}"#, Some("settle 0")),
+            (503, r#"{"error":{"code":"server_is_overloaded","message":"no"}}"#, Some("settle 0")),
+            (503, "{}", None),
+            (500, r#"{"error":{"message":"no"}}"#, None),
+        ] {
+            let (_, log, _) = minutes(Act::json(status, body), chat(false), false, false).await;
+            assert_eq!(log.get(1).map(|l| &**l), left, "{status} {body}: {log:?}");
+            assert_eq!(log[0], "charge 19");
+        }
         // Without usage the estimate stands.
         let none = REPLY.replace(r#","usage""#, r#","other""#);
         let (_, log, _) = minutes(Act::json(200, &none), chat(false), false, false).await;
@@ -494,11 +509,17 @@ fn a_pool_leaves_a_replica_only_after_an_unmetered_429() {
         (Route::Pool { targets, group: group.clone() }, group)
     };
     let cases = [
-        (true, vec![Act::json(429, limit), Act::json(200, REPLY)], 200, vec![None, Some(138)]),
-        (true, vec![Act::json(429, limit), Act::json(429, limit)], 429, vec![None, None]),
-        (true, vec![Act::json(429, limit), Act::Fail("connect".into())], 429, vec![None, Some(0)]),
+        (true, vec![Act::json(429, limit), Act::json(200, REPLY)], 200, vec![Some(0), Some(138)]),
+        (true, vec![Act::json(429, limit), Act::json(429, limit)], 429, vec![Some(0), Some(0)]),
+        (
+            true,
+            vec![Act::json(429, limit), Act::Fail("connect".into())],
+            429,
+            vec![Some(0), Some(0)],
+        ),
+        (true, vec![Act::json(429, limit), Act::json(500, limit)], 500, vec![Some(0), None]),
         (true, vec![Act::json(500, limit)], 500, vec![None]),
-        (false, vec![Act::json(429, limit)], 429, vec![None]),
+        (false, vec![Act::json(429, limit)], 429, vec![Some(0)]),
     ];
     for (retry, script, status, charged) in cases {
         paused(async {
@@ -647,4 +668,34 @@ fn how_a_stream_ends_decides_for_azure_responses() {
             support::settled(&attempts, &provider, None).await;
         });
     }
+}
+
+#[test]
+fn a_released_attempt_leaves_a_line_that_a_bill_can_be_matched_with() {
+    paused(async {
+        let busy = |body: &str| {
+            let mut act = Act::json(429, body);
+            if let Act::Answer { headers, .. } = &mut act {
+                headers.push(("x-request-id".into(), "req-7".into()));
+            }
+            act
+        };
+        for (body, lines) in [("{}", 1), (r#"{"usage":{"total_tokens":3}}"#, 0)] {
+            let provider = Provider::new(vec![busy(body)], Hooks::default());
+            let ledger = Model::new(NOW, Hooks::default());
+            let mut parts = support::parts(&provider);
+            parts.budget = Some(budget(&ledger, "gpt-4o-mini"));
+            let log: Arc<Mutex<Vec<String>>> = Arc::default();
+            let sink = log.clone();
+            let settings = Settings {
+                log: Arc::new(move |line| sink.lock().unwrap().push(line.to_owned())),
+                ..support::settings()
+            };
+            let attempts = Attempts::new(settings, parts);
+            assert_eq!(serve(&attempts, chat(false)).await.status, Some(429));
+            let log = log.lock().unwrap();
+            assert_eq!(log.len(), lines, "{log:?}");
+            assert!(log.iter().all(|l| l.contains("(429, openai request req-7)")), "{log:?}");
+        }
+    });
 }

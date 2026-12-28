@@ -1,7 +1,7 @@
 //! Minutes, then the budget, then the minute charge. And the one object that holds all three.
 
 use crate::late;
-use crate::proof::{outcome_of_abandoned, settled_outcome};
+use crate::proof::{outcome_of_abandoned, settled_outcome, turned_away};
 use crate::tasks::{Log, Tasks};
 use gw_store_local::{RateHeaders, actual_tokens, rate_tokens};
 use gw_types::{
@@ -423,12 +423,16 @@ impl Open {
         outcome: Outcome,
         counted: Option<u64>,
     ) -> Result<Settled, GatewayError> {
+        let busy = turned_away(cx.as_deref(), &outcome);
         let outcome = settled_outcome(&self.call, cx.as_deref(), outcome);
         let (shared, call) = (self.shared.clone(), self.call.clone());
         let attempt = self.money.as_ref().map(|money| money.hold.attempt.0.clone());
         self.settling = true;
         let mut watch = Unfinished(Some((shared.clone(), attempt.unwrap_or_default())));
-        let actual = actual_tokens(&call, &outcome.proof).or(counted);
+        // The minute gets its tokens back. The request itself still counts, which is what keeps a
+        // client from hammering a busy provider for nothing.
+        let returned = (busy && rate_tokens(&call) > 0).then_some(0);
+        let actual = returned.or(actual_tokens(&call, &outcome.proof)).or(counted);
         let correction = shared.minutes.clone().zip(self.receipt.take()).zip(actual);
         let minutes = async {
             let Some(((store, receipt), actual)) = correction else { return };
@@ -446,6 +450,19 @@ impl Open {
             cx.evidence.request_id().map(|(provider, id)| (provider, id.to_owned()))
         });
         let money = self.money.take();
+        if busy && let Some(money) = &money {
+            // The ledger keeps no request ID of an attempt that cost nothing. If the provider
+            // bills it all the same, this line is the only way to match the bill.
+            let status = outcome.status.map_or_else(|| "?".to_owned(), |status| status.to_string());
+            let id = match &note {
+                Some((provider, id)) => format!("{provider} request {id}"),
+                None => "no request ID".to_owned(),
+            };
+            (shared.log)(&format!(
+                "Released {} of attempt {}: the provider was too busy ({status}, {id})",
+                money.hold.estimate, money.hold.attempt.0
+            ));
+        }
         let money = async {
             match money {
                 Some(money) => money.settle(&shared, &call, outcome, note).await.map(Some),

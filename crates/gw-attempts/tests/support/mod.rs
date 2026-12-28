@@ -252,6 +252,9 @@ impl ProviderClient for Provider {
                         let id = headers.iter().find(|(n, _)| n == name);
                         cx.evidence.observe(provider, id.map(|(_, v)| &**v));
                         if !(200..300).contains(&status) {
+                            if gw_http_client::too_busy(target.family, status, &chunks.concat()) {
+                                cx.mark_busy();
+                            }
                             return Err(gw_http_client::provider_error(
                                 status,
                                 &headers,

@@ -377,7 +377,7 @@ fn recorded_cases_replay() {
             println!("  {}", ids.join("\n  "));
         }
     }
-    let rulings = Rulings::load(&root.join("rulings.toml")).unwrap_or_default();
+    let rulings = Rulings::load(&root.join("rulings.toml")).unwrap_or_default().without_runner();
     let report = replay(&cases, &mut run, &rulings, &Options::default());
     println!("{total} recorded\n{}", report.text(200));
     let count = cases.iter().filter(|case| unscripted(case)).count();

@@ -14,7 +14,7 @@ A request runs on its own task until its answer is ready. A client that leaves e
 | --- | --- |
 | A hold ends once | `Held::finish` takes it by value |
 | A hold can't be forgotten | Dropping `Held` settles it in the background. If even that task can't run, one log line names the attempt |
-| Money is released only if nothing was sent | `settled_outcome` in `proof.rs` checks the client's own flag again, whatever the caller claims |
+| Money is released only if nothing was sent, or the provider was too busy | `settled_outcome` in `proof.rs` checks the client's own flag again, whatever the caller claims |
 | The end of an answer waits for its settlement | `live.rs` settles, then writes the last bytes. The one exception is a late settlement, below |
 | A disconnect during settlement changes nothing | Settlement runs on its own task |
 
@@ -24,7 +24,8 @@ A request runs on its own task until its answer is ready. A client that leaves e
 | --- | --- |
 | Verified usage | Charged |
 | Nothing was sent (connection, own refusal) | Released |
-| Provider error, whatever its status | Pending |
+| Provider too busy: a complete 429 or 529, or OpenAI's own 503 with the code `server_is_overloaded`, without usage | Released, minute tokens given back, request counted, one log line with the provider's request ID, idempotency key free |
+| Any other provider error | Pending |
 | Buffered reply that broke the reply contract, with usage | Charged |
 | Stream that broke the reply contract, with usage | Pending |
 | Client left, or the gateway stopped, after verified usage | Charged |

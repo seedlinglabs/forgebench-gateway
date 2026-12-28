@@ -167,11 +167,15 @@ fn rulings_demand_the_ruled_behaviour() {
         for ruling in rulings.applying(case) {
             for (part, value) in &ruling.expect {
                 let attempts = seen.attempts.as_mut().unwrap();
-                match (part.as_str(), value.as_str()) {
+                // A part of one of several attempts names it, as in `attempts[1].charged`.
+                let named = part.strip_prefix("attempts[").and_then(|rest| rest.split_once("]."));
+                let (at, part) =
+                    named.map_or((0, part.as_str()), |(at, part)| (at.parse().unwrap(), part));
+                match (part, value.as_str()) {
                     ("outcome.proof", "unsent") => {
-                        attempts[0].outcome.as_mut().unwrap().proof = Proof::Unsent
+                        attempts[at].outcome.as_mut().unwrap().proof = Proof::Unsent
                     }
-                    ("charged", "0") => attempts[0].charged = Some(0),
+                    ("charged", "0") => attempts[at].charged = Some(0),
                     ("attempts.count", "0") => attempts.clear(),
                     ("provider.count", "0") => seen.provider.as_mut().unwrap().clear(),
                     ("response.status", status) => {
@@ -242,14 +246,22 @@ fn nothing_looks_like_a_key() {
     }
 }
 
+/// `python/sources.txt` names each Python package that cases were recorded from, by its digest.
 #[test]
-fn the_corpus_matches_the_python_source() {
+fn every_case_names_its_python_source() {
+    let list = std::fs::read_to_string(root().join("python/sources.txt")).unwrap();
+    let sources: Vec<_> = list.lines().filter_map(|line| line.split_once(' ')).collect();
+    for (digest, name) in &sources {
+        assert!(CASES.iter().any(|case| case.python == *digest), "no case is from {name}");
+    }
+    let known = |case: &&Case| sources.iter().any(|(digest, _)| *digest == case.python);
+    let unknown = CASES.iter().find(|case| !known(case)).map(|case| &case.id);
+    assert_eq!(unknown, None, "Add its source to python/sources.txt");
     let package = root().join("../../../src/forgebench_gateway");
     if !package.exists() {
         eprintln!("no Python source here, so its digest was not checked");
         return;
     }
-    let digest = source::digest(Path::new(&package)).unwrap();
-    let stale = CASES.iter().filter(|c| c.python != digest).count();
-    assert_eq!(stale, 0, "Python changed. Record again with python/record.py");
+    let digest = source::digest(&package).unwrap();
+    assert!(sources.contains(&(&*digest, "../src")), "Python changed. Record again");
 }

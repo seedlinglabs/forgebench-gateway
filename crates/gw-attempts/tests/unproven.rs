@@ -28,7 +28,7 @@ enum Row {
     /// The hold stays whole.
     Pending,
     Charged(u128),
-    /// Zero. Right only if no byte left the gateway.
+    /// Zero. Right only if no byte left the gateway, or the provider was too busy.
     Released,
 }
 
@@ -117,8 +117,20 @@ fn cases() -> Vec<Case> {
                 let bodies = [("", plain), ("+usage", used), ("+empty", String::new())];
                 for (kind, body) in bodies {
                     let name = format!("{status}{kind}");
-                    add(&name, status, JSON, vec![body], End::Clean, Row::Pending);
+                    // Too busy, and said so to the end without any usage.
+                    let busy = matches!(status, 429 | 529) && kind != "+usage";
+                    let row = if busy { Row::Released } else { Row::Pending };
+                    add(&name, status, JSON, vec![body], End::Clean, row);
                 }
+                // OpenAI's own word for it. From others, and with another status, it means nothing.
+                let own =
+                    r#"{"type":"error","error":{"message":"no","code":"server_is_overloaded"}}"#;
+                let used = format!("{},{usage}}}", &own[..own.len() - 1]);
+                let busy = matches!(status, 429 | 529) || status == 503 && chat;
+                let row = if busy { Row::Released } else { Row::Pending };
+                let name = format!("{status}+overloaded");
+                add(&name, status, JSON, vec![own.to_owned()], End::Clean, row);
+                add(&format!("{name}+usage"), status, JSON, vec![used], End::Clean, Row::Pending);
                 add(
                     &format!("{status}+cut"),
                     status,

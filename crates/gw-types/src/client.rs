@@ -32,6 +32,8 @@ pub struct AttemptCx {
     /// Written by the client before the first write. Never goes back to false.
     /// Use [`mark_sent`](Self::mark_sent) and [`sent`](Self::sent).
     pub sent: AtomicBool,
+    /// Sends that the provider turned away because it was too busy. See [`mark_busy`](Self::mark_busy).
+    pub busy: AtomicU32,
     /// The provider's request ID.
     pub evidence: Evidence,
 }
@@ -46,6 +48,7 @@ impl AttemptCx {
             allow_recover: false,
             secrets: Vec::new(),
             sent: AtomicBool::new(false),
+            busy: AtomicU32::new(0),
             evidence: Evidence::default(),
         }
     }
@@ -55,6 +58,19 @@ impl AttemptCx {
     pub fn mark_sent(&self) {
         self.sent.store(true, Ordering::SeqCst);
         self.evidence.count_send();
+    }
+
+    /// The whole answer to one send was that the provider is too busy, without any usage. Only
+    /// the client may say so, and only after it has read that answer to its end.
+    pub fn mark_busy(&self) {
+        let _ = self.busy.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_add(1));
+    }
+
+    /// Whether the provider did nothing for this attempt although it was sent: every single
+    /// send of it was turned away as in [`mark_busy`](Self::mark_busy).
+    pub fn turned_away(&self) -> bool {
+        let busy = self.busy.load(Ordering::SeqCst);
+        busy > 0 && busy == self.evidence.sends()
     }
 
     /// The current answer.
@@ -159,6 +175,20 @@ mod tests {
         cx.mark_sent();
         cx.mark_sent();
         assert_eq!((cx.sent(), cx.evidence.sends()), (Sent::Maybe, 2));
+    }
+
+    #[test]
+    fn one_send_that_may_be_billed_outweighs_all_that_were_turned_away() {
+        let cx = cx();
+        assert!(!cx.turned_away());
+        cx.mark_sent();
+        assert!(!cx.turned_away());
+        cx.mark_busy();
+        assert!(cx.turned_away());
+        cx.mark_sent();
+        assert!(!cx.turned_away());
+        cx.mark_busy();
+        assert!(cx.turned_away());
     }
 
     #[test]

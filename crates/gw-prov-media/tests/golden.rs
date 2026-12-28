@@ -265,7 +265,7 @@ fn root() -> PathBuf {
 #[test]
 fn golden() {
     let corpus = root().join("corpus");
-    let rulings = Rulings::load(&corpus.join("../rulings.toml")).unwrap();
+    let rulings = Rulings::load(&corpus.join("../rulings.toml")).unwrap().without_runner();
     let mut failures = 0;
     for (family, op) in PAIRS {
         let name = match op {

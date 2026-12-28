@@ -1,7 +1,9 @@
 //! Errors that are safe to show. Ports `providers/errors.py` and parts of `gateway_core/errors.py`.
 
 use bytes::Bytes;
-use gw_types::{ErrorKind, GatewayError, JsonText, Number, Proof, Secret, Sent, Value, mask};
+use gw_types::{
+    ErrorKind, Family, GatewayError, JsonText, Number, Proof, Secret, Sent, Value, mask,
+};
 
 /// Longest error body that is read, before and after decompression.
 pub const MAX_ERROR_BODY: usize = 64 * 1024;
@@ -73,8 +75,8 @@ impl Fail {
 
 /// The provider answered, but not with a 2xx.
 ///
-/// `headers` have lowercase names. `body` is complete and decoded. The hold stays pending
-/// whatever the status is: an error status alone doesn't prove that nothing was billed.
+/// `headers` have lowercase names. `body` is complete and decoded. An error status
+/// alone doesn't prove that nothing was billed. See [`too_busy`] for the answers that do.
 pub fn provider_error<'a>(
     status: u16,
     headers: &[(String, String)],
@@ -107,6 +109,50 @@ pub fn provider_error<'a>(
         retry_after,
         unmetered_429: status == 429 && is_plain_rejection(body),
         ..GatewayError::provider(status, message)
+    }
+}
+
+/// Whether a complete error reply says that the provider is too busy and did nothing. Its hold is
+/// released. `body` is complete and decoded.
+///
+/// - 429 and 529 from every provider, with any body.
+/// - 503 only with a code that the provider's own documentation gives for this, see
+///   [`BUSY_CODES`]. Something in between can answer 503 too, after the provider took the request.
+/// - Never with usage in it, or if the body can't be read well enough to rule that out.
+pub fn too_busy(family: Family, status: u16, body: &[u8]) -> bool {
+    if !matches!(status, 429 | 503 | 529) || body == OMITTED {
+        return false;
+    }
+    // Strict: of a repeated member the other one could be the usage.
+    let Ok(json) = JsonText::client(Bytes::copy_from_slice(body)) else {
+        let text = body.to_ascii_lowercase();
+        let names = [&b"usage"[..], b"tokens\""];
+        return status != 503
+            && !names.iter().any(|name| text.windows(name.len()).any(|part| part == *name));
+    };
+    let json = json.value();
+    let code = json.get("error").and_then(|error| error.get("code")).and_then(Value::as_str);
+    let documented = code.is_some_and(|code| BUSY_CODES.contains(&(family.0, code)));
+    !reports_usage(&json) && (status != 503 || documented)
+}
+
+/// `error.code` of a 503 that means "too busy", by the provider that was called itself. Add one
+/// only from the provider's documentation, never from a message or for a compatible server.
+const BUSY_CODES: &[(&str, &str)] = &[
+    // The error guide at platform.openai.com, read on 28 December 2026.
+    ("openai", "server_is_overloaded"),
+];
+
+/// Any counter, at any depth. A name with nothing in it reports nothing.
+fn reports_usage(value: &Value) -> bool {
+    match value {
+        Value::Object(members) => members.iter().any(|(name, value)| {
+            let name = name.to_ascii_lowercase();
+            let counter = name.contains("usage") || name.ends_with("tokens");
+            counter && !value.is_null() || reports_usage(value)
+        }),
+        Value::Array(items) => items.iter().any(reports_usage),
+        _ => false,
     }
 }
 
@@ -333,6 +379,58 @@ mod tests {
         assert!(
             !provider_error(429, &[], br#"{"error":{"message":"x"},"usage":{}}"#, []).unmetered_429
         );
+    }
+
+    #[test]
+    fn only_a_busy_provider_did_nothing() {
+        const BUSY: &str = r#"{"error":{"message":"no","code":"server_is_overloaded"}}"#;
+        let busy = [
+            (
+                "groq",
+                429,
+                r#"{"error":{"message":"You used 9 tokens, see your usage","code":429}}"#,
+            ),
+            ("groq", 429, r#"{"error":{"message":"slow"},"usage":null}"#),
+            ("groq", 429, "slow down"),
+            ("groq", 429, ""),
+            ("anthropic", 529, r#"{"type":"error","error":{"type":"overloaded_error"}}"#),
+            ("openai", 503, BUSY),
+        ];
+        for (family, status, body) in busy {
+            assert!(too_busy(Family(family), status, body.as_bytes()), "{family} {status} {body}");
+        }
+        let open = [
+            ("openai", 400, BUSY),
+            ("openai", 500, BUSY),
+            ("openai", 502, ""),
+            // Somebody else's 503, or one that OpenAI doesn't document.
+            ("openai_compatible", 503, BUSY),
+            ("azure", 503, BUSY),
+            ("anthropic", 503, r#"{"type":"error","error":{"type":"overloaded_error"}}"#),
+            ("openai", 503, r#"{"error":{"message":"server_is_overloaded","code":null}}"#),
+            ("openai", 503, r#"{"error":{"message":"no","code":"Server_is_overloaded"}}"#),
+            ("openai", 503, r#"{"error":{"message":"no","type":"server_is_overloaded"}}"#),
+            ("openai", 503, r#"{"code":"server_is_overloaded"}"#),
+            ("openai", 503, "server_is_overloaded"),
+            ("openai", 503, ""),
+            // Usage, or a body in which it can't be ruled out.
+            ("groq", 429, r#"{"error":{"message":"slow"},"usage":{"input_tokens":3}}"#),
+            ("groq", 429, r#"{"error":{"message":"slow","usage":{}}}"#),
+            ("groq", 429, r#"{"error":{"message":"slow","details":[{"total_tokens":3}]}}"#),
+            (
+                "gemini",
+                429,
+                r#"{"error":{"message":"slow"},"usageMetadata":{"promptTokenCount":3}}"#,
+            ),
+            ("openai", 429, r#"{"error":{"usage":1},"error":{"message":"slow"}}"#),
+            ("openai", 429, "data: {\"usage\":{\"total_tokens\":3}}\n\n"),
+            ("openai", 429, r#"{"error":{"message":"slow"},"input_tokens": 3"#),
+            ("openai", 503, r#"{"error":{"code":"server_is_overloaded"},"usage":{"n":1}}"#),
+            ("openai", 429, "Provider error body omitted"),
+        ];
+        for (family, status, body) in open {
+            assert!(!too_busy(Family(family), status, body.as_bytes()), "{family} {status} {body}");
+        }
     }
 
     #[test]

@@ -618,7 +618,11 @@ fn compare(all: &[Scenario], python: &[Result_], native: &[Result_]) {
     for ((scenario, python), native) in all.iter().zip(python).zip(native) {
         let mut expected = python.clone();
         // The approved difference: a connection that never opened costs nothing.
-        if scenario.fail == Some("connect") {
+        // And so does an answer that the provider is too busy, without usage.
+        let busy = matches!(scenario.status, 429 | 529)
+            && scenario.fail.is_none()
+            && !scenario.name.ends_with("+usage");
+        if scenario.fail == Some("connect") || busy {
             assert_eq!((expected.rows.len(), expected.rows[0].1), (1, None), "{}", scenario.name);
             (expected.rows[0].1, expected.rows[0].2) = (Some(0), None);
             // The release itself waits if the store is away.

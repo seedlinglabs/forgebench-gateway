@@ -21,7 +21,7 @@ const NOT_ENCODED: &str = "Upstream response could not be encoded as JSON";
 /// - A stream: [`Proof::Unknown`]. Usage in an error is never the verified end of a stream.
 /// - A buffered call: the counters that the reader verified, if any.
 ///
-/// A provider's status, whatever it is, never releases money.
+/// A provider's status by itself never releases money. [`turned_away`] is the one exception.
 pub fn outcome_of_error(call: &Call, cx: &AttemptCx, error: &GatewayError) -> Outcome {
     let proof = if cx.sent() == Sent::No && error.sent == Sent::No {
         Proof::Unsent
@@ -53,11 +53,24 @@ pub fn outcome_of_abandoned(cx: Option<&AttemptCx>) -> Outcome {
     Outcome { state: State::Interrupted, status: None, proof }
 }
 
+/// The provider was too busy and said so in a complete error reply without usage. It bills
+/// nothing for that, so the hold is released (the owner's decision of 28 December). The client
+/// that read the reply is the only witness: `gw_http_client::too_busy` has the exact answers.
+///
+/// Reported usage always wins, and a second send of the same attempt that may be billed too.
+pub(crate) fn turned_away(cx: Option<&AttemptCx>, outcome: &Outcome) -> bool {
+    outcome.proof == Proof::Unknown && cx.is_some_and(AttemptCx::turned_away)
+}
+
 /// The last word before money moves. No outcome reaches a store without passing here.
 ///
+/// This is the only place that releases an attempt which was sent, see [`turned_away`]. Otherwise
 /// `Unsent` stands only while the client agrees that it wrote nothing. A mistake in a caller can
 /// therefore keep a hold too long, but never release one that may have been billed.
 pub(crate) fn settled_outcome(call: &Call, cx: Option<&AttemptCx>, outcome: Outcome) -> Outcome {
+    if turned_away(cx, &outcome) {
+        return Outcome { proof: Proof::Unsent, ..outcome };
+    }
     let sent = cx.is_some_and(|cx| cx.sent() == Sent::Maybe);
     let proof = match outcome.proof {
         Proof::Unsent | Proof::LocalReplay { .. } if sent => Proof::Unknown,

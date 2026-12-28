@@ -2,7 +2,7 @@
 
 use crate::body::{Body, Conn, Framed};
 use crate::dial::{self, Io};
-use crate::errors::{Fail, Kind, MAX_ERROR_BODY, OMITTED, all_secrets, provider_error};
+use crate::errors::{Fail, Kind, MAX_ERROR_BODY, OMITTED, all_secrets, provider_error, too_busy};
 use crate::evidence::request_id;
 use crate::inflate::{Inflater, decode_all};
 use crate::pool::{Key, Lease, Pool};
@@ -326,7 +326,12 @@ impl Client {
         let status = head.reply.status;
         if !(200..300).contains(&status) {
             let body = match timeout_at(cx.deadline, error_body(&mut framed, &head)).await {
-                Ok(Ok(body)) => body,
+                Ok(Ok(body)) => {
+                    if too_busy(target.family, status, &body) {
+                        cx.mark_busy();
+                    }
+                    body
+                }
                 Ok(Err(_)) if out.keep_status => Vec::new(),
                 Ok(Err(fail)) => return Err(unanswered(fail)),
                 Err(_) => return Err(unanswered(Fail::deadline())),

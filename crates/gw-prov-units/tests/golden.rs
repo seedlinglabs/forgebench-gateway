@@ -191,7 +191,7 @@ fn root() -> PathBuf {
 #[test]
 fn recorded_cases() {
     let corpus = root().join("corpus");
-    let rulings = Rulings::load(&corpus.with_file_name("rulings.toml")).unwrap();
+    let rulings = Rulings::load(&corpus.with_file_name("rulings.toml")).unwrap().without_runner();
     let mut counts = BTreeMap::<String, BTreeMap<&str, usize>>::new();
     let mut cases = Vec::new();
     for op in ["embeddings", "rerank", "moderations", "ocr"] {

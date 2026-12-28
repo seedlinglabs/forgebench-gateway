@@ -16,12 +16,14 @@ impl Sends {
         self.0.lock().unwrap_or_else(PoisonError::into_inner).push(cx);
     }
 
-    /// Whether a provider can have seen any part of this request.
+    /// Whether a provider can have done any work for this request. One that was too busy for it
+    /// did none, so the client may send it again.
     pub fn any(&self) -> bool {
-        self.any_since(0)
+        let sends = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        sends.iter().any(|cx| cx.sent() == Sent::Maybe && !cx.turned_away())
     }
 
-    /// The same for the sends after the first `skip`.
+    /// Whether a provider can have seen any part of this request, in the sends after the first `skip`.
     pub fn any_since(&self, skip: usize) -> bool {
         let sends = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         sends.iter().skip(skip).any(|cx| cx.sent() == Sent::Maybe)
@@ -62,7 +64,7 @@ impl Drop for Slot {
     }
 }
 
-/// One idempotency key. If it is dropped, the key is free again only when nothing was sent.
+/// One idempotency key. If it is dropped, the key is free again only when nothing was done.
 pub(crate) struct OpenClaim {
     store: Arc<dyn ReplayStore>,
     claim: Option<Claim>,

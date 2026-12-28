@@ -124,7 +124,8 @@ pub enum State {
 /// The only input to a money decision.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Proof {
-    /// No byte can have reached a provider. Settle at zero.
+    /// No byte can have reached a provider, or it answered that it is too busy
+    /// ([`AttemptCx::turned_away`](crate::AttemptCx::turned_away)). Settle at zero.
     Unsent,
     /// The adapter verified the final counters. Charge them.
     Final(TokenUsage),

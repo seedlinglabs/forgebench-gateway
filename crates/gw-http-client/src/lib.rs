@@ -36,6 +36,8 @@ mod wire;
 
 pub use body::read_all;
 pub use client::{Client, Limits, Method, ObjectRequest, Options};
-pub use errors::{MAX_ERROR_BODY, provider_error, public_retry_after, retry_delay, stream_error};
+pub use errors::{
+    MAX_ERROR_BODY, provider_error, public_retry_after, retry_delay, stream_error, too_busy,
+};
 pub use proxy::Proxies;
 pub use tls::Trust;

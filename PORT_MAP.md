@@ -207,7 +207,8 @@ The prototype and Python differ here. The recommended column is what the plan as
 
 | Check | Python today | Prototype | Recommended |
 | --- | --- | --- | --- |
-| 9.1, 9.6: provider answers 4xx | Hold stays pending | Hold released | Keep Python. The guide promises that a provider's 400 alone never releases money |
+| 9.1, 9.6, 9.14: provider answers with an error | Hold stays pending | Hold released | Keep Python. The guide promises that a provider's 400 alone never releases money |
+| 9.2, 9.16: provider is too busy (429, 529, or OpenAI's own 503 with the code `server_is_overloaded`; complete, without usage) | Hold stays pending | Hold released | **Release at once, charge nothing.** The owner's decision of 28 December, for Python too. Exact answers in blood/SPEC.md rule 9. Tokens go back to the minute limit and the request stays counted, so request limits still bound a client that provokes such answers |
 | 9.4, 9.5: connection failed before any byte left | Hold stays pending | Released | Release. The new client can prove that nothing was sent. Announce it |
 | 9.3: client leaves a buffered call | Call finishes and settles | Call cancelled, hold pending | Keep Python. Cancelling creates holds someone must reconcile |
 | 8.8: usage in a chunk that has choices | Hold kept | Settled | Keep Python |

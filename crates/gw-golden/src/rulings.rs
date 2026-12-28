@@ -97,6 +97,13 @@ impl Rulings {
         Self::parse(&text)
     }
 
+    /// For the test of a translator alone. Whether a busy provider's answer releases the hold is
+    /// decided where the call is settled, in `gw-attempts`, which replays those rulings.
+    pub fn without_runner(mut self) -> Self {
+        self.list.retain(|ruling| !ruling.id.starts_with("busy-"));
+        self
+    }
+
     pub fn applying<'a>(&'a self, case: &Case) -> Vec<&'a Ruling> {
         let facts = facts(case);
         self.list

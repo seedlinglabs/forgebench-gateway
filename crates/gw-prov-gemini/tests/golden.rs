@@ -281,7 +281,7 @@ fn root() -> PathBuf {
 #[test]
 fn corpus() {
     let root = root();
-    let rulings = Rulings::load(&root.join("rulings.toml")).unwrap();
+    let rulings = Rulings::load(&root.join("rulings.toml")).unwrap().without_runner();
     let mut table = Table::new();
     let now = 0..=i64::MAX;
     let options = Options { random_splits: 20, clock: Some(now) };

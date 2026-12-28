@@ -24,7 +24,7 @@ fn root() -> PathBuf {
 #[test]
 fn golden_corpus() {
     let root = root();
-    let rulings = Rulings::load(&root.join("rulings.toml")).unwrap();
+    let rulings = Rulings::load(&root.join("rulings.toml")).unwrap().without_runner();
     let now = i64::try_from(
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs(),
     )

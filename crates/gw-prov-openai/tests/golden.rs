@@ -393,7 +393,7 @@ fn every_recorded_chat_case() {
         || Path::new(env!("CARGO_MANIFEST_DIR")).join("../gw-golden"),
         std::path::PathBuf::from,
     );
-    let rulings = Rulings::load(&root.join("rulings.toml")).unwrap();
+    let rulings = Rulings::load(&root.join("rulings.toml")).unwrap().without_runner();
     let mut cases = Vec::new();
     let mut elsewhere = 0;
     for Family(family) in families() {
