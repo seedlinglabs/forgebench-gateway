@@ -8,14 +8,15 @@ use gw_types::Clock;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 
+pub(crate) const UNCERTIFIED: &str = "Unable to load the certificate and key of the grant feed";
+
 pub(crate) fn open(config: &FeedConfig, clock: Arc<dyn Clock>, log: Log) -> Result<Feed, String> {
     let listen = match &config.listen {
         FeedListen::Unix(path) => Listen::Unix(path.clone()),
         FeedListen::Tcp(address, None) => Listen::Tcp(*address, None),
         FeedListen::Tcp(address, Some((cert, key))) => {
             let loaded = tls::load(cert, Some(key));
-            let failed = "Unable to load the certificate and key of the grant feed";
-            Listen::Tcp(*address, Some(loaded.map_err(|_| failed.to_owned())?))
+            Listen::Tcp(*address, Some(loaded.map_err(|_| UNCERTIFIED.to_owned())?))
         }
     };
     let options = Options {

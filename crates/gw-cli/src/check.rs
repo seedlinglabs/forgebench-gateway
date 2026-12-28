@@ -6,7 +6,7 @@
 use crate::args::{Need, Opt, Stop, Word, any, parse_all};
 use crate::request::{Answer, Refused};
 use crate::valkey::{block_on, call, month_marker, read_month};
-use crate::{Env, Io, paths};
+use crate::{Env, Io, Verify, paths};
 use bytes::Bytes;
 use gw_policy_config::{
     BudgetLocation, Config, KeySource, MinuteLocation, ReplayConfig, Route, SlotLocation,
@@ -48,7 +48,7 @@ struct Fingerprints {
     replay: Option<String>,
 }
 
-pub(crate) fn run(args: &[OsString], io: &mut Io<'_>) -> u8 {
+pub(crate) fn run(args: &[OsString], io: &mut Io<'_>, verify: Option<Verify>) -> u8 {
     let options = [
         Opt { name: "--against-python", value: None, need: Need::Optional },
         Opt { name: "--python", value: Some(any), need: Need::Optional },
@@ -76,9 +76,14 @@ pub(crate) fn run(args: &[OsString], io: &mut Io<'_>) -> u8 {
             for notice in &config.notices {
                 io.note(notice);
             }
-            match open_local(&config, io) {
+            match open_local(&config, io, verify.is_none()) {
                 Err(problem) => problems.push(problem),
-                Ok(()) => problems.extend(check_valkey(&config, &mut prints)),
+                Ok(()) => {
+                    problems.extend(check_valkey(&config, &mut prints));
+                    if let Some(verify) = verify {
+                        problems.extend(verify(&config, &mut |line| io.note(line)));
+                    }
+                }
             }
             Some(config)
         }
@@ -117,7 +122,7 @@ fn load(env: Env<'_>) -> Result<Config, String> {
 
 /// Files on this host, in the order in which Python opens them. The first failure ends it, as in
 /// Python, so that a broken setup creates nothing more.
-fn open_local(config: &Config, io: &mut Io<'_>) -> Result<(), String> {
+fn open_local(config: &Config, io: &mut Io<'_>, alone: bool) -> Result<(), String> {
     if let KeySource::Sqlite(path) = &config.auth.source {
         KeyRegistry::open(path, false).map_err(|_| messages::KEY_DB.to_owned())?;
     }
@@ -129,7 +134,7 @@ fn open_local(config: &Config, io: &mut Io<'_>) -> Result<(), String> {
             _ => messages::BUDGET_DB.to_owned(),
         })?;
     }
-    if config.managed.stored.is_some() || config.managed.batches.is_some() {
+    if alone && (config.managed.stored.is_some() || config.managed.batches.is_some()) {
         io.note(
             "Not checked: the encryption keys and tables of stored_responses and managed_batches.",
         );

@@ -59,7 +59,7 @@ class Real:
             "models": {}, "keys": [], "limits": {}, "price": {}, "valkey": "", "namespace": "", "env": env,
         }))
         self.address = f"http://{self.feed}" if tcp else self.feed
-        self.gateway = Gateway(self.address, token=TOKEN if tcp else None, timeout=1.0)
+        self.gateway = Gateway(self.address, token=TOKEN if tcp else None, timeout=1.0, plain_loopback=tcp)
         self.start()
 
     def start(self):
@@ -149,7 +149,7 @@ for g in gates:
     check(f"{g.name}: ready and serving", (g.ask("GET", "/health/readiness")[0], g.ask("POST", CHAT, "key-0", BODY)[0]) == (200, 200))
     check(f"{g.name}: no feed on the customer port", g.ask("GET", "/v1/grants", "key-0")[0] == 404 and g.ask("POST", CHAT, TOKEN, BODY)[0] == 401)
 try:
-    Gateway(gates[1].address, token="key-0" + "x" * 30).status()
+    Gateway(gates[1].address, token="key-0" + "x" * 30, plain_loopback=True).status()
     check("a wrong token on the feed", False)
 except FeedError as error:
     check("a wrong token on the feed", error.code == "token")

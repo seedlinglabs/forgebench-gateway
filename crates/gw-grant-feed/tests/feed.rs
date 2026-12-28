@@ -368,6 +368,9 @@ fn only_with_the_right_token() {
     for change in [
         String::new(),
         "authorization: Bearer a\r\n".to_owned(),
+        "authorization: Bearer \r\n".to_owned(),
+        format!("authorization: Bearer {}\r\n", &TOKEN[..TOKEN.len() - 1]),
+        format!("authorization: Bearer {TOKEN}x\r\n"),
         bearer.replace("abcdef", "abcdeg"),
         bearer.replace("Bearer", "Basic"),
         format!("{bearer}{bearer}"),
@@ -397,6 +400,55 @@ fn a_crowd_at_the_door() {
     };
     let gone = crowd.iter().filter(|stream| closed(stream)).count();
     assert!(gone >= 230, "{gone}");
+}
+
+/// Whoever has shown the token keeps the place, also during a long upload.
+#[test]
+fn a_crowd_does_not_end_an_upload() {
+    let limits = Limits { head: Duration::from_secs(60), idle: Duration::from_secs(5), ..quick() };
+    let lab =
+        Lab::with(Limits { total: Duration::from_secs(9), ..limits }, Some(TOKEN), Hands::new());
+    let body = json!({"revision": 1, "issued_at": NOW, "grants": [grant("a", "a")]}).to_string();
+    let raw = request("PUT", &lab.state(), &body);
+    let mut upload = lab.connect();
+    upload.write_all(&raw[..raw.len() - 9]).unwrap();
+    sleep(Duration::from_millis(200));
+    let _crowd: Vec<_> = (0..200).map(|_| lab.connect()).collect();
+    sleep(Duration::from_millis(200));
+    assert_eq!(ask(&mut upload, &raw[raw.len() - 9..]).0, 200);
+}
+
+/// The steady clock counts from `issued_at` too, and not from when the message came.
+#[test]
+fn an_old_message_gets_only_the_rest_of_its_lease() {
+    let lab = Lab::new();
+    let body = json!({"revision": 1, "issued_at": NOW - 5, "grants": [grant("a", "a")]});
+    assert_eq!(lab.send("PUT", &lab.state(), &body).0, 200);
+    lab.clock.step(-3_600_000);
+    lab.clock.pass(1_400);
+    assert_eq!(lab.status("a"), 200);
+    lab.clock.pass(200);
+    assert_eq!(lab.status("a"), 503);
+}
+
+#[test]
+fn a_repeat_ends_with_the_next_snapshot() {
+    let lab = Lab::new();
+    lab.put(1, &[grant("a", "a")]);
+    let (state, revoke) = (lab.state(), lab.message(1, 2, json!({"revoke": [hex(&sha("a"))]})));
+    assert_eq!(lab.send("PATCH", &state, &revoke).0, 200);
+    assert_eq!(lab.put(3, &[grant("a", "a")]).0, 200);
+    // A 200 would say that the key is revoked, and it is not.
+    assert_eq!(code(&lab.send("PATCH", &state, &revoke)), (412, "state"));
+}
+
+#[test]
+fn a_silent_upload_ends_early() {
+    let lab = Lab::with(Limits { total: Duration::from_secs(20), ..quick() }, None, Hands::new());
+    let raw = request("PUT", &lab.state(), &" ".repeat(400));
+    let (mut upload, begun) = (lab.connect(), Instant::now());
+    assert_eq!(ask(&mut upload, &raw[..raw.len() - 9]).0, 408);
+    assert!(begun.elapsed() < Duration::from_secs(5));
 }
 
 #[test]
@@ -429,14 +481,37 @@ fn where_it_listens() {
     assert!(unix().err().unwrap().contains("Another process"));
     drop(feed);
     assert!(!path.exists());
+    // Somebody has put another socket there meanwhile. It stays.
+    let feed = unix().ok().unwrap();
+    std::fs::rename(&path, root.join("old.sock")).unwrap();
+    let _other = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    drop(feed);
+    assert!(path.exists());
+    std::fs::remove_file(&path).unwrap();
     // Killed: the file stays, but nobody listens.
     drop(std::os::unix::net::UnixListener::bind(&path).unwrap());
-    assert!(path.exists() && unix().is_ok());
+    // Another process has found that too and is about to put its own socket there.
+    let other = std::fs::File::open(root.join("feed.sock.lock")).unwrap();
+    other.lock().unwrap();
+    assert!(unix().err().unwrap().contains("Another process"));
+    assert!(path.exists());
+    drop(other);
+    assert!(unix().is_ok());
     std::fs::write(&path, "data").unwrap();
     assert!(unix().err().unwrap().contains("not a socket"));
     std::fs::remove_file(&path).unwrap();
     std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o750)).unwrap();
     assert!(unix().err().unwrap().contains("private directory"));
+
+    // Private itself, but others may rename it. With the sticky bit, as in /tmp, they may not.
+    let inner = root.join("inner");
+    std::fs::create_dir(&inner).unwrap();
+    std::fs::set_permissions(&inner, std::fs::Permissions::from_mode(0o700)).unwrap();
+    for (mode, safe) in [(0o777, false), (0o770, false), (0o1777, true), (0o755, true)] {
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(mode)).unwrap();
+        let opened = open(Listen::Unix(inner.join("feed.sock")), None, 7);
+        assert_eq!(opened.is_ok(), safe, "{mode:o}");
+    }
     std::fs::remove_dir_all(&root).unwrap();
 }
 

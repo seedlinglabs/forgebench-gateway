@@ -235,7 +235,7 @@ pub fn build(config: Config, extras: Extras) -> Result<App, ConfigError> {
             log(&format!("Python serves every request, because of {reason}"));
         }
     } else {
-        for line in unserved(&config, &objects) {
+        for line in unserved(&config, Some(&objects)) {
             log(line);
         }
     }
@@ -282,14 +282,14 @@ pub fn build(config: Config, extras: Extras) -> Result<App, ConfigError> {
     })))
 }
 
-/// Settings that only Python can honour, when there is no Python.
-fn unserved(config: &Config, objects: &Objects) -> Vec<&'static str> {
+/// Settings that only Python can honour, when there is no Python. `None` stands for objects that will be opened.
+pub(crate) fn unserved(config: &Config, objects: Option<&Objects>) -> Vec<&'static str> {
     let mut lines = Vec::new();
     let managed = &config.managed;
-    if managed.stored.is_some() && objects.stored.is_none() {
+    if managed.stored.is_some() && objects.is_some_and(|o| o.stored.is_none()) {
         lines.push("stored_responses is not served by this build. Its routes answer 503.");
     }
-    let batches = managed.batches.is_some() && objects.batches.is_none();
+    let batches = managed.batches.is_some() && objects.is_some_and(|o| o.batches.is_none());
     if batches || managed.shared_batches.is_some() {
         lines.push("Files and batches are not served by this build. Their routes answer 503.");
     }
@@ -304,7 +304,7 @@ pub(crate) fn pools(threads: usize) -> gw_http_client::Limits {
     gw_http_client::Limits { connections, idle, ..one }
 }
 
-fn open_client(config: &Config, threads: usize) -> Result<Client, ConfigError> {
+pub(crate) fn open_client(config: &Config, threads: usize) -> Result<Client, ConfigError> {
     let process = &config.process;
     let path = |path: &Option<PathBuf>| path.as_ref().map(|p| p.to_string_lossy().into_owned());
     let (file, directory) = (path(&process.tls_cert_file), path(&process.tls_cert_dir));
@@ -419,33 +419,37 @@ fn open_budget(
     let caps = caps(budget);
     let mut early_notes = false;
     let failed = || ConfigError(messages::BUDGET_DB.to_owned());
-    let (store, buffered): (Arc<dyn BudgetStore>, Option<Arc<dyn BudgetStore>>) = match &budget
-        .store
-    {
-        BudgetLocation::Sqlite { path, ledger_id } => {
-            let id = sqlite::prepare_budget_db(path, ledger_id.as_deref()).map_err(|_| failed())?;
-            let store = Arc::new(sqlite::SqliteBudget::new(path, &id).map_err(|_| failed())?);
-            file = Some(LedgerFile { path: path.clone(), id, store: store.clone() });
-            (store, None)
-        }
-        BudgetLocation::Valkey { namespace, stream_request_ids, allowances } => {
-            early_notes = *stream_request_ids;
-            let Some(client) = valkey else { return missing_valkey() };
-            let lines = log.clone();
-            let options = money::Options {
-                allowances: *allowances,
-                log: Arc::new(move |level, line| lines(&format!("{level:?}: {line}"))),
-                ..money::Options::default()
-            };
-            let store = money::ValkeyBudgets::new(client.clone(), namespace, options);
-            for caps in caps.values() {
-                store.prepare(caps).map_err(|error| ConfigError(error.to_string()))?;
+    let (store, buffered): (Arc<dyn BudgetStore>, Option<Arc<dyn BudgetStore>>) =
+        match &budget.store {
+            BudgetLocation::Sqlite { path, ledger_id } => {
+                let id = sqlite::prepare_budget_db(path, ledger_id.as_deref());
+                let id = id.map_err(|error| match error {
+                    // Python's text, for example that the ledger has another identity.
+                    sqlite::LedgerError::Invalid(why) => ConfigError(why.to_owned()),
+                    _ => failed(),
+                })?;
+                let store = Arc::new(sqlite::SqliteBudget::new(path, &id).map_err(|_| failed())?);
+                file = Some(LedgerFile { path: path.clone(), id, store: store.clone() });
+                (store, None)
             }
-            let buffered: Option<Arc<dyn BudgetStore>> =
-                if *allowances { Some(Arc::new(store.buffered())) } else { None };
-            (Arc::new(store), buffered)
-        }
-    };
+            BudgetLocation::Valkey { namespace, stream_request_ids, allowances } => {
+                early_notes = *stream_request_ids;
+                let Some(client) = valkey else { return missing_valkey() };
+                let lines = log.clone();
+                let options = money::Options {
+                    allowances: *allowances,
+                    log: Arc::new(move |level, line| lines(&format!("{level:?}: {line}"))),
+                    ..money::Options::default()
+                };
+                let store = money::ValkeyBudgets::new(client.clone(), namespace, options);
+                for caps in caps.values() {
+                    store.prepare(caps).map_err(|error| ConfigError(error.to_string()))?;
+                }
+                let buffered: Option<Arc<dyn BudgetStore>> =
+                    if *allowances { Some(Arc::new(store.buffered())) } else { None };
+                (Arc::new(store), buffered)
+            }
+        };
     let budget = Budget {
         store,
         buffered,
@@ -491,6 +495,11 @@ fn report(log: &Log) -> local::Report {
     Arc::new(move |line| log(line))
 }
 
+pub(crate) fn replay_entries(most: u64) -> Result<u32, ConfigError> {
+    u32::try_from(most)
+        .or_else(|_| refuse("Use an integer below 2^32 for valkey_idempotency_max_entries"))
+}
+
 fn open_replay(
     config: &Config,
     valkey: Option<&Arc<money::Client>>,
@@ -508,9 +517,7 @@ fn open_replay(
         Some(ReplayConfig::Valkey { namespace, max_entries, max_replay_bytes }) => {
             let Some(client) = valkey else { return missing_valkey() };
             let scripts = Arc::new(valkey::Shared::new(client.clone()));
-            let entries = u32::try_from(*max_entries).or_else(|_| {
-                refuse("Use an integer below 2^32 for valkey_idempotency_max_entries")
-            })?;
+            let entries = replay_entries(*max_entries)?;
             let store = limits::ValkeyReplay::new(scripts, namespace, entries, *max_replay_bytes);
             Arc::new(valkey::Replay(store.map_err(text)?))
         }
@@ -567,7 +574,7 @@ fn open_minutes(
 type Pools = (HashMap<String, Vec<Arc<rules::DeploymentGroup>>>, std::collections::HashSet<String>);
 
 /// The groups of every pool, and the aliases whose pools need token counts.
-fn open_pools(config: &Config, clock: &Arc<dyn Clock>) -> Result<Pools, ConfigError> {
+pub(crate) fn open_pools(config: &Config, clock: &Arc<dyn Clock>) -> Result<Pools, ConfigError> {
     let random: Arc<dyn rules::RandomSource> = Arc::new(rules::SystemRandom::default());
     let (mut pools, mut limited) = (HashMap::new(), std::collections::HashSet::new());
     for (alias, route) in &config.routes {

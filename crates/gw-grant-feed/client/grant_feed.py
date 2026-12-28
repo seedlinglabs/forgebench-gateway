@@ -143,10 +143,16 @@ class _UnixConnection(http.client.HTTPConnection):
 
 
 class Gateway:
-    """The feed of one gateway: `unix:/path`, `http://127.0.0.1:port` or `https://host:port`."""
+    """The feed of one gateway: `unix:/path`, `https://host:port` or `http://127.0.0.1:port`.
+
+    Plain HTTP sends the token to whoever has the port. While the gateway is down, that can be any
+    local user, and the token lets its owner grant every model. So it needs `plain_loopback=True`,
+    for hosts and containers where no other user runs anything.
+    """
 
     def __init__(
         self, address: str, *, token: str | None = None, tls: ssl.SSLContext | None = None, timeout: float = 5.0,
+        plain_loopback: bool = False,
     ) -> None:
         self.address = address
         self._token = token
@@ -159,6 +165,8 @@ class Gateway:
                 raise ValueError("Expected unix:/path, http://127.0.0.1:port or https://host:port")
             if parts.scheme == "http" and parts.hostname not in ("127.0.0.1", "::1"):
                 raise ValueError("Use https outside loopback")
+            if parts.scheme == "http" and not plain_loopback:
+                raise ValueError("Use unix: or https, or set plain_loopback if no other user is on this host")
             if not token:
                 raise ValueError("A gateway on an address needs its token")
         self._host, self._port, self._scheme = parts.hostname or "", parts.port or 0, parts.scheme
@@ -226,6 +234,8 @@ class _Peer:
         self.lock = threading.Lock()
         self.status: Status | None = None
         self.error = "nothing sent yet"
+        # The longest lease it has ever named. It counts even if this publisher expected a shorter one.
+        self.lease = 0
         # When messages went out, by revision. An earlier publisher may have sent anything until now.
         self.sent: list[tuple[int, float]] = [(-1, now)]
 
@@ -317,7 +327,7 @@ class Publisher:
             address, status = peer.gateway.address, peer.status
             if status is not None and status.revision is not None and status.revision >= revision:
                 confirmed.append(address)
-            elif time.monotonic() >= peer.leased_until(revision, self._lease + self._margin):
+            elif time.monotonic() >= peer.leased_until(revision, max(self._lease, peer.lease) + self._margin):
                 lapsed.append(address)
             else:
                 waiting[address] = peer.error or "behind"
@@ -357,7 +367,7 @@ class Publisher:
                         break
         for attempt in range(4):
             # In this order: the state from before the read shows that nothing was applied meanwhile.
-            status = peer.status = self._checked(peer.gateway.status())
+            status = peer.status = self._checked(peer, peer.gateway.status())
             text = self._snapshot(time.monotonic())
             if text.revision < max(target, status.revision or 0):
                 raise FeedError("stale_read", "The database read is older than what is known already")
@@ -392,12 +402,13 @@ class Publisher:
                 raise FeedError("stale_read", "A newer revision is known", snapshot_needed=True)
             self._newest = revision
             now = time.monotonic()
-            oldest = now - self._lease - self._margin
+            oldest = now - max(self._lease, peer.lease) - self._margin
             peer.sent = [entry for entry in peer.sent if entry[1] > oldest] + [(revision, now)]
         assert peer.status is not None
-        peer.status = self._checked(_status(peer.gateway.ask(method, peer.status.state, body)))
+        peer.status = self._checked(peer, _status(peer.gateway.ask(method, peer.status.state, body)))
 
-    def _checked(self, status: Status) -> Status:
+    def _checked(self, peer: _Peer, status: Status) -> Status:
+        peer.lease = max(peer.lease, status.lease_seconds)
         if status.lease_seconds > self._lease:
             raise FeedError("lease", f"The gateway uses a lease of {status.lease_seconds} seconds")
         return status

@@ -15,12 +15,22 @@ fn main() -> ExitCode {
     if let Some(done) = lab() {
         return done;
     }
-    ExitCode::from(gw_cli::run_process(&gw_cli::Host {
-        serve: Some(serve),
-        batches: Some(gw_server::reconcile_batches),
-        demo: None,
-    }))
+    ExitCode::from(gw_cli::run_process(&HOST))
 }
+
+/// `FORGEBENCH_BUILD` is the commit, set by release/build.sh.
+fn version() -> String {
+    let build = option_env!("FORGEBENCH_BUILD").unwrap_or("not a release build");
+    format!("forgebench-gateway {} (native, {build})", env!("CARGO_PKG_VERSION"))
+}
+
+const HOST: gw_cli::Host = gw_cli::Host {
+    serve: Some(serve),
+    batches: Some(gw_server::reconcile_batches),
+    verify: Some(gw_server::verify),
+    version: Some(version),
+    demo: None,
+};
 
 /// `lab CONFIG.json`, or just the file, as the other gates of the lab take it.
 #[cfg(feature = "lab")]
@@ -57,6 +67,13 @@ fn serve(args: &[OsString]) -> u8 {
             return 2;
         }
     };
+    if options.check {
+        let problems = options.problems();
+        for problem in &problems {
+            eprintln!("Gateway not started: {problem}");
+        }
+        return gw_cli::run_here(&["check".into()], &HOST).max(u8::from(!problems.is_empty()));
+    }
     finish(start(&options))
 }
 

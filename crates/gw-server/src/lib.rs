@@ -10,6 +10,10 @@
 
 #![forbid(unsafe_code)]
 
+// release/build.sh sets `forgebench_release`. Such a build can't have the lab's provider switch.
+#[cfg(all(feature = "lab", forgebench_release))]
+compile_error!("a release build must not have the feature `lab`");
+
 mod answers;
 mod app;
 mod auth;
@@ -31,6 +35,7 @@ pub mod serve;
 mod shape;
 mod translators;
 mod valkey;
+mod verify;
 mod watched;
 
 pub use app::App;
@@ -38,3 +43,4 @@ pub use build::{Extras, build};
 pub use managed::{Providers, reconcile_batches};
 pub use memory::Limits;
 pub use reroute::Reroute;
+pub use verify::verify;

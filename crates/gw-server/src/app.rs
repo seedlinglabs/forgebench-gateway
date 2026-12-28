@@ -16,7 +16,7 @@ use gw_attempts::{Attempts, ClientHints, Idempotency, Job, Recheck, Route, finge
 use gw_bridges::google::{self, Method};
 use gw_discovery::{Discovery, Metrics, MetricsAccess};
 use gw_http_server::{BodyError, Bridge, Exchange, Service};
-use gw_policy_config::Config;
+use gw_policy_config::{Config, KeySource};
 use gw_policy_rules::{DeploymentGroup, requires_single_deployment};
 use gw_prov_openai::HideUsage;
 use gw_store_valkey_money as money;
@@ -256,10 +256,15 @@ struct Asked<'a> {
 
 impl Shared {
     async fn answer(&self, mut req: HttpRequest, route: &str, out: &mut dyn Exchange) {
-        let stop = match self.route(&mut req, route, out).await {
+        let mut stop = match self.route(&mut req, route, out).await {
             Ok(()) => return,
             Err(stop) => stop,
         };
+        if matches!(stop, Stop::Python(_))
+            && let Err(refused) = self.known_here(&mut req, route, out).await
+        {
+            stop = refused;
+        }
         match stop {
             Stop::Refuse(error) => {
                 let mut page = render(&error, dialect(&req, route));
@@ -275,6 +280,35 @@ impl Shared {
             Stop::Python(reason) => self.forward(&req, reason, out).await,
             Stop::Gone => {}
         }
+    }
+
+    /// Python has a registry of its own, and nobody who confirms a revocation has asked it. So with
+    /// external keys, a request that no route has checked needs a key of this process too, before
+    /// its body and after it. Python still decides what the key may do.
+    async fn known_here(
+        &self,
+        req: &mut HttpRequest,
+        route: &str,
+        out: &mut dyn Exchange,
+    ) -> Result<(), Stop> {
+        let external = matches!(self.config.auth.source, KeySource::External);
+        // Routes read a body only after they have checked the key, and check it again then.
+        // Python's metrics have a token of their own.
+        if !external || self.bridge.is_none() || !req.body.is_empty() || route == "/metrics" {
+            return Ok(());
+        }
+        let google = route.starts_with("/v1beta/");
+        let accept = if google { Accept::Google } else { Accept::Usual };
+        let caller = self.keys.caller(req, accept, &*self.clock).await?;
+        if out.body_length() == Some(0) {
+            return Ok(());
+        }
+        let room = self.memory.open(caller.client.as_deref());
+        req.body = body(&room, self.max_body, out).await?.map_err(bad_body)?;
+        if self.keys.caller(req, accept, &*self.clock).await? != caller {
+            return Err(GatewayError::permission("Gateway grant changed during upload").into());
+        }
+        Ok(())
     }
 
     async fn forward(&self, req: &HttpRequest, reason: &str, out: &mut dyn Exchange) {
@@ -354,6 +388,20 @@ impl Shared {
         Ok(caller)
     }
 
+    /// A stalled upload can outlive the grant that was checked at the headers.
+    pub(crate) async fn still_granted(
+        &self,
+        req: &HttpRequest,
+        accept: Accept,
+        grant: &str,
+        caller: &Caller,
+    ) -> Result<(), GatewayError> {
+        if self.keys.recheck() && self.authenticate(req, accept, grant).await? != *caller {
+            return Err(GatewayError::permission("Gateway grant changed during upload"));
+        }
+        Ok(())
+    }
+
     async fn google_caller(&self, req: &HttpRequest, grant: &str) -> Result<Caller, GatewayError> {
         google::credential(req)?;
         self.authenticate(req, Accept::Google, grant).await
@@ -424,14 +472,9 @@ impl Shared {
         if stored && text.value().as_object().is_none() {
             return Err(GatewayError::request("Expected JSON").into());
         }
-        // 6. A stalled upload can outlive the grant that was checked at the headers.
-        if self.keys.recheck() {
-            let accept = if google.is_some() { Accept::Google } else { Accept::Usual };
-            if self.authenticate(req, accept, path).await? != caller {
-                let text = "Gateway grant changed during upload";
-                return Err(GatewayError::permission(text).into());
-            }
-        }
+        // 6.
+        let accept = if google.is_some() { Accept::Google } else { Accept::Usual };
+        self.still_granted(req, accept, path, &caller).await?;
         let asked = Asked { req, caller, path, op, google, unversioned };
         let job = self.check(asked, text, upload, out).await?;
         // Python won't be asked any more. A long stream must not keep its request in memory.

@@ -36,6 +36,17 @@ impl BatchStore {
         Ok(store)
     }
 
+    /// What [`open`](Self::open) would find, without changing anything. A ledger that was never
+    /// used for files or batches is fine.
+    pub fn check(path: &Path, ledger_id: &str, key: &str) -> Result<()> {
+        let ledger = Ledger::open(path, ledger_id, key)?;
+        ledger.transact(false, true, |db| {
+            let known = "SELECT 1 FROM sqlite_master \
+                         WHERE name IN ('batch_key', 'batch_files', 'batch_jobs')";
+            if db.prepare(known)?.exists([])? { ledger.verify(db) } else { Ok(()) }
+        })
+    }
+
     /// The identity of the spend ledger.
     pub fn ledger_id(&self) -> &str {
         self.ledger.id()

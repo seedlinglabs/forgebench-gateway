@@ -609,13 +609,13 @@ impl Worker {
 
     /// The connection, reopened if the file was replaced or changed by anyone else.
     /// SQLite's own change counter would miss a backup copied over the file.
-    fn connection(&mut self, wait: Duration) -> Result<&Connection, Failure> {
+    fn connection(&mut self, wait: Duration) -> Result<&mut Connection, Failure> {
         let id = FileId::of(&std::fs::metadata(&self.path)?);
         if self.open.as_ref().is_none_or(|open| open.id != id) {
             self.open = None;
             self.open = Some(Open { db: open(&self.path, true, wait)?, id });
         }
-        self.open.as_ref().map(|open| &open.db).ok_or(Failure::Other)
+        self.open.as_mut().map(|open| &mut open.db).ok_or(Failure::Other)
     }
 
     /// Queue behind other gateway processes with a `flock` on the identity file, which Python

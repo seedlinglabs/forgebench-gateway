@@ -15,7 +15,9 @@ use gw_http_client::Client;
 use gw_http_server::{BodyError, Exchange};
 use gw_policy_config::{BatchKind, Config, Route, messages};
 use gw_store_sqlite::{SqliteBudget, SqliteKeys};
-use gw_stored_responses::{Duty, Parts, RESOURCE, Reply as StoredReply, StoredResponses};
+use gw_stored_responses::{
+    Duty, OpenError, Parts, RESOURCE, Reply as StoredReply, StoredResponses,
+};
 use gw_types::{
     BoxFuture, Caller, Cap, ConfigError, GatewayError, HttpRequest, MinuteStore, PyStyle, Rendered,
     SlotStore, SlotTicket, StoreError, Target, Value, py_dumps,
@@ -120,6 +122,11 @@ impl Objects {
     }
 }
 
+/// Why the encrypted tables of a ledger can't be opened. `key` is the setting with their key.
+pub(crate) fn foreign(key: &str) -> String {
+    format!("{} Also check that {key} is the key it was first used with.", messages::RESOURCES)
+}
+
 fn open_stored(
     config: &Config,
     shares: &Shares,
@@ -148,8 +155,10 @@ fn open_stored(
         client: providers.stored.clone(),
         log: log.clone(),
     };
-    StoredResponses::open(&shares.path, &shares.ledger_id, parts)
-        .map_err(|error| ConfigError(error.to_string()))
+    StoredResponses::open(&shares.path, &shares.ledger_id, parts).map_err(|error| match error {
+        OpenError::Ledger => ConfigError(foreign("FORGEBENCH_STORED_RESPONSES_KEY")),
+        OpenError::Config => ConfigError(error.to_string()),
+    })
 }
 
 fn open_batches(
@@ -196,7 +205,7 @@ fn open_batches(
         log: log.clone(),
     };
     let store = BatchStore::open(&shares.path, &shares.ledger_id, batches.key.expose())
-        .map_err(|_| ConfigError(messages::RESOURCES.to_owned()))?;
+        .map_err(|_| ConfigError(foreign("FORGEBENCH_BATCH_STORAGE_KEY")))?;
     let stores = Stores {
         store: Arc::new(store),
         keys: shares.keys.clone(),

@@ -20,7 +20,7 @@ gw-types = { path = "../gw-types" }
 gw-wire = { path = "../gw-wire" }
 hmac = "0.12"
 rand = "0.9"
-rusqlite = { version = "0.37", features = ["bundled"] }
+rusqlite = { version = "0.41", features = ["bundled", "fallible_uint"] }
 sha2 = "0.10"
 tokio = { version = "1", features = ["rt", "sync", "time"] }
 

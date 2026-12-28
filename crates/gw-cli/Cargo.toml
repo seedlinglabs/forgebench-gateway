@@ -26,7 +26,7 @@ gw-store-sqlite = { path = "../gw-store-sqlite" }
 gw-store-valkey-limits = { path = "../gw-store-valkey-limits" }
 gw-store-valkey-money = { path = "../gw-store-valkey-money" }
 gw-types = { path = "../gw-types" }
-rusqlite = { version = "0.37", features = ["bundled"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
 rustix = { version = "1", default-features = false, features = ["fs", "process", "std"] }
 tokio = { version = "1", default-features = false, features = ["net", "rt", "time"] }
 unicode-normalization = "0.1"

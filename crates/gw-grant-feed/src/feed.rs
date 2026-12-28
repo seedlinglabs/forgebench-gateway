@@ -7,7 +7,7 @@ use std::collections::VecDeque;
 use std::fs;
 use std::io;
 use std::net::SocketAddr;
-use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
+use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -150,6 +150,8 @@ fn own_user(uid: u32) -> bool {
 struct SocketFile {
     path: PathBuf,
     id: (u64, u64),
+    /// Held until the socket is gone. The kernel gives it back if this process is killed.
+    _lock: fs::File,
 }
 impl Drop for SocketFile {
     fn drop(&mut self) {
@@ -157,6 +159,21 @@ impl Drop for SocketFile {
             let _ = fs::remove_file(&self.path);
         }
     }
+}
+
+/// Whoever may rename a directory on the way can put their own socket there. The control plane would
+/// then hear from them that a revocation is confirmed.
+fn safe_way(directory: &Path) -> io::Result<bool> {
+    let whole = fs::canonicalize(directory)?;
+    // The path as given counts too: it can lead through a link that somebody else may change.
+    for above in directory.ancestors().chain(whole.ancestors()).skip(1) {
+        let info = fs::metadata(above)?;
+        let (owner, sticky) = (info.uid(), info.mode() & 0o1000 != 0);
+        if !(owner == 0 || own_user(owner)) || info.mode() & 0o022 != 0 && !sticky {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 fn bind_unix(path: &Path) -> Result<(Socket, SocketFile), String> {
@@ -167,6 +184,21 @@ fn bind_unix(path: &Path) -> Result<(Socket, SocketFile), String> {
     if !info.is_dir() || !own_user(info.uid()) || info.mode() & 0o077 != 0 {
         return Err("Use a private directory (0700) for the grant feed socket".to_owned());
     }
+    if !safe_way(directory).map_err(failed)? {
+        let text = "Another user may write to a directory above the grant feed socket";
+        return Err(text.to_owned());
+    }
+    // Two processes that start at once would both find a stale socket. The second one would then
+    // remove the new socket of the first, which nobody could ever send grants to.
+    let mut name = path.as_os_str().to_owned();
+    name.push(".lock");
+    let mut options = fs::OpenOptions::new();
+    let lock = options.write(true).create(true).truncate(false).mode(0o600).open(name);
+    let lock = lock.map_err(failed)?;
+    lock.try_lock().map_err(|error| match error {
+        fs::TryLockError::WouldBlock => "Another process uses the grant feed socket".to_owned(),
+        fs::TryLockError::Error(error) => failed(error),
+    })?;
     match fs::symlink_metadata(path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(failed(error)),
@@ -183,7 +215,7 @@ fn bind_unix(path: &Path) -> Result<(Socket, SocketFile), String> {
     }
     let listener = std::os::unix::net::UnixListener::bind(path).map_err(failed)?;
     let info = fs::symlink_metadata(path).map_err(failed)?;
-    let file = SocketFile { path: path.to_owned(), id: (info.dev(), info.ino()) };
+    let file = SocketFile { path: path.to_owned(), id: (info.dev(), info.ino()), _lock: lock };
     fs::set_permissions(path, fs::Permissions::from_mode(0o600)).map_err(failed)?;
     listener.set_nonblocking(true).map_err(failed)?;
     Ok((Socket::Unix(listener), file))

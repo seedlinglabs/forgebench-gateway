@@ -19,7 +19,7 @@ gw-store-sqlite = { path = "../gw-store-sqlite" }
 gw-types = { path = "../gw-types" }
 hmac = "0.12"
 rand = "0.9"
-rusqlite = { version = "0.37", features = ["bundled"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
 sha2 = "0.10"
 tokio = { version = "1", features = ["rt", "sync", "time"] }
 

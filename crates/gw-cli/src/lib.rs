@@ -6,6 +6,7 @@
 mod args;
 mod check;
 pub mod demo;
+mod health;
 mod keyfile;
 mod keys;
 mod ledger;
@@ -16,6 +17,7 @@ mod slots;
 mod stored;
 mod valkey;
 
+use gw_policy_config::Config;
 use std::ffi::OsString;
 use std::io::{IsTerminal, Read, Write};
 
@@ -24,6 +26,9 @@ pub type Env<'a> = &'a dyn Fn(&str) -> Option<String>;
 
 /// See [`Host::batches`].
 pub type Batches = fn(&str, &[u8], Env<'_>) -> Option<String>;
+
+/// See [`Host::verify`].
+pub type Verify = fn(&Config, &mut dyn FnMut(&str)) -> Vec<String>;
 
 /// What a command may read and write.
 pub struct Io<'a> {
@@ -75,6 +80,11 @@ pub struct Host {
     /// Runs one `ledger batches` command: its name, the JSON from stdin, the settings. Gives the
     /// JSON to print, or `None` for any failure.
     pub batches: Option<Batches>,
+    /// What only the server can check: everything it would open besides the stores that `check` knows,
+    /// such as storage keys. It changes nothing, gives every problem and may print notices.
+    pub verify: Option<Verify>,
+    /// What `--version` prints.
+    pub version: Option<fn() -> String>,
     /// Builds the application that `demo` talks to. Without it, `demo` uses the small one in
     /// [`demo::Direct`].
     pub demo: Option<demo::Build>,
@@ -88,6 +98,8 @@ usage: forgebench-gateway COMMAND ...
   keys     Manage client keys in a local registry.
   ledger   Manage and reconcile spending limits, replay claims and concurrency slots.
   demo     Send sample requests through a gateway in memory, without a network.
+  health   Ask a running gateway whether it is ready. For containers without a shell.
+  version  Print the version and the commit it was built from. Also --version.
 
 Add --help to a command for its arguments.";
 
@@ -99,9 +111,14 @@ pub fn run(args: &[OsString], io: &mut Io<'_>, host: &Host) -> u8 {
     };
     match (command, rest) {
         ("-h" | "--help" | "help", []) => io.answer(USAGE),
+        ("--version" | "-V" | "version", []) => {
+            let own = || env!("CARGO_PKG_VERSION").to_owned();
+            io.answer(&host.version.map_or_else(own, |version| version()))
+        }
+        ("health", _) => health::run(rest, io),
         // The Python command's spelling.
-        ("--check", []) => check::run(&[], io),
-        ("check", _) => check::run(rest, io),
+        ("--check", []) => check::run(&[], io, host.verify),
+        ("check", _) => check::run(rest, io, host.verify),
         ("keys", _) => keys::run(rest, io),
         ("ledger", _) => ledger::run(rest, io, host.batches),
         ("demo", _) => demo::run(rest, io, host.demo),
@@ -117,6 +134,11 @@ pub fn run(args: &[OsString], io: &mut Io<'_>, host: &Host) -> u8 {
 /// [`run`] with this process's arguments, streams and environment.
 pub fn run_process(host: &Host) -> u8 {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    run_here(&args, host)
+}
+
+/// [`run`] with these arguments and this process's streams and environment.
+pub fn run_here(args: &[OsString], host: &Host) -> u8 {
     let mut io = Io {
         stdin: &mut std::io::stdin(),
         terminal: std::io::stdin().is_terminal(),
@@ -124,5 +146,5 @@ pub fn run_process(host: &Host) -> u8 {
         err: &mut std::io::stderr(),
         env: &|name| std::env::var(name).ok(),
     };
-    run(&args, &mut io, host)
+    run(args, &mut io, host)
 }

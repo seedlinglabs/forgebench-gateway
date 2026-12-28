@@ -18,6 +18,8 @@ Operator commands of the native gateway (package P29). The library has everythin
 | `ledger slots pending, release` | `reconcile_valkey_slots` |
 | `ledger batches inspect, release, bind, refresh, abandon, deletes` | `reconcile_batches`. The last two are new |
 | `demo` | `standalone_demo` |
+| `health [--address ADDRESS:PORT]` | New. The health check of a container without a shell |
+| `version`, also `--version` | New |
 
 JSON input, JSON output, exit codes (0 done, 1 failed, 2 wrong usage) and failure texts are Python's. A new credential goes only into the file given with `--out` (mode 0600).
 
@@ -30,6 +32,8 @@ JSON input, JSON output, exit codes (0 done, 1 failed, 2 wrong usage) and failur
 | `check` with a damaged `idempotency_db` | Passes, then requests with a key fail | Fails |
 | `check` with a wrong setting and a broken or missing store | May create a ledger first and may name the store first | Names the setting and creates nothing |
 | `check` with an unexpected failure | One general text | Says which store or setting |
+| `check` with a storage key that isn't the one the ledger was first used with | Refuses with one general text | Names the setting. A ledger without the tables passes, and nothing is created |
+| `check` with an unusable `SSL_CERT_FILE` or proxy address | Passes | Fails |
 | `check` with `client_concurrency_dir` | Pins the policy in the directory | Reads it and prints a notice (PORT_MAP D6) |
 | Amounts of 2^127 or more, JSON with unpaired surrogates, nesting above 512 | Accepted | Refused |
 | Non-ASCII digits in `--expires-at`, model names that aren't UTF-8 | Accepted | Refused |
@@ -39,7 +43,7 @@ JSON input, JSON output, exit codes (0 done, 1 failed, 2 wrong usage) and failur
 ## Not covered
 
 - `ledger batches` needs the gateway's provider client, so only the server binary runs it (`Host::batches`).
-- `check` doesn't open the tables of stored responses and batches or test their keys. It says so. P26 and P27 own them.
+- Without `Host::verify`, `check` says that it didn't look at storage keys. The server binary supplies it. It also covers CA certificates, proxies and vocabularies.
 - `demo` runs the real configuration and translator with a mock provider. Until the server passes its application through `Host::demo`, it shows neither HTTP nor admission.
 
 ## Tests

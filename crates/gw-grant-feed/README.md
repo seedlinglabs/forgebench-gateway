@@ -21,9 +21,11 @@ Set `"key_source": "external"` in the policy, without `key_db`.
 | `..._GRANT_FEED_TLS_CERT`, `..._TLS_KEY` | Required outside loopback |
 | `FORGEBENCH_GATEWAY_GRANT_LEASE_S` | 1 to 3600, default 30 |
 
-On a Unix socket the kernel must also report this process's own user. Give each gateway process its own socket path, also during a rolling restart: a second process refuses to start on a path in use.
+No other user may be able to write to a directory above the socket, unless it has the sticky bit. On a Unix socket the kernel must also report this process's own user. Give each gateway process its own socket path, also during a rolling restart: a second process refuses to start on a path in use.
 
 **Whoever can write here can grant access to anyone.** Protect the socket or the token like the provider keys.
+
+**Prefer the Unix socket.** On plain loopback, any local user can take the port while the gateway is down. It then gets the token and can answer that a revocation is confirmed. The client refuses `http://` unless it is told `plain_loopback=True`.
 
 ## Wire format
 

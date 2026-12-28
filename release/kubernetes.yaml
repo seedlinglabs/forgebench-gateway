@@ -1,0 +1,41 @@
+# An example with one pod, for SQLite. Not applied to a real cluster yet. Replace the image with your registry's name and digest.
+# Several pods need budgets, limits, slots and replays in Valkey, and each needs a copy of the key database.
+# Don't set fsGroup: Kubernetes would open the state files to the group, and the gateway refuses files that others can read.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: forgebench-gateway}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: forgebench-gateway}}
+  template:
+    metadata: {labels: {app: forgebench-gateway}}
+    spec:
+      # 5 s of preStop, 15 s for open requests, 5 s to settle and at most 4 s to end: 29 s.
+      terminationGracePeriodSeconds: 30
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+      initContainers:
+        # A wrong configuration stops the rollout here.
+        - name: check
+          image: registry.example/forgebench-gateway@sha256:REPLACE
+          args: ["check"]
+          envFrom: [{secretRef: {name: forgebench-gateway}}]
+          volumeMounts: [{name: state, mountPath: /state}, {name: policy, mountPath: /etc/forgebench, readOnly: true}]
+          securityContext: {readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, capabilities: {drop: ["ALL"]}}
+      containers:
+        - name: gateway
+          image: registry.example/forgebench-gateway@sha256:REPLACE
+          args: ["serve", "--host", "0.0.0.0", "--port", "8000", "--graceful-timeout", "15"]
+          envFrom: [{secretRef: {name: forgebench-gateway}}]
+          ports: [{containerPort: 8000}]
+          volumeMounts: [{name: state, mountPath: /state}, {name: policy, mountPath: /etc/forgebench, readOnly: true}]
+          securityContext: {readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, capabilities: {drop: ["ALL"]}}
+          resources: {requests: {cpu: 500m, memory: 256Mi}, limits: {memory: 1Gi}}
+          readinessProbe: {httpGet: {path: /health/readiness, port: 8000}, periodSeconds: 2}
+          livenessProbe: {httpGet: {path: /health/liveliness, port: 8000}, periodSeconds: 10, failureThreshold: 6}
+          # Load balancers forget the pod before it stops accepting. Needs Kubernetes 1.30. There is no shell for `sleep`.
+          lifecycle: {preStop: {sleep: {seconds: 5}}}
+      volumes:
+        - {name: state, persistentVolumeClaim: {claimName: forgebench-gateway}}
+        - {name: policy, configMap: {name: forgebench-gateway}}

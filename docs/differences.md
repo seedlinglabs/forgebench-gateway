@@ -1,0 +1,51 @@
+# Differences that an operator will notice
+
+The full reasons are in [PORT_MAP.md](../PORT_MAP.md), section 5. The owner still has to confirm some of them.
+
+## Not supported
+
+| What | What happens |
+| --- | --- |
+| Gemini Interactions (`/v1beta/interactions`) | 503. **Check first** |
+| Files and batches with one shared provider key (`FORGEBENCH_BATCH_API_KEY`) | A line in the log at the start, and 503. Managed batches (`managed_batches`) work. **Check first** |
+| An application of your own around `create_app` or `from_environment` | Those are Python interfaces. `"key_source": "external"` works, but the keys come over the [grant feed](../crates/gw-grant-feed/README.md) instead of a Python object. Without the feed it doesn't start. **Check first** |
+| `client_concurrency_dir` shared with other processes | The limits hold inside this process only. The log says so. **Check first** |
+| macOS, Windows, Alpine as a host | No build |
+
+## Limits and money
+
+| What | Python | Native |
+| --- | --- | --- |
+| Limits kept in memory (`client_limits`, concurrency and replica limits without a store) | Each worker counts alone, so 4 workers allow up to 4 times as much | The process counts once. Limits become as strict as they are written. **Check first** |
+| The connection to a provider fails before any byte is sent | The reserved money stays pending | Released, and the idempotency key is free again |
+| A request that a translated provider can't serve | Uses up one request of the minute limit | Refused first, uses up nothing |
+| A provider reports more than 2^64 tokens | Charged | Stays pending |
+
+## Requests that are refused now
+
+| What | Answer |
+| --- | --- |
+| The same key twice in a JSON object | 400. Python took the last one |
+| JSON nested deeper than 512 levels | 400 |
+| A body above 64 MiB | 413. Change it with `--max-body-bytes` |
+| Too many large bodies at once | 429 for one client's share, 503 for all. See [limits.md](limits.md) |
+| A head above 64 KiB or 256 lines | 431 |
+| A body that arrives too slowly | 408 after 30 s, plus 1 s for each 16 KiB |
+| Broken HTTP framing, for example two lengths | 400, and the connection closes |
+| A provider's buffered reply above 256 MiB | 502, and the money stays pending |
+
+## Connections
+
+| What | Python | Native |
+| --- | --- | --- |
+| Valkey over TLS (`rediss://`) | Doesn't check the host name | Checks it. An address that isn't in the certificate stops working. **Check first** |
+| CA certificates | Uses its own list if the system has none | Needs the system's, `SSL_CERT_FILE` or `SSL_CERT_DIR`. A file that can't be read stops the start |
+| `User-Agent` at the provider | `python-httpx/...` | `forgebench-gateway/VERSION` |
+| Idle client connections | Closed after 5 s | After 75 s. `--keep-alive 5` brings the old value back |
+| `GET /v1/models/{alias}` | No `cache-control` | `cache-control: private, no-store` |
+
+## Settings that do nothing now
+
+`FORGEBENCH_GATEWAY_HTTP_TRANSPORT`, `_JSON_DECODER`, `_TEXT_COUNTER`, `_REQUEST_ENGINE` and `valkey_pipeline` chose between Python packages. They are still checked, and the log says that they do nothing. The same goes for `--loop`, `--http`, `--stuck-timeout`, `--log-level`, `--no-proxy-headers` and `--forwarded-allow-ips`.
+
+No extra packages are needed for metrics, Valkey, stored responses, Bedrock streams or local token counts. The two vocabulary files for `FORGEBENCH_GATEWAY_TOKENIZER_DIR` are still yours to supply.

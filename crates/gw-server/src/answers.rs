@@ -108,6 +108,7 @@ impl Shared {
             }
             _ => {
                 let body = has_body(out).await?;
+                self.still_granted(req, Accept::Usual, grant, &caller).await?;
                 match route {
                     "/v1/model/info" => self.discovery.model_info(&caller, &query, body)?,
                     "/v1/model_group/info" => {
@@ -186,6 +187,7 @@ impl Shared {
             gw_http_server::BodyError::TooLarge => kind.too_large().into(),
             other => bad_body(other),
         })?;
+        self.still_granted(req, Accept::Usual, CHAT, &caller).await?;
         if kind == Estimate::Cost {
             let plan = self.discovery.plan_quote(&caller, query, &body)?;
             // Hypothetical tokens don't count against the minute limit.

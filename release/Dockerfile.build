@@ -1,0 +1,14 @@
+# The build image: Rust 1.93.1 on Debian 11, so that the binaries need only glibc 2.31.
+# Everything is pinned: the base by digest, the packages by the archive's state on the day the base was made.
+FROM docker.io/library/rust:1.93.1-slim-bullseye@sha256:6137a7b1d4ff24ef2fe63e6ae40ed9b3d17b48f70fd2516a9c52c9fa54ea2391
+RUN set -eu; S=http://snapshot.debian.org/archive; D=20260223T000000Z; \
+    printf 'deb [check-valid-until=no] %s %s main\n' "$S/debian/$D" bullseye "$S/debian-security/$D" bullseye-security "$S/debian/$D" bullseye-updates > /etc/apt/sources.list; \
+    case "$(dpkg --print-architecture)" in arm64) other=x86-64;; amd64) other=aarch64;; esac; \
+    apt-get -o Acquire::Retries=5 update -qq; \
+    apt-get -o Acquire::Retries=5 install -yqq --no-install-recommends "gcc-$other-linux-gnu" "libc6-dev-$([ $other = aarch64 ] && echo arm64 || echo amd64)-cross" >/dev/null; \
+    rm -rf /var/lib/apt/lists/*; \
+    rustup target add aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu
+ENV CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc CC_x86_64_unknown_linux_gnu=x86_64-linux-gnu-gcc \
+    AR_aarch64_unknown_linux_gnu=aarch64-linux-gnu-ar AR_x86_64_unknown_linux_gnu=x86_64-linux-gnu-ar \
+    CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
+    CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=x86_64-linux-gnu-gcc
