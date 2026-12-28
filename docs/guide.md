@@ -968,8 +968,8 @@ reaches a provider at most twice. A client can opt out of the retry with
 - **Time.** Both attempts share the first attempt's deadline.
 - **Client limits and budgets.** The retry is admitted as a separate send. It
   spends client and team RPM and TPM again and reserves its own budget hold.
-  It keeps the same concurrency slot. As with any 429, the first hold stays
-  pending until you reconcile it, so frequent retries use up budgets faster.
+  It keeps the same concurrency slot. The hold of the first send is released
+  at once, because a complete 429 without usage means that nothing was done.
   Retried responses omit `x-litellm-response-cost`.
 - **If it cannot retry.** When no replica is eligible, a limit or budget refuses
   the second send, or the connection fails before sending, the client gets the
