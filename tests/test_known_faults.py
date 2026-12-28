@@ -3,13 +3,17 @@
 import asyncio
 import json
 import os
+import socket
+import struct
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
+import httpx
+
 from forgebench_gateway.gateway_core.audio_duration import AudioTooLong, probe_seconds
-from forgebench_gateway.gateway_core.errors import mask_patterns
+from forgebench_gateway.gateway_core.errors import GatewayError, mask_patterns
 from forgebench_gateway.gateway_core.rate_limit import MinuteLimiter
 from forgebench_gateway.gateway_core.sqlite_client_keys import SQLiteClientKeys
 from forgebench_gateway.gateway_core.valkey_rate_limit import ValkeyMinutes
@@ -57,6 +61,56 @@ class KnownFaultsTest(unittest.IsolatedAsyncioTestCase):
 
             await self.cancel(reserve())
             self.assertEqual(store.operations, ["hold" if pending else "admit", undo])
+
+    async def serve(self, script):
+        """A provider that writes each step of script and then closes, or resets if a step is None."""
+        async def provider(reader, writer):
+            head = await reader.readuntil(b"\r\n\r\n")
+            await reader.readexactly(int(head.lower().split(b"content-length: ")[1].split(b"\r")[0]))
+            for step in script:
+                if step is None:
+                    writer.get_extra_info("socket").setsockopt(
+                        socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0),
+                    )
+                    writer.transport.abort()
+                    return
+                writer.write(step)
+                await asyncio.sleep(.03)
+            writer.close()
+
+        server = await asyncio.start_server(provider, "127.0.0.1", 0)
+        self.addCleanup(server.close)
+        return f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1"
+
+    async def test_a_broken_reply_fails_at_once_and_is_never_a_clean_end(self):
+        chunked = b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n"
+        closing = b"HTTP/1.1 200 OK\r\nconnection: close\r\n\r\n"
+        for name, script in (
+            ("bad chunk", [chunked, b"2\r\n{}\r\n", b"zz\r\nx\r\n"]), ("bad first chunk", [chunked, b"zz\r\nx\r\n"]),
+            ("bad chunk with the head", [chunked + b"2\r\n{}\r\nzz\r\nx\r\n"]), ("reset", [closing + b"{}", None]),
+            ("reset within a length", [b"HTTP/1.1 200 OK\r\ncontent-length: 9\r\n\r\n{}", None]),
+        ):
+            for backend in ("aiohttp", "httpx"):
+                for _ in range(5):
+                    with self.subTest(name=name, backend=backend):
+                        url = await self.serve(script)
+                        pools = transport.ClientPools(transport_name=backend)
+                        async with pools.lifespan(), asyncio.timeout(2):
+                            with pools.bind():
+                                with self.assertRaises(GatewayError):
+                                    await transport.send(url, headers={}, content=b"{}", timeout=60)
+                                with self.assertRaises((GatewayError, httpx.HTTPError)):
+                                    async for _chunk in await transport.open_stream(
+                                        url, headers={}, content=b"{}", timeout=60,
+                                    ):
+                                        pass
+
+    async def test_a_complete_reply_before_a_reset_stays_complete(self):
+        url = await self.serve([b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n{}", None])
+        pools = transport.ClientPools(transport_name="aiohttp")
+        async with pools.lifespan():
+            with pools.bind():
+                self.assertEqual((await transport.send(url, headers={}, content=b"{}", timeout=9)).content, b"{}")
 
     def test_an_impossible_webm_is_too_long(self):
         def element(name, body):

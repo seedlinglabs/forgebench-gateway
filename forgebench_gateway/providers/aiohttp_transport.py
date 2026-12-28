@@ -8,9 +8,10 @@ from __future__ import annotations
 
 import asyncio
 import ssl
-from functools import cached_property, lru_cache
+from functools import cached_property, lru_cache, partial
 
 import aiohttp
+import aiohttp.client_proto
 import httpx
 from yarl import URL
 
@@ -218,7 +219,36 @@ def _client_timeout(connect: float | None) -> aiohttp.ClientTimeout:
     return aiohttp.ClientTimeout(total=None, connect=connect, sock_connect=connect, ceil_threshold=float("inf"))
 
 
+class _Protocol(aiohttp.client_proto.ResponseHandler):
+    """Tell the reader of a body when its connection breaks.
+
+    aiohttp only tells the protocol about bytes that break the chunked framing, so the
+    reader waits for its timeout. And it takes a reset for the normal end of a body that
+    has neither a length nor chunks.
+    """
+
+    __slots__ = ()
+
+    def _break(self, cause):
+        body = self._payload
+        if body is not None and not body.is_eof() and body.exception() is None:
+            body.set_exception(aiohttp.ClientPayloadError("Response payload is not completed"), cause)
+
+    def set_exception(self, exc, *cause):
+        self._break(exc)
+        super().set_exception(exc, *cause)
+
+    def connection_lost(self, exc):
+        if exc is not None:
+            self._break(exc)
+        super().connection_lost(exc)
+
+
 class _Connector(aiohttp.TCPConnector):
+    def __init__(self, **options):
+        super().__init__(**options)
+        self._factory = partial(_Protocol, loop=self._loop)
+
     """Reuse the newest idle connection, and mark failures to obtain one for sessions without trace hooks."""
 
     async def connect(self, req, traces, timeout):
