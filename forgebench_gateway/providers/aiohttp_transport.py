@@ -119,7 +119,10 @@ class _Stream(httpx.AsyncByteStream):
             self._reader.cancel()
 
     async def _read(self, timeout):
-        read = self._response.content.readany
+        content = self._response.content
+        if content.exception() is not None and content._buffer:
+            return content._read_nowait(-1)  # What arrived before the connection broke still counts.
+        read = content.readany
         if timeout is None or timeout <= 0:
             async with asyncio.timeout(timeout):
                 return await read()
@@ -228,6 +231,16 @@ class _Protocol(aiohttp.client_proto.ResponseHandler):
     """
 
     __slots__ = ()
+
+    def data_received(self, data):
+        # aiohttp drops the head of a reply if the same read also breaks the framing.
+        if (
+            self._payload is None and (end := data.find(b"\r\n\r\n") + 4) > 3 and end < len(data)
+            and b"chunked" in data[:end].lower()
+        ):
+            super().data_received(data[:end])
+            data = data[end:]
+        super().data_received(data)
 
     def _break(self, cause):
         body = self._payload

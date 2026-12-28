@@ -130,6 +130,28 @@ class KnownFaultsTest(unittest.IsolatedAsyncioTestCase):
             with pools.bind():
                 self.assertEqual((await transport.send(url, headers={}, content=b"{}", timeout=9)).content, b"{}")
 
+    async def test_events_before_a_malformed_chunk_always_count(self):
+        event = b"data: 1\n\n"
+        chunk = b"%x\r\n%b\r\n" % (len(event), event)
+        head = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: Chunked\r\n\r\n"
+        for script in ([head, chunk + b"zz\r\n"], [head + chunk + chunk + b"zz\r\n"], [head + chunk, chunk + b"zz\r\n"],
+                       [head + chunk, None], [head[:20], head[20:] + chunk + chunk + b"zz\r\n"]):
+            for backend in ("aiohttp", "httpx"):
+                if None in script and backend == "httpx":
+                    continue  # The reset can reach httpx before it reads.
+                for _ in range(10):
+                    with self.subTest(script=script, backend=backend):
+                        url = await self.serve(script)
+                        pools = transport.ClientPools(transport_name=backend)
+                        got = b""
+                        async with pools.lifespan(), asyncio.timeout(2):
+                            with pools.bind(), self.assertRaises((GatewayError, httpx.HTTPError)):
+                                stream = await transport.open_stream(url, headers={}, content=b"{}", timeout=60)
+                                await asyncio.sleep(.05)  # Let the break arrive before the next read.
+                                async for read in stream:
+                                    got += read
+                        self.assertEqual(got, event * b"".join(filter(None, script)).count(event))
+
     def test_an_impossible_webm_is_too_long(self):
         def element(name, body):
             return name + bytes([0x40 | len(body) >> 8, len(body) & 255]) + body
