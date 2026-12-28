@@ -1,6 +1,7 @@
 //! Every translator of this build, and the rules that no single one of them can know.
 
 use crate::ceiling;
+use crate::searches;
 use bytes::Bytes;
 use gw_prov_gemini::Host;
 use gw_prov_units::Metering;
@@ -23,6 +24,9 @@ pub(crate) struct Rules {
     /// Aliases of pools that limit tokens or input.
     pub limited: Arc<HashSet<String>>,
     pub max_audio_seconds: u64,
+    /// By provider and model: the limit for requests that offer web search without one. Only for
+    /// models whose price covers searches.
+    pub searches: Arc<HashMap<(String, String), u64>>,
     /// `limit_output_tokens` by provider and upstream model.
     pub output_limits: Arc<HashMap<(String, String), u64>>,
 }
@@ -78,12 +82,21 @@ impl Translator for Ruled {
                  Responses requests",
             );
         }
+        // Before anything is sized, because the provider has to get the limit that is held.
+        let key = || (target.family.0.to_owned(), target.model.clone());
+        let limited_searches = match self.rules.searches.get(&key()) {
+            Some(limit) => searches::limited(self.op, &req.text, *limit)?,
+            None => None,
+        };
+        let changed = limited_searches.map(|text| ApiRequest { text, ..req.clone() });
+        let req = changed.as_ref().unwrap_or(req);
         let lower = self.rules.output_limit(target).and_then(|most| ceiling::lowered(req, most));
         let req = lower.as_ref().unwrap_or(req);
         let mut prepared = self.inner()?.prepare(req, target)?;
         if self.rules.metered {
             prepared.call.bound.extent = gw_size::measure(&req.text, &prepared.call);
         }
+        prepared.call.bound.searches = searches::most(self.op, &req.text);
         if req.headers.iter().any(|(name, _)| name == CONVERTED) {
             gw_bridges::require_preserved(&req.text, &prepared.out.body)?;
         }
@@ -198,6 +211,7 @@ mod tests {
             metered: true,
             limited: Arc::default(),
             max_audio_seconds: 1,
+            searches: Arc::default(),
             output_limits: Arc::default(),
         };
         let mut wanted: Vec<_> = TABLE.iter().map(|(f, op, _)| (Family(f), *op)).collect();

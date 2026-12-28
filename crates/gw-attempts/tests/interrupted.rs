@@ -603,3 +603,118 @@ fn minute_limits_follow_the_charge() {
         assert_eq!(*minutes.0.lock().unwrap(), [109 + 10]);
     });
 }
+
+/// A Messages request that may search, and a stream that breaks or whose client leaves.
+fn searching(last: Last) -> (World, Job) {
+    let ran = |id: &str| {
+        event(
+            "content_block_start",
+            &format!(
+                r#""index":1,"content_block":{{"type":"server_tool_use","id":"{id}","name":"web_search","input":{{}}}}"#
+            ),
+        )
+    };
+    let page = event(
+        "content_block_start",
+        &format!(
+            r#""index":2,"content_block":{{"type":"web_search_tool_result","tool_use_id":"a","content":[{{"type":"web_search_result","title":"","url":"","encrypted_content":"{}"}}]}}"#,
+            long(1600)
+        ),
+    );
+    let failed = event(
+        "content_block_start",
+        r#""index":4,"content_block":{"type":"web_search_tool_result","tool_use_id":"b","content":{"type":"web_search_tool_result_error","error_code":"unavailable"}}"#,
+    );
+    let events = [START.to_owned(), ran("a"), page, ran("b"), failed, ran("c")];
+    let mut world = world(acts(&events, last), Hooks::default(), ReadOn::default());
+    let mut job = job(Operation::Messages, "anthropic", "claude-sonnet-5-6");
+    let text = r#"{"model":"m","stream":true,"max_tokens":500,"messages":[{"role":"user","content":"When?"}],"tools":[{"type":"web_search_20250305","name":"web_search","max_uses":3}]}"#;
+    job.request.text = JsonText::client(text.into()).unwrap();
+    // The server sets the number of searches. Here the price does, for the same call.
+    let mut book = gw_policy_rules::PriceBook::default();
+    let key = ("anthropic".to_owned(), "claude-sonnet-5-6".to_owned());
+    let rates = gw_policy_rules::TextRates {
+        input_per_token: IN,
+        output_per_token: OUT,
+        reserve_max_output: false,
+        longest: None,
+        window: 1_000_000,
+    };
+    book.text.insert(key.clone(), gw_policy_rules::TextPrice::Flat(rates));
+    let search = gw_policy_rules::SearchPrice {
+        per_search: 1000,
+        input_per_token: IN,
+        block: 0,
+        window: 1_000_000,
+        most_found: None,
+    };
+    book.searches.insert(key, search);
+    world.attempts = world.rebuilt(Arc::new(Searching(book)));
+    (world, job)
+}
+
+struct Searching(gw_policy_rules::PriceBook);
+fn three(call: &Call) -> Call {
+    let mut call = call.clone();
+    call.bound.searches = Searches::AtMost(3);
+    call
+}
+impl Price for Searching {
+    fn estimate(&self, call: &Call) -> Result<Units, GatewayError> {
+        self.0.estimate(&three(call))
+    }
+    fn charge(&self, call: &Call, outcome: &Outcome) -> Charge {
+        self.0.charge(&three(call), outcome)
+    }
+    fn most_after(&self, call: &Call, seen: Searched) -> Option<Units> {
+        self.0.most_after(&three(call), seen)
+    }
+}
+
+impl World {
+    /// The same world with another price.
+    fn rebuilt(&self, price: Arc<dyn Price>) -> Attempts {
+        let mut parts = support::parts(&self.provider);
+        parts.budget = Some(Budget {
+            store: Arc::new(self.ledger.clone()),
+            buffered: None,
+            caps: [("a".to_owned(), caps("a", 5_000_000))].into(),
+            price,
+            unsettled: Unsettled::Withhold,
+            early_notes: false,
+        });
+        let lines = self.lines.clone();
+        let settings = Settings {
+            log: Arc::new(move |line| lines.lock().unwrap().push(line.to_owned())),
+            ..support::settings()
+        };
+        Attempts::new(settings, parts)
+    }
+}
+
+#[test]
+fn searches_that_ran_are_paid_after_an_interruption() {
+    paused(async {
+        let (world, job) = searching(Last::Hang);
+        // Two of three were paid, with 1,200 tokens of found text. The names are the output.
+        let charged = world.leave(job, FOREVER).await;
+        assert_eq!(charged, Some(IN * (109 + 1200) + OUT * 7 + 2000));
+        assert_eq!(world.ledger.rows().len(), 1);
+    });
+}
+
+#[test]
+fn a_stream_that_breaks_after_searches_holds_what_they_can_have_cost() {
+    paused(async {
+        let (world, job) = searching(Last::Cut);
+        let mut writer = Writer::new(world.hooks.clone());
+        world.attempts.serve(job, &mut writer).await;
+        support::settled(&world.attempts, &world.provider, None).await;
+        let rows = world.ledger.rows();
+        assert_eq!(rows.len(), 2, "{rows:?} {}", world.log());
+        assert!(rows.iter().all(|row| row.1.is_none()));
+        // Three windows of a million tokens are more than the budget has, so it is full now.
+        assert_eq!(rows.iter().map(|row| row.0).sum::<u128>(), 5_000_000);
+        assert!(world.log().contains("broke off after 2 web searches"), "{}", world.log());
+    });
+}

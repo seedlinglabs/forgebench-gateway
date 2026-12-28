@@ -336,6 +336,9 @@ fn tool_config(policy: &mut Policy, routes: &Routes) -> Result<ToolConfig, Confi
         allowed.insert(alias, distinct);
     }
 
+    if policy.no_search.aliases.iter().any(|alias| routes.get(alias).is_none()) {
+        return refuse("web_search_forbidden must use known model aliases");
+    }
     let targets = |alias: &String| routes.get(alias).map(Route::destinations).unwrap_or_default();
     for (setting, aliases, extended) in [
         ("messages_via_chat", &policy.messages_via_chat, false),
@@ -391,6 +394,7 @@ fn tool_config(policy: &mut Policy, routes: &Routes) -> Result<ToolConfig, Confi
         messages_via_chat: std::mem::take(&mut policy.messages_via_chat),
         checked_chat_streams: std::mem::take(&mut policy.checked_chat_streams),
         checked_messages: std::mem::take(&mut policy.checked_messages),
+        no_search: std::mem::take(&mut policy.no_search),
     })
 }
 

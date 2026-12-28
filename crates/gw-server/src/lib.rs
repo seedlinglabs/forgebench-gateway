@@ -32,6 +32,7 @@ mod managed_http;
 mod memory;
 pub mod owner;
 mod reroute;
+mod searches;
 pub mod serve;
 mod shape;
 mod translators;

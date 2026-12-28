@@ -7,7 +7,7 @@ use bytes::Bytes;
 use gw_attempts::{Attempts, Parts, ReadOn, Settings};
 use gw_policy_rules::{EmbeddingPrice, PriceBook, SpeechPrice, TextPrice, TextRates};
 use gw_types::*;
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -519,8 +519,7 @@ pub fn settings() -> Settings {
 
 /// The golden corpus prices: 3 per input token, 15 per output token, 2 and 7 for units.
 pub fn prices(models: &[(&str, &str)]) -> Arc<dyn Price> {
-    let mut book =
-        PriceBook { text: HashMap::new(), embeddings: HashMap::new(), speech: HashMap::new() };
+    let mut book = PriceBook::default();
     for (family, model) in models {
         let key = ((*family).to_owned(), (*model).to_owned());
         let rates = TextRates {

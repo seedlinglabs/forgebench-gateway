@@ -322,7 +322,7 @@ pub(crate) fn without_correlation(text: JsonText) -> Result<JsonText, GatewayErr
 }
 
 /// The same object with some members changed or left out.
-fn rebuilt(
+pub(crate) fn rebuilt(
     text: &JsonText,
     change: impl Fn(&str, &[u8]) -> Option<Vec<u8>>,
 ) -> Result<JsonText, GatewayError> {

@@ -18,6 +18,7 @@ mod markers;
 pub mod multipart;
 pub mod observe;
 mod scan;
+pub mod searches;
 pub mod sse;
 pub mod text;
 pub mod usage;

@@ -48,6 +48,18 @@ pub enum UnitKind {
     Pages,
 }
 
+/// How many web searches the provider may run for one call. It charges for each of them.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub enum Searches {
+    /// The request offers none.
+    #[default]
+    None,
+    /// The provider stops at this number.
+    AtMost(u64),
+    /// Offered without a valid limit.
+    Unlimited,
+}
+
 /// Ceilings that text prices can't cover. Any of the flags makes a text price unusable.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct PromptBound {
@@ -59,6 +71,8 @@ pub struct PromptBound {
     pub has_media: bool,
     /// The request may write to a provider cache at another price.
     pub cache_writes: bool,
+    /// Web searches. What they find is input that no other bound covers.
+    pub searches: Searches,
     /// What a budget needs to know beyond the estimate. `None` if nobody measured it.
     pub extent: Option<Extent>,
 }
@@ -164,6 +178,9 @@ pub struct TokenUsage {
     pub cache_write: Option<u64>,
     /// Output tokens spent on reasoning.
     pub reasoning: Option<u64>,
+    /// Web searches that the provider charges for. `None` if it doesn't tell, or if the number
+    /// can't be true. Small, because every error carries one of these.
+    pub searches: Option<u32>,
 }
 
 impl TokenUsage {

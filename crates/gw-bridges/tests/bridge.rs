@@ -19,6 +19,7 @@ const OUTCOME: Outcome = Outcome {
         cache_read: None,
         cache_write: None,
         reasoning: None,
+        searches: None,
     }),
 };
 const HEAD: ReplyHead = ReplyHead { status: 200, headers: Vec::new() };

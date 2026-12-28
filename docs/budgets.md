@@ -40,3 +40,34 @@ Each estimated charge leaves a line in the log, with the provider's request ID:
     Attempt ID: estimated after interruption, 812 input and 96 output tokens, charge 1204, openai request req_...
 
 **Reasoning that the stream doesn't show can't be charged.** The provider bills it all the same. The line then ends with `Reasoning not counted, at most N output tokens`. N is the output limit of the request minus what was counted, so the real gap is usually far smaller. If Anthropic sends the encrypted copy of its reasoning, its length is counted.
+
+## Web search
+
+OpenAI (Responses) and Anthropic (Messages) run web searches and charge for each. With a budget they need a price. In a model's `text` price:
+
+| Setting | Meaning |
+| --- | --- |
+| `web_search_per_call` | Units per search. The default is the list price of both, $10 for 1,000, if the policy sets `cost_estimate_units_per_usd`. Without a price, a request that offers search gets HTTP 400 |
+| `max_web_searches` | The limit for requests that set none, 10 by default. The gateway adds it to the request: `max_tool_calls` for OpenAI, `max_uses` for Anthropic |
+
+- The hold has the price of all searches that may run and 128,000 input tokens for what they find. For `gpt-4o-mini` and `gpt-4.1-mini` it has another 8,000 input tokens for each search, which OpenAI bills as a fixed block.
+- The charge uses the number of searches in the provider's answer. If it reports none, the hold stays. The fixed block is added only if the reported input is too small to contain it.
+- **Found text can pass a budget.** No provider limits what it bills for it, and the hold has 128,000 tokens of it. What goes beyond is charged when the call ends. Until then the ledger doesn't show it, and calls that run at the same time add up. The most that one call can bill as input is the model's context window, once more for each search: 11 million tokens for ten searches with a window of a million. A lower `max_web_searches` lowers that too.
+- If a stream breaks after searches, they can have cost more than the hold has. The gateway then holds the difference too, as a second attempt, as far as the budget has room. The log names both attempts. Settle or release them together.
+- If the client leaves after searches, each search that began is charged, and the text it found as far as the stream shows it. OpenAI doesn't show it.
+- Anthropic's other tools that run at the provider, such as code execution and web fetch, get HTTP 400 with a budget.
+
+## Forbid web search
+
+    "web_search_forbidden": {"clients": ["alice"], "aliases": ["gpt"]}
+
+Both lists are optional, but one of them must have a name. An unknown alias stops the start. An unknown client doesn't, so check the ID. The setting works with and without a budget. **Python doesn't know it and refuses to start with such a policy file.** Use it only where this gateway runs alone.
+
+**The gateway changes requests for this.** Codex with older models offers web search in every request, so a refusal would stop it altogether. Therefore:
+
+| The request | What happens |
+| --- | --- |
+| Offers web search beside other tools | The search tool is taken out, also from a namespace or an `additional_tools` item. The rest goes to the provider. The response has the header `x-removed-tools: web_search`, and the log gets a line. The model can't search and may say so |
+| Offers nothing but web search, forces it, or names a model that always searches | HTTP 400. The text names the way to turn it off in Codex. Claude Code's WebSearch sends such requests, and it shows the text |
+
+Nothing is held or charged for a search that was taken out. A function of the client's own that is called `web_search` stays. So do tools that fetch a page by its address.

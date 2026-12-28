@@ -23,8 +23,8 @@ use gw_store_valkey_limits as limits;
 use gw_store_valkey_money as money;
 use gw_types::{
     BudgetStore, Call, Cap, Charge, Clock, ConfigError, ErrorKind, GatewayError, KeyStore,
-    MinuteStore, Outcome, Price, ProviderClient, ReplayStore, SlotStore, SystemClock, Target,
-    Units,
+    MinuteStore, Outcome, Price, ProviderClient, ReplayStore, Searched, SlotStore, SystemClock,
+    Target, Units,
 };
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -178,6 +178,7 @@ pub fn build(config: Config, extras: Extras) -> Result<App, ConfigError> {
             let limits = budget.text_prices.iter();
             limits.filter_map(|(key, p)| Some((key.clone(), p.limit_output_tokens?))).collect()
         })),
+        searches: Arc::new(config.budget.as_ref().map(search_limits).unwrap_or_default()),
     };
     let counter = match &config.process.tokenizer_dir {
         Some(directory) => Some(Arc::new(
@@ -288,6 +289,7 @@ pub fn build(config: Config, extras: Extras) -> Result<App, ConfigError> {
             .process
             .voice_max_upload_bytes
             .map_or(26_214_400, |n| usize::try_from(n).unwrap_or(0)),
+        log,
         config,
     })))
 }
@@ -333,6 +335,33 @@ pub(crate) fn open_client(config: &Config, threads: usize) -> Result<Client, Con
     Client::new(Options { proxies, limits, ..Options::new(trust) })
 }
 
+fn search_limits(budget: &BudgetConfig) -> HashMap<(String, String), u64> {
+    let priced = budget.text_prices.iter().filter(|(_, p)| p.web_search_per_call.is_some());
+    priced.map(|(key, price)| (key.clone(), price.max_web_searches)).collect()
+}
+
+/// OpenAI bills each search on these models as a fixed number of input tokens.
+fn search_block(model: &str) -> u64 {
+    let dated =
+        |name: &str| model.strip_prefix(name).is_some_and(|d| d.is_empty() || d.starts_with("-20"));
+    if ["gpt-4o-mini", "gpt-4.1-mini"].into_iter().any(dated) { 8000 } else { 0 }
+}
+
+fn search_prices(budget: &BudgetConfig) -> HashMap<(String, String), rules::SearchPrice> {
+    let one = |((family, model), price): (&(String, String), &gw_policy_config::TextPrice)| {
+        let search = rules::SearchPrice {
+            per_search: price.web_search_per_call?.0,
+            input_per_token: price.input.0,
+            block: search_block(model),
+            window: price.context_window,
+            // The guide of OpenAI's web search has this limit. Anthropic's has none.
+            most_found: (family == "openai").then_some(rules::FOUND_TOKENS),
+        };
+        Some(((family.clone(), model.clone()), search))
+    };
+    budget.text_prices.iter().filter_map(one).collect()
+}
+
 fn book(budget: &BudgetConfig) -> rules::PriceBook {
     let text = budget.text_prices.iter().map(|(key, price)| {
         let rates = rules::TextRates {
@@ -358,6 +387,7 @@ fn book(budget: &BudgetConfig) -> rules::PriceBook {
             })
             .collect(),
         speech: speech.map(|(key, n)| (key, rules::SpeechPrice(n))).collect(),
+        searches: search_prices(budget),
     }
 }
 
@@ -378,6 +408,9 @@ impl Price for Quoted {
     }
     fn charge(&self, call: &Call, outcome: &Outcome) -> Charge {
         self.0.charge(call, outcome)
+    }
+    fn most_after(&self, call: &Call, seen: Searched) -> Option<Units> {
+        self.0.most_after(call, seen)
     }
     fn is_free(&self, call: &Call) -> bool {
         self.0.is_free(call)

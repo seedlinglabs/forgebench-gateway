@@ -213,6 +213,7 @@ impl Usage {
                 cache_read: cached,
                 cache_write: None,
                 reasoning,
+                searches: None,
             })
         };
         counts().map_or(Proof::Unknown, Proof::Final)

@@ -5,13 +5,16 @@
 
 use crate::markers::{MARKERS, found};
 use crate::scan::{Want, project, some};
+use crate::searches::{
+    MESSAGE_SEARCHES, RESPONSE_COUNT, RESPONSE_ITEMS, in_message, in_response, tool_ran,
+};
 use crate::sse::{SseEvents, SseFrame};
 use crate::usage::{
     CacheSplit, Counts, ResponsesDetails, cache_split, chat_counts, final_chat_usage,
     message_usage, responses_details, responses_usage, valid_message, valid_message_input,
     verified_response_usage,
 };
-use gw_types::{Family, GatewayError, Operation, Outcome, Proof, State, Value};
+use gw_types::{Family, GatewayError, Operation, Outcome, Proof, State, TokenUsage, Value};
 
 /// Usage as it was reported.
 #[derive(Clone, PartialEq, Debug)]
@@ -35,6 +38,8 @@ pub struct Observed {
     pub cache_split: Option<CacheSplit>,
     /// Verified Responses replies only. `None` if unavailable or impossible.
     pub details: Option<ResponsesDetails>,
+    /// Web searches that the provider charges for. `None` if it doesn't tell. For Chat always.
+    pub searches: Option<u64>,
 }
 
 impl Observed {
@@ -45,7 +50,12 @@ impl Observed {
             Some(Usage::Counts(counts)) => Some(*counts),
             None => None,
         };
-        counts.filter(|_| self.verified).map_or(Proof::Unknown, |c| Proof::Final(c.into()))
+        counts.filter(|_| self.verified).map_or(Proof::Unknown, |c| {
+            Proof::Final(TokenUsage {
+                searches: self.searches.and_then(|n| u32::try_from(n).ok()),
+                ..c.into()
+            })
+        })
     }
 
     /// The outcome with the provider's status.
@@ -101,6 +111,7 @@ const COUNTS: Want = Want::Of(&[
         "output_tokens_details",
         Want::Of(&[("reasoning_tokens", Want::Leaf), ("thinking_tokens", Want::Leaf)]),
     ),
+    MESSAGE_SEARCHES,
 ]);
 const CHAT: Want = Want::Of(&[
     ("type", Want::Leaf),
@@ -113,6 +124,7 @@ const MESSAGES: Want = Want::Of(&[
     ("error", Want::Stub),
     ("usage", COUNTS),
     ("message", Want::Of(&[("usage", COUNTS)])),
+    ("content_block", Want::Of(&[("type", Want::Leaf)])),
     ("delta", Want::Of(&[("stop_reason", Want::Leaf)])),
 ]);
 const RESPONSES: Want = Want::Of(&[
@@ -126,6 +138,8 @@ const RESPONSES: Want = Want::Of(&[
             ("error", Want::Stub),
             ("incomplete_details", Want::Stub),
             ("usage", COUNTS),
+            RESPONSE_COUNT,
+            RESPONSE_ITEMS,
         ]),
     ),
 ]);
@@ -145,6 +159,9 @@ pub struct UsageObserver {
     input_seen: bool,
     cache_split: Option<CacheSplit>,
     details: Option<ResponsesDetails>,
+    /// The provider ran a tool of its own, such as a web search.
+    tool_ran: bool,
+    searches: Option<u64>,
     terminal: bool,
     failed: bool,
     stream_error: bool,
@@ -171,6 +188,8 @@ impl UsageObserver {
             input_seen: false,
             cache_split: None,
             details: None,
+            tool_ran: false,
+            searches: None,
             terminal: false,
             failed: false,
             stream_error: false,
@@ -207,7 +226,7 @@ impl UsageObserver {
         let settled = match self.wire {
             // Any later object invalidates a final report.
             Wire::Chat => self.usage_final || found(&m.done, raw),
-            Wire::Messages => found(&m.message, raw),
+            Wire::Messages => found(&m.message, raw) || found(&m.server_tool, raw),
             Wire::Responses => self.terminal || m.terminal.iter().any(|name| found(name, raw)),
         };
         let usage = || {
@@ -276,6 +295,7 @@ impl UsageObserver {
                 .filter(|_| self.usage_final)
                 .and_then(responses_details);
             self.counts = responses_usage(event);
+            self.searches = response.and_then(in_response);
         } else if kind != "response.in_progress" {
             self.reported |= response.and_then(|r| some(r.get("usage"))).is_some();
         }
@@ -284,6 +304,9 @@ impl UsageObserver {
     fn messages(&mut self, event: &Value, kind: &str) {
         let (start, delta) = (kind == "message_start", kind == "message_delta");
         self.terminal |= kind == "message_stop";
+        let block = event.get("content_block").and_then(|block| block.get("type"));
+        self.tool_ran |= kind == "content_block_start"
+            && block.and_then(Value::as_str) == Some("server_tool_use");
         self.input_seen &= !start;
         if start || delta || event.get("usage").is_some() {
             self.usage_final = false;
@@ -296,12 +319,17 @@ impl UsageObserver {
         // Output is cumulative. Input and cache counters come with the first event.
         let mut merged = self.usage.take().unwrap_or_else(|| Value::Object(Vec::new()));
         let fresh = merged.as_object().is_none_or(<[_]>::is_empty);
-        let revised = ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"]
-            .iter()
-            .any(|key| match (merged.get(key), usage.get(key)) {
-                (Some(old), Some(new)) => !same(old, new),
-                _ => false,
-            });
+        // Only what a tool found at the provider adds input after the start, and never takes any.
+        let searched = self.tool_ran || some(usage.get("server_tool_use")).is_some();
+        let (mut revised, mut grew) = (false, false);
+        for key in ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"] {
+            let (Some(old), Some(new)) = (merged.get(key), usage.get(key)) else { continue };
+            if !same(old, new) {
+                let more =
+                    matches!((old.as_u64(), new.as_u64()), (Some(old), Some(new)) if new > old);
+                (revised, grew) = (revised || !(searched && more), true);
+            }
+        }
         for (key, value) in snapshot {
             merged.set(key, value.clone());
         }
@@ -317,7 +345,9 @@ impl UsageObserver {
                 && merged.get("cache_creation").is_some()
             {
                 let new = cache_split(&merged);
-                self.cache_split = new.filter(|new| old == CacheSplit::Absent || old == *new);
+                let grew = grew && !revised;
+                self.cache_split =
+                    new.filter(|new| grew || old == CacheSplit::Absent || old == *new);
             }
             let reason = event.get("delta").and_then(|d| d.get("stop_reason"));
             // The opening output count never replaces a missing final one.
@@ -357,6 +387,13 @@ impl UsageObserver {
             }
             Ending::Cancelled => {}
         }
+        let searches = match self.wire {
+            Wire::Chat => None,
+            Wire::Responses => self.searches,
+            Wire::Messages => {
+                self.usage.as_ref().and_then(|usage| in_message(usage, self.tool_ran))
+            }
+        };
         let usage = match self.wire {
             Wire::Chat => self.usage.map(Usage::Chat),
             Wire::Responses => self.counts.map(Usage::Counts),
@@ -383,6 +420,7 @@ impl UsageObserver {
             verified,
             cache_split: self.cache_split.filter(|_| verified && self.terminal),
             details: self.details.filter(|_| verified),
+            searches: searches.filter(|_| verified),
         }
     }
 
@@ -460,6 +498,7 @@ pub fn buffered(op: Operation, family: Family, body: &Value) -> Observed {
         verified: false,
         cache_split: None,
         details: None,
+        searches: None,
     };
     match op {
         Operation::Chat => {
@@ -471,6 +510,7 @@ pub fn buffered(op: Operation, family: Family, body: &Value) -> Observed {
             seen.usage = message_usage(usage, verified).map(Usage::Counts);
             seen.verified = verified && seen.usage.is_some();
             seen.cache_split = usage.filter(|_| verified).and_then(cache_split);
+            seen.searches = usage.and_then(|usage| in_message(usage, tool_ran(body)));
         }
         Operation::Responses | Operation::Compact => {
             // A compaction reply has no status. Its adapter checks the finished window.
@@ -490,6 +530,7 @@ pub fn buffered(op: Operation, family: Family, body: &Value) -> Observed {
             seen.details = usage
                 .filter(|_| seen.verified && matches!(family.0, "openai" | "azure"))
                 .and_then(responses_details);
+            seen.searches = in_response(body);
         }
         _ => {}
     }
@@ -526,7 +567,7 @@ mod tests {
         };
         let charged = |input| {
             let counts = Counts { prompt: input, completion: 9, ..Counts::default() };
-            Proof::Final(counts.into())
+            Proof::Final(TokenUsage { searches: Some(0), ..counts.into() })
         };
         assert_eq!(run(r#"{"output_tokens":9}"#), charged(4));
         assert_eq!(run(r#"{"input_tokens":4,"output_tokens":9}"#), charged(4));

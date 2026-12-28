@@ -434,6 +434,7 @@ fn text_prices() {
                     most_input: extent["most"][0].as_u64().unwrap(),
                     most_output: extent["most"][1].as_u64().unwrap(),
                 }),
+                ..PromptBound::default()
             },
             ..call(json["path"].as_str().unwrap(), provider)
         };
@@ -943,6 +944,7 @@ fn money_never_wraps() {
             cache_read,
             reasoning,
             cache_write: None,
+            ..TokenUsage::default()
         });
         let outcome = Outcome { proof, ..outcome };
         assert_eq!(cached.charge(&call, &outcome), Charge::Pending);

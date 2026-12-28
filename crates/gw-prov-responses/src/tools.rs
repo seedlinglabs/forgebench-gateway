@@ -160,12 +160,6 @@ fn offered(body: &Value) -> impl Iterator<Item = &Value> {
         .chain(added.flat_map(|i| i.get("tools").and_then(Value::as_array).unwrap_or_default()))
 }
 
-/// Whether OpenAI may run a tool that it charges for by use. The text that a search brings in is
-/// input that nobody can foresee.
-pub(crate) fn hosted(body: &Value) -> bool {
-    offered(body).any(|tool| kind(tool) == Some("web_search"))
-}
-
 fn sized_item(item: &Value) -> Value {
     let get = |name: &str| text(item, name).unwrap_or_default();
     let call = |call_id: &str, name: String, arguments: String| {

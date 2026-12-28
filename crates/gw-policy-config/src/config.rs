@@ -420,6 +420,22 @@ pub struct TextPrice {
     pub max_web_searches: u64,
 }
 
+/// Who may not let a provider search the web. Only this gateway knows the setting.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct SearchBan {
+    /// Client IDs.
+    pub clients: BTreeSet<String>,
+    /// Model aliases.
+    pub aliases: BTreeSet<String>,
+}
+
+impl SearchBan {
+    /// Whether a search of this client with this alias is forbidden.
+    pub fn covers(&self, client: Option<&str>, alias: &str) -> bool {
+        self.aliases.contains(alias) || client.is_some_and(|client| self.clients.contains(client))
+    }
+}
+
 /// Tool rules and bridges, by alias.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct ToolConfig {
@@ -431,6 +447,8 @@ pub struct ToolConfig {
     pub checked_chat_streams: BTreeSet<String>,
     /// Apply tool rules to native Messages.
     pub checked_messages: BTreeSet<String>,
+    /// `web_search_forbidden`
+    pub no_search: SearchBan,
 }
 
 /// Caches in memory.

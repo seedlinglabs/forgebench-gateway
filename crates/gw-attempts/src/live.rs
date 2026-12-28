@@ -222,7 +222,8 @@ impl Live {
         let status = error.status.filter(|_| !lost);
         let outcome = Outcome { state: State::Failed, status, proof: Proof::Unknown };
         let mut failed = Failed { error, lease, by_client, settled: false };
-        if let Some(Open { held, mut body, .. }) = self.open.take() {
+        if let Some(Open { mut held, mut body, .. }) = self.open.take() {
+            held.searched(self.partial.searched());
             body.close().await;
             if let Err(error) = held.finish(outcome).await {
                 (failed.error, failed.settled) = (error, true);
@@ -384,7 +385,8 @@ impl Live {
 
     /// Settle on a task of its own, so that a disconnect during the settlement changes nothing.
     async fn settle(&mut self, ending: Ending) -> Result<(), GatewayError> {
-        let Some(open) = self.open.take() else { return Ok(()) };
+        let Some(mut open) = self.open.take() else { return Ok(()) };
+        open.held.searched(self.partial.searched());
         let done = self.core.tasks.run(open.settle(ending)).await;
         done.unwrap_or_else(|| Err(GatewayError::unavailable("Gateway budget unavailable")))
     }
@@ -514,9 +516,10 @@ impl Drop for Live {
         if open.is_none() && rest.is_empty() {
             return;
         }
-        let tasks = self.core.tasks.clone();
+        let (tasks, searches) = (self.core.tasks.clone(), self.partial.searched());
         self.core.tasks.spawn(async move {
-            if let Some(open) = open {
+            if let Some(mut open) = open {
+                open.held.searched(searches);
                 let _ = open.settle(Ending::Cancelled).await;
             }
             rest.release(&tasks, Some(ClaimEnd::CompleteWithoutReply)).await;

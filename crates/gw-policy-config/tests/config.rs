@@ -211,3 +211,34 @@ fn holds_are_strict_and_a_mix_is_named() {
     }
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn web_search_is_forbidden_by_client_or_alias() {
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    let root = std::env::temp_dir().join(format!("gw-policy-search-{}", std::process::id()));
+    std::fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+    let keys = root.join("keys.db");
+    std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&keys).unwrap();
+    let policy = root.join("policy.json");
+    let load = |forbidden: &str| {
+        let text =
+            format!(r#"{{"version": 1, "key_db": {keys:?}, "web_search_forbidden": {forbidden}}}"#);
+        std::fs::write(&policy, text).unwrap();
+        let policy = policy.to_str().unwrap();
+        load_from(&[("FORGEBENCH_GATEWAY_TOKEN", ""), ("FORGEBENCH_GATEWAY_POLICY", policy)])
+            .map(|config| config.tools.no_search)
+    };
+    let ban = load(r#"{"clients": ["alice"]}"#).unwrap();
+    assert!(ban.covers(Some("alice"), "chat"));
+    assert!(!ban.covers(Some("bob"), "chat") && !ban.covers(None, "chat"));
+    let ban = load(r#"{"aliases": ["chat"]}"#).unwrap();
+    assert!(ban.covers(Some("bob"), "chat") && ban.covers(None, "chat"));
+    for wrong in ["{}", "[]", "true", r#"{"clients": []}"#, r#"{"client": ["a"]}"#] {
+        let error = load(wrong).unwrap_err();
+        assert!(error.contains("web_search_forbidden"), "{wrong}: {error}");
+    }
+    // A typing mistake must not leave the search open without a word.
+    let error = load(r#"{"aliases": ["chatt"]}"#).unwrap_err();
+    assert_eq!(error, "web_search_forbidden must use known model aliases");
+    std::fs::remove_dir_all(&root).unwrap();
+}

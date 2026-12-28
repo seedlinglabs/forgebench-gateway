@@ -8,6 +8,7 @@ use crate::checks::{self, Sent};
 use crate::managed::Objects;
 use crate::memory::{Memory, Room};
 use crate::owner::{Needs, Ownership};
+use crate::searches;
 use crate::shape::{Bridged, Layers, check_reply};
 use crate::translators::CONVERTED;
 use crate::watched::Watched;
@@ -58,6 +59,8 @@ pub(crate) struct Shared {
     /// Clients can't name their own identity in a body.
     pub limited_clients: bool,
     pub max_upload: usize,
+    /// Lines for the operator.
+    pub log: gw_attempts::Log,
     pub config: Config,
 }
 
@@ -598,6 +601,14 @@ impl Shared {
 
         // 9. Messages for a Chat provider.
         let original = request.text.clone();
+        let forbidden = tools.no_search.covers(caller.client.as_deref(), &alias);
+        let mut removed = false;
+        if forbidden && let Some(text) = searches::without(&request.text, family, &target.model)? {
+            request.text = text;
+            removed = true;
+            // Without the client's name, as in every line.
+            (self.log)(&format!("Took a forbidden web search out of a request for {alias}"));
+        }
         if via_chat {
             granted(access, &caller, CHAT)?;
             gw_prov_messages::require_plain_messages(
@@ -728,7 +739,11 @@ impl Shared {
             idempotency,
             cache,
             full_input: None,
-            headers: Vec::new(),
+            headers: if removed {
+                vec![(searches::REMOVED.0.to_owned(), searches::REMOVED.1.to_owned())]
+            } else {
+                Vec::new()
+            },
         })
     }
 }

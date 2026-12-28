@@ -145,6 +145,16 @@ fn check(case: &Value, chunks: &[Vec<u8>]) -> Result<&'static str, String> {
         if name == "requested" && value == u64::MAX.into() && call.get(name).is_some_and(huge) {
             continue;
         }
+        // Intended: a web search doesn't make a request unbounded any more. The server counts,
+        // limits and prices it apart, as Python does since da69989.
+        let search = || text(case, "body").contains("\"web_search\"");
+        if name == "unbounded"
+            && value == false.into()
+            && call.get(name) == Some(&true.into())
+            && search()
+        {
+            continue;
+        }
         if call.get(name) != Some(&value) {
             return Err(format!("call.{name}: {value:?} instead of {:?}", call.get(name)));
         }

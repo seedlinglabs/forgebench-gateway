@@ -220,6 +220,12 @@ impl PieceCount {
         self.wide.add(&wide);
     }
 
+    /// No fewer than the UTF-8 bytes of all pieces.
+    #[must_use]
+    pub fn bytes(&self) -> u64 {
+        self.length + self.wide.chars * 3
+    }
+
     /// [`estimate_tokens`] of all pieces together.
     #[must_use]
     pub fn tokens(&self) -> u64 {

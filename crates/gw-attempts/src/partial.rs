@@ -7,7 +7,7 @@
 use crate::admission::{Held, Settled};
 use crate::tasks::{Settling, Tasks};
 use gw_size::PieceCount;
-use gw_types::{Call, GatewayError, JsonText, Operation, TokenUsage, Value};
+use gw_types::{Call, GatewayError, JsonText, Operation, Searched, TokenUsage, Value};
 use gw_wire::arrived::{Arrived, Seen};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
@@ -99,6 +99,11 @@ pub(crate) struct Partial {
     output: Option<u64>,
     opening: u64,
     failed: bool,
+    /// Paid web searches, and the characters they brought in after the last input count.
+    searches: u64,
+    found: u64,
+    /// Searches whose result hasn't come. At OpenAI it never does.
+    unanswered: u64,
     /// See [`may_reason`].
     may_reason: bool,
 }
@@ -117,6 +122,9 @@ impl Partial {
             output: None,
             opening: 0,
             failed: false,
+            searches: 0,
+            found: 0,
+            unanswered: 0,
             may_reason,
         }
     }
@@ -131,7 +139,7 @@ impl Partial {
                 self.thinking = self.thinking.saturating_sub(1);
             }
             Seen::Output => self.events += 1,
-            Seen::Input(n) => self.input = Some(n),
+            Seen::Input(n) => (self.input, self.found) = (Some(n), 0),
             Seen::Total(n) => {
                 self.output = Some(n);
                 (self.text, self.thought) = Default::default();
@@ -139,6 +147,16 @@ impl Partial {
                 self.thought_of = false;
             }
             Seen::Opening(n) => self.opening = n,
+            Seen::Search(true) => {
+                (self.searches, self.unanswered) = (self.searches + 1, self.unanswered + 1);
+            }
+            Seen::Search(false) => {
+                self.searches = self.searches.saturating_sub(1);
+                self.unanswered = self.unanswered.saturating_sub(1);
+            }
+            Seen::Found(n) => {
+                (self.found, self.unanswered) = (self.found + n, self.unanswered.saturating_sub(1));
+            }
             Seen::Failed => self.failed = true,
         });
     }
@@ -150,17 +168,35 @@ impl Partial {
 
     /// The provider's counters win. Without them, the input is the estimate of admission, and the
     /// output is all text that arrived, at least a token for each event that had any. Reasoning
-    /// counts by its text or by its encrypted copy, whichever is longer.
+    /// counts by its text or by its encrypted copy, whichever is longer. Found pages
+    /// count by their encrypted copy. OpenAI doesn't show what it found, so that part is missing.
     pub fn usage(&self, call: &Call) -> TokenUsage {
         // Base64 has 3 bytes in 4 characters, and a token has about 4 bytes.
         let sealed = self.sealed.saturating_mul(3) / 16;
         let thought = self.thought.written_tokens().max(sealed);
         let since = self.text.written_tokens().saturating_add(thought).max(self.events);
+        let found = self.found.saturating_mul(3) / 16;
         TokenUsage {
-            prompt: self.input.unwrap_or(call.prompt_tokens),
+            prompt: self.input.unwrap_or(call.prompt_tokens).saturating_add(found),
             completion: self.output.unwrap_or(0).saturating_add(since).max(self.opening),
+            searches: u32::try_from(self.searches).ok(),
             ..TokenUsage::default()
         }
+    }
+
+    /// Paid web searches that began. Anthropic shows what each of them found, so the length of
+    /// it all bounds what the model read: a token has at least a byte.
+    pub fn searched(&self) -> Searched {
+        let read = self
+            .input
+            .filter(|_| self.unanswered == 0)
+            .map(|input| input.saturating_add(self.found).saturating_add(self.text.bytes()));
+        Searched { searches: self.searches, read }
+    }
+
+    /// Searches ran, and the stream doesn't show what they found.
+    pub fn hides_found(&self) -> bool {
+        self.searches > 0 && self.unanswered > 0
     }
 
     /// Whether the model may have reasoned more than [`usage`](Self::usage) counts. Messages and
@@ -183,7 +219,7 @@ impl Partial {
             let most = call.requested_output.unwrap_or(call.completion_tokens);
             most.saturating_sub(usage.completion)
         });
-        held.finish_interrupted(usage, unseen).await
+        held.finish_interrupted(usage, unseen, self.hides_found()).await
     }
 }
 

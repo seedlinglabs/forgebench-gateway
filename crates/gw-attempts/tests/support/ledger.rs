@@ -266,9 +266,24 @@ impl BudgetStore for Model {
     }
     fn balances<'a>(
         &'a self,
-        _: &'a [Cap],
+        caps: &'a [Cap],
     ) -> BoxFuture<'a, Result<Vec<(&'static str, Balance)>, StoreError>> {
-        Box::pin(async { Ok(Vec::new()) })
+        let today = date(self.now());
+        let tables = self.tables.lock().unwrap();
+        let mut all = Vec::new();
+        for cap in caps {
+            for (period, start, limit) in
+                [("day", &today[..], cap.daily), ("month", &today[..7], cap.monthly)]
+            {
+                let Some(limit) = limit else { continue };
+                let name = format!("{start}:{}", cap.scope);
+                let sum = tables.scopes.get(&name).copied().unwrap_or_default();
+                let remaining = limit.0 as i128 - (sum.used + sum.held) as i128;
+                let (committed, pending) = (Units(sum.used), Units(sum.held));
+                all.push((period, Balance { cap: limit, committed, pending, remaining }));
+            }
+        }
+        Box::pin(std::future::ready(Ok(all)))
     }
     fn close(&self, _: std::time::Duration) -> BoxFuture<'_, ()> {
         Box::pin(async {})

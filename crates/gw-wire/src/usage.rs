@@ -30,6 +30,7 @@ impl From<Counts> for TokenUsage {
             cache_read: c.cache_read,
             cache_write: c.cache_write,
             reasoning: c.reasoning,
+            searches: None,
         }
     }
 }

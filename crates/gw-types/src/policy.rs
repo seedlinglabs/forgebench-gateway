@@ -85,12 +85,26 @@ pub enum Charge {
     Pending,
 }
 
+/// The web searches that a stream had shown when it broke off.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Searched {
+    /// Paid ones that began.
+    pub searches: u64,
+    /// The most input tokens that the model can have read at once, if the stream tells.
+    pub read: Option<u64>,
+}
+
 /// One price from the policy file.
 pub trait Price: Send + Sync {
     /// Upper bound before the send. An error refuses the call.
     fn estimate(&self, call: &Call) -> Result<Units, GatewayError>;
     /// Amount after the send.
     fn charge(&self, call: &Call, outcome: &Outcome) -> Charge;
+    /// The most that a stream can have cost which broke off after web searches. `None` if that is
+    /// no more than its estimate, or if nobody knows.
+    fn most_after(&self, _call: &Call, _seen: Searched) -> Option<Units> {
+        None
+    }
     /// The provider doesn't charge for this kind of call, so it needs no budget.
     fn is_free(&self, _call: &Call) -> bool {
         false

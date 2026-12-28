@@ -255,7 +255,7 @@ impl Responses {
         }
         let stream = plan.body.get("stream") == Some(&Value::Bool(true));
         let sized = tools::sized(&plan.body);
-        let mut call = size::call(
+        let call = size::call(
             Sized {
                 op: self.op,
                 alias: req.alias.clone(),
@@ -267,7 +267,6 @@ impl Responses {
             },
             sized.as_ref().unwrap_or(&plan.body),
         )?;
-        call.bound.unbounded |= tools::hosted(&plan.body);
         let accept = if stream { "text/event-stream" } else { "application/json" };
         let body = splice(&req.text, target, &plan)
             .ok_or_else(|| GatewayError::unsupported("Invalid OpenAI Responses JSON"))?;

@@ -7,7 +7,7 @@ use gw_store_local::{RateHeaders, actual_tokens, rate_tokens};
 use gw_types::{
     Admission, AttemptCx, BoxFuture, BudgetStore, Call, Caller, Cap, Charge, ErrorKind,
     GatewayError, Hold, MinuteAnswer, MinuteReceipt, MinuteStore, Outcome, Price, Proof, Receipt,
-    Reservation, Settlement, State, StoreError, TokenUsage, UnitKind, Units,
+    Reservation, Searched, Settlement, State, StoreError, TokenUsage, UnitKind, Units,
 };
 use std::collections::HashMap;
 use std::fmt;
@@ -280,8 +280,15 @@ impl Shared {
         receipt: Option<MinuteReceipt>,
     ) -> Held {
         self.counters.held.fetch_add(1, SeqCst);
-        let open =
-            Open { shared: self.clone(), call, money, receipt, noted: false, settling: false };
+        let open = Open {
+            shared: self.clone(),
+            call,
+            money,
+            receipt,
+            noted: false,
+            settling: false,
+            searched: Searched::default(),
+        };
         Held { open: Some(open), cx: None }
     }
 
@@ -421,6 +428,36 @@ impl Money {
     }
 }
 
+/// A reply broke off after web searches, and its cost stays unknown. What they found can be more
+/// than the hold has, so hold the rest too, in a second attempt, as far as the budget has room.
+/// The next calls then see it. No ledger lets a hold grow, and none lets holds pass a cap.
+async fn raise(store: Arc<dyn BudgetStore>, hold: Hold, most: Units, searches: u64, log: Log) {
+    let Some(more) = most.checked_sub(hold.estimate).filter(|more| more.0 > 0) else { return };
+    // Another call can take the room between the two steps.
+    for _ in 0..3 {
+        let Ok(balances) = store.balances(&hold.caps).await else { break };
+        let room = balances.iter().map(|(_, balance)| balance.remaining).min().unwrap_or(0);
+        let Some(room) = u128::try_from(room).ok().filter(|room| *room > 0) else { break };
+        let extra = Units(room.min(more.0));
+        let next = Hold { attempt: store.new_attempt(), estimate: extra, caps: hold.caps.clone() };
+        match store.reserve(&next).await {
+            Ok(true) => {
+                log(&format!(
+                    "Attempt {} broke off after {searches} web searches and can have cost up to {most}. Attempt {} holds {extra} more for the same call. Settle or release both together",
+                    hold.attempt.0, next.attempt.0
+                ));
+                return;
+            }
+            Err(StoreError::Exceeded) => {}
+            _ => break,
+        }
+    }
+    log(&format!(
+        "Attempt {} broke off after {searches} web searches and can have cost up to {most}. The budget has no room to hold more than {}",
+        hold.attempt.0, hold.estimate
+    ));
+}
+
 /// How the ledger's part of a settlement went.
 enum Ended {
     Exact(Units),
@@ -437,6 +474,8 @@ struct Open {
     /// The request ID is already beside the hold.
     noted: bool,
     settling: bool,
+    /// Paid web searches that began. See [`Held::searched`].
+    searched: Searched,
 }
 
 impl Open {
@@ -495,7 +534,20 @@ impl Open {
         }
         let money = async {
             match money {
-                Some(money) => money.settle(&shared, &call, outcome, note).await.map(Some),
+                Some(money) => {
+                    let most = shared
+                        .budget
+                        .as_ref()
+                        .and_then(|budget| budget.price.most_after(&call, self.searched));
+                    let (store, hold) = (money.store.clone(), money.hold.clone());
+                    let ended = money.settle(&shared, &call, outcome, note).await;
+                    if let (Ok(Ended::Pending), Some(most)) = (&ended, most) {
+                        let log = shared.log.clone();
+                        let work = raise(store, hold, most, self.searched.searches, log);
+                        shared.tasks.run_for(late::PATIENCE, work).await;
+                    }
+                    ended.map(Some)
+                }
                 None => Ok(None),
             }
         };
@@ -574,6 +626,13 @@ impl Held {
         self.cx = Some(cx);
     }
 
+    /// Paid web searches that a stream has shown so far. If its cost stays unknown, more is held.
+    pub(crate) fn searched(&mut self, seen: Searched) {
+        if let Some(open) = &mut self.open {
+            open.searched = seen;
+        }
+    }
+
     /// The call as it was admitted.
     pub(crate) fn call(&self) -> Option<Arc<Call>> {
         self.open.as_ref().map(|open| open.call.clone())
@@ -581,10 +640,12 @@ impl Held {
 
     /// End a stream whose client left with what `usage` says, and tell the operator. `unseen` is
     /// how many output tokens of hidden reasoning it may lack at most, if it may lack any.
+    /// `unread`: it lacks what web searches found.
     pub(crate) async fn finish_interrupted(
         self,
         usage: TokenUsage,
         unseen: Option<u64>,
+        unread: bool,
     ) -> Result<Settled, GatewayError> {
         let Some(open) = &self.open else { return self.finish(outcome_of_abandoned(None)).await };
         let shared = open.shared.clone();
@@ -601,6 +662,8 @@ impl Held {
         }
         if let Some(attempt) = attempt {
             let request = request.unwrap_or_else(|| "no provider request ID".to_owned());
+            let found =
+                if unread { ". The text that web searches found is not counted" } else { "" };
             let reasoning = unseen.map_or_else(String::new, |most| {
                 format!(". Reasoning not counted, at most {most} output tokens")
             });
@@ -609,7 +672,7 @@ impl Held {
                 _ => "not settled yet".to_owned(),
             };
             (shared.log)(&format!(
-                "Attempt {attempt}: estimated after interruption, {} input and {} output tokens, {charge}, {request}{reasoning}",
+                "Attempt {attempt}: estimated after interruption, {} input and {} output tokens, {charge}, {request}{reasoning}{found}",
                 usage.prompt, usage.completion
             ));
         }

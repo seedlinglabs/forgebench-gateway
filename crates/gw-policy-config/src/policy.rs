@@ -3,7 +3,7 @@
 
 use crate::config::{
     BatchKind, BudgetConfig, BudgetLocation, CacheBounds, CacheConfig, Caps, KeySource,
-    MinuteLocation, ReplayConfig, SlotLocation, TextPrice,
+    MinuteLocation, ReplayConfig, SearchBan, SlotLocation, TextPrice,
 };
 use crate::json::{self, Int, Json, Text};
 use crate::url::{self, ValkeyConfig};
@@ -18,7 +18,7 @@ type ByModel<T> = BTreeMap<(String, String), T>;
 type Grants = BTreeMap<String, BTreeSet<String>>;
 
 const DATABASES: [&str; 4] = ["key_db", "client_limits_db", "idempotency_db", "budget_db"];
-const FIELDS: [&str; 42] = [
+const FIELDS: [&str; 43] = [
     "version",
     "key_source",
     "key_db",
@@ -61,6 +61,7 @@ const FIELDS: [&str; 42] = [
     "messages_via_chat",
     "checked_chat_streams",
     "checked_messages",
+    "web_search_forbidden",
 ];
 /// Largest integer that the Lua scripts keep exact.
 const LUA_MAX: Units = Units((1 << 53) - 1);
@@ -92,6 +93,7 @@ pub(crate) struct Policy {
     pub messages_via_chat: BTreeSet<String>,
     pub checked_chat_streams: BTreeSet<String>,
     pub checked_messages: BTreeSet<String>,
+    pub no_search: SearchBan,
     pub self_key_info: bool,
     /// Set if teams only share a budget and `/v1/key/info` is on.
     pub key_info_clients: Option<BTreeSet<String>>,
@@ -360,6 +362,21 @@ fn caps(data: &Data, field: &str) -> Result<BTreeMap<String, Caps>, ConfigError>
         Ok(Caps { daily: get("daily")?, monthly: get("monthly")? })
     };
     limits.into_iter().map(|(name, value)| Ok((name, one(value)?))).collect()
+}
+
+fn search_ban(data: &Data) -> Result<SearchBan, ConfigError> {
+    let Some(value) = data.get("web_search_forbidden") else { return Ok(SearchBan::default()) };
+    let members = value.as_object().unwrap_or_default();
+    let list = |name: &str| json::member(members, name).map_or(Some(BTreeSet::new()), distinct);
+    match (list("clients"), list("aliases")) {
+        (Some(clients), Some(aliases))
+            if json::only(members, &["clients", "aliases"])
+                && !(clients.is_empty() && aliases.is_empty()) =>
+        {
+            Ok(SearchBan { clients, aliases })
+        }
+        _ => refuse("Expected lists of distinct clients or aliases in web_search_forbidden"),
+    }
 }
 
 #[derive(Default)]
@@ -653,6 +670,7 @@ pub(crate) fn load(path: &str, env: Env<'_>, external: bool) -> Result<Policy, C
             }
         }
     }
+    policy.no_search = search_ban(&data)?;
     policy.tool_allowlists = data
         .mapping("tool_allowlists")?
         .map(|rules| rules.into_iter().map(|(alias, names)| (alias, names.clone())).collect());

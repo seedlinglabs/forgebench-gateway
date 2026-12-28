@@ -31,6 +31,11 @@ pub enum Seen<'a> {
     Total(u64),
     /// An output count that was sent before the output, so it can't cover it.
     Opening(u64),
+    /// The provider began a web search that it charges for, or, if false, one before turned out
+    /// to be free.
+    Search(bool),
+    /// Characters of text that a search brought in. The model reads it as input.
+    Found(u64),
     /// The provider reported an error in the stream.
     Failed,
 }
@@ -48,6 +53,7 @@ const EVENT: Want = Want::Of(&[
             ("name", Want::Leaf),
             ("text", Want::Leaf),
             ("data", Want::Leaf),
+            ("content", Want::All),
         ]),
     ),
     ("choices", Want::Each(&Want::Of(&[("delta", Want::All), ("text", Want::Leaf)]))),
@@ -56,7 +62,12 @@ const EVENT: Want = Want::Of(&[
     ("response", Want::Of(&[("usage", Want::All)])),
     (
         "item",
-        Want::Of(&[("type", Want::Leaf), ("name", Want::Leaf), ("encrypted_content", Want::Leaf)]),
+        Want::Of(&[
+            ("type", Want::Leaf),
+            ("name", Want::Leaf),
+            ("encrypted_content", Want::Leaf),
+            ("action", Want::Of(&[("type", Want::Leaf)])),
+        ]),
     ),
     // Bedrock Converse.
     ("start", Want::All),
@@ -185,7 +196,8 @@ fn read(data: &[u8], each: &mut impl FnMut(Seen<'_>)) {
     // The name of a tool. Its arguments follow as deltas.
     let named = |name: &str| event.get(name).and_then(|v| v.get("name"));
     if kind == "content_block_start" {
-        say(event.get("content_block"));
+        say(named("content_block"));
+        say(event.get("content_block").and_then(|block| block.get("text")));
     } else if kind == "response.output_item.added" {
         say(named("item"));
     }
@@ -204,7 +216,41 @@ fn read(data: &[u8], each: &mut impl FnMut(Seen<'_>)) {
     if !sealed.is_empty() {
         each(Seen::Sealed(sealed.len() as u64));
     }
+    searches(&event, kind, block, item, each);
     usage(&event, kind, each);
+}
+
+/// A search is paid once it began, unless it failed or only opened a page.
+fn searches(event: &Value, kind: &str, block: &str, item: &str, each: &mut impl FnMut(Seen<'_>)) {
+    let content = event.get("content_block");
+    match kind {
+        "content_block_start" if block == "server_tool_use" => {
+            let name = content.and_then(|block| block.get("name")).and_then(Value::as_str);
+            if name == Some("web_search") {
+                each(Seen::Search(true));
+            }
+        }
+        "content_block_start" if block == "web_search_tool_result" => {
+            match content.and_then(|block| block.get("content")) {
+                Some(Value::Array(pages)) => {
+                    let text = |page: &Value, name| {
+                        page.get(name).and_then(Value::as_str).map_or(0, str::len) as u64
+                    };
+                    let names = ["encrypted_content", "title", "url"];
+                    let page = |page| names.iter().map(|name| text(page, name)).sum::<u64>();
+                    each(Seen::Found(pages.iter().map(page).sum()));
+                }
+                _ => each(Seen::Search(false)),
+            }
+        }
+        "response.output_item.added" if item == "web_search_call" => each(Seen::Search(true)),
+        "response.output_item.done" if item == "web_search_call" => {
+            if event.get("item").is_some_and(|item| !crate::searches::is_paid(item)) {
+                each(Seen::Search(false));
+            }
+        }
+        _ => {}
+    }
 }
 
 /// Every string below `value` that the model wrote, and whether it is reasoning. Structured
@@ -391,6 +437,41 @@ mod tests {
         );
         assert_eq!(text, "Hi");
         assert_eq!(rest, ["Output", "Input(3)", "Total(4)"]);
+    }
+
+    #[test]
+    fn searches_begin_fail_and_open_pages() {
+        let ran = "data: {\"type\":\"content_block_start\",\"content_block\":{\"type\":\"server_tool_use\",\"name\":\"web_search\"}}\n\n";
+        let result = |content: &str| {
+            format!(
+                "data: {{\"type\":\"content_block_start\",\"content_block\":{{\"type\":\"web_search_tool_result\",\"content\":{content}}}}}\n\n"
+            )
+        };
+        let stream = [
+            ran,
+            &result("[{\"encrypted_content\":\"abcd\",\"title\":\"ab\",\"url\":\"c\"}]"),
+            ran,
+            &result("{\"type\":\"web_search_tool_result_error\"}"),
+        ]
+        .concat();
+        let (text, rest) = seen("anthropic", Operation::Messages, &stream);
+        assert_eq!(text, "web_searchweb_search");
+        let (began, output) = ("Search(true)", "Output");
+        assert_eq!(rest, [output, began, "Found(7)", output, began, "Search(false)"]);
+        let item = |kind: &str, more: &str| {
+            format!(
+                "data: {{\"type\":\"response.output_item.{kind}\",\"item\":{{\"type\":\"web_search_call\"{more}}}}}\n\n"
+            )
+        };
+        let stream = [
+            item("added", ""),
+            item("done", ",\"action\":{\"type\":\"search\"}"),
+            item("added", ""),
+            item("done", ",\"action\":{\"type\":\"open_page\"}"),
+        ]
+        .concat();
+        let (_, rest) = seen("openai", Operation::Responses, &stream);
+        assert_eq!(rest, [began, began, "Search(false)"]);
     }
 
     #[test]

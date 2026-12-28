@@ -11,8 +11,8 @@ use gw_types::{Charge, Price};
 use crate::{
     json::{get, object},
     types::{
-        Call, ErrorKind, GatewayError, Operation, Outcome, Proof, State, Surcharge, TokenUsage,
-        UnitKind, Units, Value,
+        Call, ErrorKind, GatewayError, Operation, Outcome, Proof, Searched, Searches, State,
+        Surcharge, TokenUsage, UnitKind, Units, Value,
     },
 };
 
@@ -422,7 +422,12 @@ impl TextPrice {
             .unwrap_or(1);
         let longest = rates.longest.or(call.requested_output).filter(|n| *n > 0);
         let longest = longest.map_or(LARGEST_REPLY, |each| each.saturating_mul(choices));
-        prompt <= rates.window && completion <= longest
+        // After each search the model reads everything again.
+        let reads = match call.bound.searches {
+            Searches::AtMost(most) => most.saturating_add(1),
+            Searches::None | Searches::Unlimited => 1,
+        };
+        prompt <= rates.window.saturating_mul(reads) && completion <= longest
     }
 
     /// The input to hold, with images at the largest size that their provider bills.
@@ -746,6 +751,53 @@ impl Price for SpeechPrice {
 
 // Catalog
 
+/// The call without its searches, for the price of its tokens.
+fn covered(call: &Call) -> Call {
+    let mut call = call.clone();
+    if let Some(extent) = &mut call.bound.extent
+        && extent.surcharge == Some(Surcharge::Search)
+    {
+        extent.surcharge = None;
+    }
+    call
+}
+
+/// Input tokens of found text that a request with searches holds. OpenAI's own limit for what
+/// they can fill. Anthropic publishes none.
+pub const FOUND_TOKENS: u64 = 128_000;
+
+/// Searches that the provider runs and charges for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct SearchPrice {
+    /// Units per search.
+    pub per_search: u128,
+    /// Units per input token of the model.
+    pub input_per_token: u128,
+    /// Input tokens that OpenAI bills for each search on some models, whatever it found.
+    pub block: u64,
+    /// The most input tokens that the model can read at once.
+    pub window: u64,
+    /// Input tokens that found text can fill at once, if the provider limits it.
+    pub most_found: Option<u64>,
+}
+
+impl SearchPrice {
+    /// The fixed blocks count beside the found text, because no document says whether they are
+    /// a part of it.
+    fn hold(&self, searches: u64) -> Option<u128> {
+        let blocks = searches.checked_mul(self.block)?;
+        let input = blocks.checked_add(FOUND_TOKENS)?;
+        cost(&[(searches, self.per_search), (input, self.input_per_token)])
+    }
+
+    /// `prompt` is the reported input. If it is too small to contain the blocks, they are extra.
+    fn charge(&self, searches: u64, prompt: u64) -> Option<u128> {
+        let blocks = searches.checked_mul(self.block)?;
+        let missing = if prompt < blocks { blocks } else { 0 };
+        cost(&[(searches, self.per_search), (missing, self.input_per_token)])
+    }
+}
+
 /// The policy's `model_prices`, by exact provider and upstream model. Keep the
 /// book that made an estimate until its call settles.
 #[derive(Clone, Debug, Default)]
@@ -753,9 +805,16 @@ pub struct PriceBook {
     pub text: HashMap<(String, String), TextPrice>,
     pub embeddings: HashMap<(String, String), EmbeddingPrice>,
     pub speech: HashMap<(String, String), SpeechPrice>,
+    /// For models with a flat text price.
+    pub searches: HashMap<(String, String), SearchPrice>,
 }
 
 impl PriceBook {
+    fn search(&self, call: &Call) -> Option<&SearchPrice> {
+        let key = (call.family.0.to_owned(), call.upstream_model.to_string());
+        self.searches.get(&key)
+    }
+
     fn price(&self, call: &Call) -> Result<&dyn Price, GatewayError> {
         fn find<'a, P: Price>(
             prices: &'a HashMap<(String, String), P>,
@@ -782,11 +841,62 @@ impl PriceBook {
 
 impl Price for PriceBook {
     fn estimate(&self, call: &Call) -> Result<Units, GatewayError> {
-        self.price(call)?.estimate(call)
+        let price = self.price(call)?;
+        let known = match call.bound.searches {
+            Searches::None => return price.estimate(call),
+            Searches::AtMost(most) => self.search(call).map(|search| (most, search)),
+            Searches::Unlimited => None,
+        };
+        let (most, search) = known.ok_or_else(|| refused(NO_SEARCH_PRICE))?;
+        let extra = search.hold(most).map(Units).ok_or_else(exceeded)?;
+        let total = price.estimate(&covered(call))?.checked_add(extra);
+        total
+            .filter(|total| total.0 <= MAX_FULL_HOLD)
+            .ok_or_else(exceeded)
     }
+
     fn charge(&self, call: &Call, outcome: &Outcome) -> Charge {
-        self.price(call)
-            .map_or(Charge::Pending, |price| price.charge(call, outcome))
+        let Ok(price) = self.price(call) else {
+            return Charge::Pending;
+        };
+        let charge = price.charge(call, outcome);
+        let (Charge::Exact(tokens), Proof::Final(usage) | Proof::Estimated(usage)) =
+            (charge, outcome.proof)
+        else {
+            return charge;
+        };
+        if call.bound.searches == Searches::None {
+            return charge;
+        }
+        // A count that the provider doesn't tell can't be guessed.
+        let extra = usage
+            .searches
+            .zip(self.search(call))
+            .and_then(|(searches, price)| price.charge(u64::from(searches), usage.prompt));
+        settled(extra.and_then(|extra| tokens.0.checked_add(extra)))
+    }
+
+    /// The model may read everything again after each search, up to its window. The estimate has
+    /// the rest: the longest reply and the price of all allowed searches.
+    fn most_after(&self, call: &Call, seen: Searched) -> Option<Units> {
+        // A provider can also report the found text and never show the search.
+        let told = seen.searches > 0 || seen.read.is_some();
+        let search = self
+            .search(call)
+            .filter(|_| told && call.bound.searches != Searches::None)?;
+        let held = self.estimate(call).ok()?;
+        let key = (call.family.0.to_owned(), call.upstream_model.to_string());
+        let prompt = self.text.get(&key)?.prompt(&covered(call)).ok()?;
+        // Without a word from the stream: the whole text, its reply and all that can be found.
+        let read = seen.read.or_else(|| {
+            let reply = call.requested_output.unwrap_or(call.completion_tokens);
+            prompt.checked_add(reply)?.checked_add(search.most_found?)
+        });
+        let once = read.map_or(search.window, |read| read.min(search.window));
+        let all = once.checked_mul(seen.searches.checked_add(1)?)?;
+        let known = FOUND_TOKENS.checked_add(prompt)?;
+        let more = cost(&[(all.checked_sub(known)?, search.input_per_token)])?;
+        held.checked_add(Units(more))
     }
     /// Anthropic: "Token counting is free to use". OpenAI: "The moderation endpoint is free to
     /// use". OpenAI's guide says nothing about the price of counting input tokens.

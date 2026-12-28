@@ -7,7 +7,7 @@
 use crate::alias::Alias;
 use crate::closing::closing_quote;
 use crate::hide::{Errors, hidden, reports};
-use crate::json::{Kind, parse, quoted, strict};
+use crate::json::{Kind, Node, parse, quoted, strict};
 use crate::sizing::Scan;
 use crate::{encoding, headers, sizing};
 use bytes::Bytes;
@@ -237,7 +237,13 @@ impl ReplyReader for NativeReply {
         let root = &parsed.root;
 
         let usage = root.get("usage").and_then(|usage| usage_value(usage.raw));
-        let seen = usage.map(|usage| ("usage".to_owned(), usage)).into_iter().collect();
+        let ran = |block: &&Node<'_>| block.get("type").is_some_and(|t| t.is("server_tool_use"));
+        let ran = root.get("content").and_then(Node::array).unwrap_or_default().iter().find(ran);
+        let ran = ran.map(|_| {
+            let kind = ("type".to_owned(), "server_tool_use".into());
+            ("content".to_owned(), Value::Array(vec![Value::Object(vec![kind])]))
+        });
+        let seen = usage.map(|usage| ("usage".to_owned(), usage)).into_iter().chain(ran).collect();
         let outcome =
             buffered(self.op, self.family, &Value::Object(seen)).outcome(Some(head.status));
         if parsed.odd || std::str::from_utf8(&text).is_err() {

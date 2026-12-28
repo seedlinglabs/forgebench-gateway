@@ -34,7 +34,7 @@ pinned limits. There is no automatic release."#;
 const NAMESPACE: &str = "valkey_concurrency_namespace";
 
 /// Every field of policy version 1. An unknown one means that the file is for another version.
-const FIELDS: [&str; 42] = [
+const FIELDS: [&str; 43] = [
     "version",
     "key_source",
     "key_db",
@@ -77,6 +77,7 @@ const FIELDS: [&str; 42] = [
     "messages_via_chat",
     "checked_chat_streams",
     "checked_messages",
+    "web_search_forbidden",
 ];
 
 /// The namespace that a policy file selects. Loading the whole policy would also need every
