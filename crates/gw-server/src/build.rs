@@ -60,6 +60,10 @@ pub struct Extras {
     pub budget: Option<Budget>,
 }
 
+/// The most connections to Valkey. A normal load has one to three commands under way, and only an
+/// overlap opens another connection, so few processes ever use all of them. Beyond this they share.
+const VALKEY_CONNECTIONS: usize = 8;
+
 /// 64 MiB, so that several inline images fit.
 pub const MAX_BODY: u64 = 64 << 20;
 
@@ -140,7 +144,8 @@ pub fn build(config: Config, extras: Extras) -> Result<App, ConfigError> {
     let valkey = match &config.valkey {
         Some(address) => {
             let client = money::Client::new(valkey::endpoint(address));
-            Some(Arc::new(client.map_err(|error| ConfigError(error.to_string()))?))
+            let client = client.map_err(|error| ConfigError(error.to_string()))?;
+            Some(Arc::new(client.with_connections(VALKEY_CONNECTIONS)))
         }
         None => None,
     };

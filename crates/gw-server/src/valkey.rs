@@ -1,4 +1,4 @@
-//! One Valkey connection for every shared store, and the limit stores behind the shared traits.
+//! The Valkey connections that all shared stores use, and the limit stores behind the shared traits.
 //!
 //! `gw-store-valkey-limits` still has its own copies of the types in `gw-types`. This file goes away
 //! when it adopts them.
@@ -28,7 +28,7 @@ pub(crate) fn endpoint(config: &ValkeyConfig) -> money::Endpoint {
     }
 }
 
-/// Runs the scripts of the limit stores on the connection of the money store.
+/// Runs the scripts of the limit stores on the connections of the money store.
 pub(crate) struct Shared {
     client: Arc<money::Client>,
     scripts: Mutex<HashMap<String, Arc<money::Script>>>,

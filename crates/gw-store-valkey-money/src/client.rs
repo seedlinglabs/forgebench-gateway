@@ -1,10 +1,16 @@
-//! One shared pipelined connection, with the failure rules of `valkey_pipeline.py`.
+//! Shared pipelined connections, with the failure rules of `valkey_pipeline.py`.
 //!
 //! Requests issued together leave in one write and replies return in order. Nothing is ever
-//! resent here. If a connection fails, every request in flight fails with it, and the next
-//! request opens a new one.
+//! resent here. If a connection fails, every request in flight on it fails, and a later request
+//! opens a new one.
+//!
+//! A request goes to a connection on which no reply is due, if there is one. Linux holds a small
+//! write back while an earlier one on the same connection is still in the network card's queue,
+//! even with `TCP_NODELAY` (`net.ipv4.tcp_autocorking`), and Valkey's replies meet the same rule.
+//! With one connection the overlap of unrelated requests therefore costs both some latency.
 use std::collections::VecDeque;
 use std::fmt;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -19,6 +25,11 @@ use crate::resp::{Reply, command, parse};
 use gw_types::BoxFuture;
 
 const TIMEOUT: Duration = Duration::from_secs(2);
+/// With this many replies due on the first connection, requests stay on it until it has fewer. So
+/// much overlap means a high rate, at which large batches save both sides more than they cost.
+const BATCH: usize = 4;
+/// After an extra connection could not be opened, how long the others have to do.
+const PAUSE: Duration = Duration::from_secs(5);
 
 /// The reply was lost or never came. The command may have run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,6 +63,8 @@ struct State {
 struct Link {
     state: Mutex<State>,
     wake: Notify,
+    /// Replies still due. Only chooses a connection: `State::waiting` is what counts.
+    due: AtomicUsize,
 }
 
 type Opened = Option<Result<Arc<Link>, Lost>>;
@@ -60,17 +73,21 @@ type Opened = Option<Result<Arc<Link>, Lost>>;
 struct Slot {
     link: Option<Arc<Link>>,
     opening: Option<watch::Receiver<Opened>>,
+    /// Don't try to open an extra connection before this.
+    paused: Option<Instant>,
 }
 
 struct Shared {
     endpoint: Endpoint,
     tls: Option<(tokio_rustls::TlsConnector, ServerName<'static>)>,
     timeout: Duration,
-    slot: Mutex<Slot>,
+    /// One for each connection there may be. The first is opened for the first request, another
+    /// one only while replies are due on all that are open.
+    slots: Vec<Mutex<Slot>>,
     closed: watch::Sender<bool>,
 }
 
-/// Cheap to share behind an `Arc` by every store. Connects on first use. The connection
+/// Cheap to share behind an `Arc` by every store. Connects on first use. A connection
 /// belongs to the Tokio runtime that opened it.
 pub struct Client(Arc<Shared>);
 
@@ -78,8 +95,12 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+fn slots(connections: usize) -> Vec<Mutex<Slot>> {
+    (0..connections.max(1)).map(|_| Mutex::default()).collect()
+}
+
 impl Client {
-    /// TLS trusts the system's roots, or `SSL_CERT_FILE` and `SSL_CERT_DIR`, and always checks
+    /// One connection. TLS trusts the system's roots, or `SSL_CERT_FILE` and `SSL_CERT_DIR`, and always checks
     /// the host name.
     pub fn new(endpoint: Endpoint) -> Result<Self, ClientError> {
         let mut roots = rustls::RootCertStore::empty();
@@ -113,31 +134,40 @@ impl Client {
             }
             _ => None,
         };
-        Ok(Self(Arc::new(Shared {
-            endpoint,
-            tls,
-            timeout: TIMEOUT,
-            slot: Mutex::default(),
-            closed: watch::channel(false).0,
-        })))
+        Ok(Self(Arc::new(Shared { endpoint, tls, timeout: TIMEOUT, slots: slots(1), closed: watch::channel(false).0 })))
     }
 
     /// Change the limit for connecting and for each reply. The default is two seconds.
     pub fn with_timeout(self, timeout: Duration) -> Self {
+        let connections = self.0.slots.len();
+        self.rebuilt(timeout, connections)
+    }
+
+    /// Open up to this many connections, each only when replies are due on all others.
+    pub fn with_connections(self, connections: usize) -> Self {
+        let timeout = self.0.timeout;
+        self.rebuilt(timeout, connections)
+    }
+
+    fn rebuilt(self, timeout: Duration, connections: usize) -> Self {
         let (endpoint, tls) = (self.0.endpoint.clone(), self.0.tls.clone());
-        Self(Arc::new(Shared { endpoint, tls, timeout, slot: Mutex::default(), closed: watch::channel(false).0 }))
+        let closed = watch::channel(false).0;
+        Self(Arc::new(Shared { endpoint, tls, timeout, slots: slots(connections), closed }))
     }
 
     /// Fail everything in flight and refuse later requests. Settle open allowances first.
     pub fn close(&self) {
-        let link = {
-            let mut slot = lock(&self.0.slot);
-            self.0.closed.send_replace(true);
-            slot.opening = None;
-            slot.link.take()
-        };
-        if let Some(link) = link {
-            link.fail();
+        // Every slot looks at this under its lock, so nothing opens in one that was cleared.
+        self.0.closed.send_replace(true);
+        for slot in &self.0.slots {
+            let link = {
+                let mut slot = lock(slot);
+                slot.opening = None;
+                slot.link.take()
+            };
+            if let Some(link) = link {
+                link.fail();
+            }
         }
     }
 }
@@ -151,7 +181,10 @@ impl Drop for Client {
 impl Transport for Client {
     fn send<'a>(&'a self, payload: &'a [u8], commands: usize) -> BoxFuture<'a, Result<Reply, Lost>> {
         Box::pin(async move {
-            let link = self.0.link().await?;
+            let link = match self.0.open_link() {
+                Some(link) => link,
+                None => self.0.link(0).await?,
+            };
             let reply = link.send(payload, commands, self.0.timeout)?;
             reply.await.map_err(|_| Lost)
         })
@@ -159,23 +192,67 @@ impl Transport for Client {
 }
 
 impl Shared {
-    async fn link(self: &Arc<Self>) -> Result<Arc<Link>, Lost> {
+    /// The first open connection without a reply due, else the one with the fewest, unless there
+    /// is enough work for batches. `None` if none is open.
+    fn open_link(self: &Arc<Self>) -> Option<Arc<Link>> {
+        let mut best: Option<(usize, Arc<Link>)> = None;
+        let mut unused = None;
+        for (i, slot) in self.slots.iter().enumerate() {
+            let slot = lock(slot);
+            match &slot.link {
+                Some(link) if !lock(&link.state).dead => {
+                    let due = link.due.load(Relaxed);
+                    if due == 0 || (i == 0 && due >= BATCH) {
+                        return Some(link.clone());
+                    }
+                    if best.as_ref().is_none_or(|(least, _)| due < *least) {
+                        best = Some((due, link.clone()));
+                    }
+                }
+                _ => {
+                    let opening = slot.opening.as_ref().is_some_and(|opening| opening.has_changed().is_ok());
+                    let paused = slot.paused.is_some_and(|until| Instant::now() < until);
+                    if !opening && !paused {
+                        unused = unused.or(Some(i));
+                    }
+                }
+            }
+        }
+        let (_, link) = best?;
+        if let Some(i) = unused {
+            // For later requests. This one doesn't wait for it.
+            let _ = self.opening(i);
+        }
+        Some(link)
+    }
+
+    async fn link(self: &Arc<Self>, i: usize) -> Result<Arc<Link>, Lost> {
+        let mut opening = match self.opening(i)? {
+            Ok(link) => return Ok(link),
+            Err(opening) => opening,
+        };
+        let opened = opening.wait_for(Option::is_some).await.map_err(|_| Lost)?;
+        opened.clone().unwrap_or(Err(Lost))
+    }
+
+    /// The open connection of a slot, or the attempt to open it.
+    fn opening(self: &Arc<Self>, i: usize) -> Result<Result<Arc<Link>, watch::Receiver<Opened>>, Lost> {
         // Everyone waiting shares one attempt and its outcome. It runs in its own task, so
         // a caller that gives up does not end it for the others.
-        let mut opening = {
-            let mut slot = lock(&self.slot);
+        {
+            let mut slot = lock(&self.slots[i]);
             if *self.closed.borrow() {
                 return Err(Lost);
             }
             if let Some(link) = &slot.link {
                 if !lock(&link.state).dead {
-                    return Ok(link.clone());
+                    return Ok(Ok(link.clone()));
                 }
                 slot.link = None;
             }
             match &slot.opening {
                 // Its sender is gone if the attempt died with its runtime.
-                Some(opening) if opening.has_changed().is_ok() => opening.clone(),
+                Some(opening) if opening.has_changed().is_ok() => Ok(Err(opening.clone())),
                 _ => {
                     let (done, opening) = watch::channel(None);
                     slot.opening = Some(opening.clone());
@@ -187,7 +264,7 @@ impl Shared {
                             _ = closed.wait_for(|closed| *closed) => Err(Lost),
                         };
                         {
-                            let mut slot = lock(&shared.slot);
+                            let mut slot = lock(&shared.slots[i]);
                             if *closed.borrow() {
                                 if let Ok(link) = std::mem::replace(&mut opened, Err(Lost)) {
                                     link.fail();
@@ -195,19 +272,26 @@ impl Shared {
                             } else {
                                 slot.opening = None;
                                 slot.link = opened.as_ref().ok().cloned();
+                                slot.paused = opened.is_err().then(|| Instant::now() + PAUSE);
                             }
                         }
                         done.send_replace(Some(opened));
                     });
-                    opening
+                    Ok(Err(opening))
                 }
             }
-        };
-        let opened = opening.wait_for(Option::is_some).await.map_err(|_| Lost)?;
-        opened.clone().unwrap_or(Err(Lost))
+        }
     }
 
-    async fn open(&self) -> Result<Arc<Link>, Lost> {
+    /// A connection failed. Close the others that nobody waits for: they may have failed too, and
+    /// a request would find out only by losing its reply.
+    fn distrust(&self) {
+        for slot in &self.slots {
+            lock(slot).link.take_if(|link| link.retire());
+        }
+    }
+
+    async fn open(self: &Arc<Self>) -> Result<Arc<Link>, Lost> {
         match &self.endpoint.address {
             Address::Unix(path) => {
                 let stream = UnixStream::connect(path).await.map_err(|_| Lost)?;
@@ -233,7 +317,7 @@ impl Shared {
 
     /// Sign in and select the database before the connection carries any script.
     async fn start<S: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
-        &self,
+        self: &Arc<Self>,
         mut stream: S,
     ) -> Result<Arc<Link>, Lost> {
         let mut hello = vec![];
@@ -276,12 +360,17 @@ impl Shared {
         let link = Arc::new(Link {
             state: Mutex::new(State { out: vec![], waiting: VecDeque::new(), dead: false }),
             wake: Notify::new(),
+            due: AtomicUsize::new(0),
         });
         // Also fails its callers if the task panics or its runtime ends.
         let own = FailOnDrop(link.clone());
+        let shared = Arc::downgrade(self);
         tokio::spawn(async move {
             // The stream closes before its callers learn that it failed.
-            own.0.run(stream).await;
+            let broke = own.0.run(stream).await;
+            if let Some(shared) = shared.upgrade().filter(|_| broke) {
+                shared.distrust();
+            }
         });
         Ok(link)
     }
@@ -309,11 +398,24 @@ impl Link {
         state.waiting.push_back((deadline, Some(done)));
         let first = state.out.is_empty();
         state.out.extend_from_slice(payload);
+        self.due.fetch_add(commands, Relaxed);
         drop(state);
         if first {
             self.wake.notify_one();
         }
         Ok(reply)
+    }
+
+    /// End the connection unless somebody waits for it.
+    fn retire(&self) -> bool {
+        let mut state = lock(&self.state);
+        if !state.waiting.is_empty() {
+            return false;
+        }
+        state.dead = true;
+        drop(state);
+        self.wake.notify_one();
+        true
     }
 
     /// Dropping the senders fails their callers.
@@ -337,6 +439,7 @@ impl Link {
             used = at;
             // A caller that gave up still owns its place in the order.
             let (_, caller) = lock(&self.state).waiting.pop_front().ok_or(Lost)?;
+            self.due.fetch_sub(1, Relaxed);
             if let Some(caller) = caller {
                 let _ = caller.send(reply);
             }
@@ -348,8 +451,8 @@ impl Link {
         Ok(())
     }
 
-    /// Returns when the connection can no longer be trusted.
-    async fn run<S: AsyncRead + AsyncWrite>(&self, stream: S) {
+    /// Returns when the connection can no longer be trusted. False if this side ended it.
+    async fn run<S: AsyncRead + AsyncWrite>(&self, stream: S) -> bool {
         let (mut r, mut w) = tokio::io::split(stream);
         let mut input = Vec::with_capacity(64 << 10);
         let (mut out, mut sent, mut flushed) = (Vec::new(), 0, true);
@@ -360,7 +463,7 @@ impl Link {
             let due = {
                 let mut state = lock(&self.state);
                 if state.dead {
-                    return;
+                    return false;
                 }
                 if sent == out.len() && flushed && !state.out.is_empty() {
                     out.clear();
@@ -379,7 +482,7 @@ impl Link {
                 biased;
                 n = r.read_buf(&mut input) => {
                     if !matches!(n, Ok(1..)) || self.deliver(&mut input).is_err() {
-                        return;
+                        return true;
                     }
                     input.reserve(16 << 10);
                 }
@@ -387,13 +490,13 @@ impl Link {
                 pushed = async {
                     if sent < out.len() { w.write(&out[sent..]).await } else { w.flush().await.map(|()| 0) }
                 }, if sent < out.len() || !flushed => match pushed {
-                    Ok(0) if sent < out.len() => return,
+                    Ok(0) if sent < out.len() => return true,
                     Ok(0) => flushed = true,
                     Ok(n) => sent += n,
-                    Err(_) => return,
+                    Err(_) => return true,
                 },
                 () = self.wake.notified() => {}
-                () = &mut idle, if due.is_some() => return,
+                () = &mut idle, if due.is_some() => return true,
             }
         }
     }
@@ -472,7 +575,7 @@ mod tests {
             for _ in 0..5 {
                 answers.push(client.send(b"*1\r\n$4\r\nPING\r\n", 1).await.is_ok());
                 // Until the client has noticed that the server closed the connection.
-                while lock(&client.0.slot).link.as_ref().is_some_and(|link| !lock(&link.state).dead) {
+                while lock(&client.0.slots[0]).link.as_ref().is_some_and(|link| !lock(&link.state).dead) {
                     tokio::time::sleep(Duration::from_millis(1)).await;
                 }
             }

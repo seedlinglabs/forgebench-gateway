@@ -4,17 +4,20 @@ Shared spending limits in Valkey for the native gateway (P08). It replaces `valk
 
 | Item | Use |
 | --- | --- |
-| `Endpoint`, `Client` | One pipelined connection per process: TCP, TLS or Unix socket, user, password, database number |
+| `Endpoint`, `Client` | One pipelined connection, or up to `with_connections(n)`: TCP, TLS or Unix socket, user, password, database number |
 | `ValkeyBudgets` | `gw_types::BudgetStore` for all clients. `buffered()` gives the view that may use allowances |
 | `CalendarBudget` | One client's budgets: `reserve`, `settle`, `inspect`, `correlate`, `inspect_request`, `snapshots` |
 | `AllowanceBudget` | The same calls, answered from a short-lived shared reservation when possible |
 | `provision_month`, `seal_month`, `read_calendar_report` | For P29's commands |
-| `Script::eval` | Runs any other script on the same connection, for P09's stores |
+| `Script::eval` | Runs any other script on the same connections, for P09's stores |
 
 ## Rules
 
 - A script is sent again only after `NOSCRIPT`, which proves that it did not run. Any other lost reply is `Unavailable`.
 - Connecting and each reply have two seconds. One missed reply fails everything in flight on that connection.
+- With several connections, a request takes one on which no reply is due, and another one opens only when there is none. From four due replies on the first connection on, requests stay on it, because batches cost less at high rates. Two unrelated requests on one connection delay each other: Linux keeps back a small write while the one before it is still in the network card's queue (`net.ipv4.tcp_autocorking`, on by default), although `TCP_NODELAY` is set, and Valkey's replies meet the same rule.
+- Nothing may rely on the order of two commands unless the first one's reply has arrived. That was already so across a reconnect.
+- When a connection fails, the ones that nobody waits for are closed too.
 - `src/scripts/*.lua` are copies of the Python text. Never edit them alone. A test compares them with Python.
 - Allowances follow `opt6/allowance` (commit 4a58500): an overrun splits the allowance in one atomic step that no limit can refuse.
 - Call `BudgetStore::close` before `Client::close`. Otherwise open allowances stay pending.

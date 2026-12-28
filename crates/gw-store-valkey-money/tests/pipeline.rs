@@ -14,9 +14,13 @@ struct Server {
     port: u16,
     connections: AtomicUsize,
     ran: Mutex<Vec<Vec<u8>>>,
+    /// The connection, counted from 1, that each of them came on.
+    came: Mutex<Vec<usize>>,
     handshake: AtomicBool,
     replies: AtomicBool,
     reading: watch::Sender<bool>,
+    /// Commands wait for this before they run.
+    running: watch::Sender<bool>,
 }
 
 fn command(text: &[u8]) -> Vec<u8> {
@@ -52,15 +56,18 @@ impl Server {
             port: listener.local_addr().unwrap().port(),
             connections: AtomicUsize::new(0),
             ran: Mutex::default(),
+            came: Mutex::default(),
             handshake: AtomicBool::new(true),
             replies: AtomicBool::new(true),
             reading: watch::channel(true).0,
+            running: watch::channel(true).0,
         });
         let own = server.clone();
         tokio::spawn(async move {
             while let Ok((mut stream, _)) = listener.accept().await {
-                own.connections.fetch_add(1, SeqCst);
+                let number = own.connections.fetch_add(1, SeqCst) + 1;
                 let (own, mut reading) = (own.clone(), own.reading.subscribe());
+                let mut running = own.running.subscribe();
                 tokio::spawn(async move {
                     let mut input = vec![];
                     loop {
@@ -75,7 +82,12 @@ impl Server {
                                 }
                                 b"+OK\r\n".to_vec()
                             } else {
+                                running.wait_for(|on| *on).await.unwrap();
+                                if parts[0] == b"slow" {
+                                    sleep(Duration::from_millis(100)).await;
+                                }
                                 own.ran.lock().unwrap().push(parts[0].clone());
+                                own.came.lock().unwrap().push(number);
                                 if !own.replies.load(SeqCst) {
                                     continue;
                                 }
@@ -97,8 +109,33 @@ impl Server {
     }
 
     fn client(&self) -> Arc<Client> {
+        self.clients(1)
+    }
+
+    fn clients(&self, connections: usize) -> Arc<Client> {
         let endpoint = Endpoint::parse(&format!("redis://:x@127.0.0.1:{}", self.port)).unwrap();
-        Arc::new(Client::new(endpoint).unwrap().with_timeout(Duration::from_millis(300)))
+        let client = Client::new(endpoint).unwrap().with_connections(connections);
+        Arc::new(client.with_timeout(Duration::from_millis(300)))
+    }
+
+    /// Hold the server still, send `count` commands one by one, and let it answer.
+    async fn overlap(&self, client: &Arc<Client>, count: usize) -> Vec<usize> {
+        self.running.send_replace(false);
+        let before = self.came.lock().unwrap().len();
+        let mut tasks = vec![];
+        for i in 0..count {
+            let client = client.clone();
+            tasks.push(tokio::spawn(async move { call(&client, i.to_string().as_bytes()).await }));
+            // Long enough for another connection to open.
+            sleep(Duration::from_millis(10)).await;
+        }
+        self.running.send_replace(true);
+        for (i, task) in tasks.into_iter().enumerate() {
+            assert_eq!(task.await.unwrap(), Ok(i.to_string().into_bytes()));
+        }
+        let mut came = self.came.lock().unwrap()[before..].to_vec();
+        came.sort_unstable();
+        came
     }
 
     fn ran(&self) -> Vec<Vec<u8>> {
@@ -235,10 +272,93 @@ async fn close_fails_everything_at_once() {
     assert!(!server.ran().contains(&b"late".to_vec()));
 }
 
+#[tokio::test]
+async fn requests_that_overlap_get_connections_of_their_own() {
+    let server = Server::start().await;
+    let client = server.clients(3);
+    // Nothing overlaps, so one is enough.
+    for _ in 0..5 {
+        call(&client, b"alone").await.unwrap();
+    }
+    assert_eq!(server.connections.load(SeqCst), 1);
+    // The second request opens another one but doesn't wait for it, and so on.
+    assert_eq!(server.overlap(&client, 5).await, [1, 1, 2, 2, 3]);
+    assert_eq!(server.connections.load(SeqCst), 3);
+    // From now on nobody shares until all three are in use.
+    assert_eq!(server.overlap(&client, 3).await, [1, 2, 3]);
+    assert_eq!(server.overlap(&client, 6).await, [1, 1, 2, 2, 3, 3]);
+    // Much more than that goes out in batches on the first one, and then they spread again.
+    let came = server.overlap(&client, 20).await;
+    assert_eq!([1, 2, 3].map(|i| came.iter().filter(|n| **n == i).count()), [14, 3, 3]);
+    assert_eq!(server.overlap(&client, 3).await, [1, 2, 3]);
+    assert_eq!(server.connections.load(SeqCst), 3);
+}
+
+#[tokio::test]
+async fn a_failed_connection_takes_only_its_own_requests_with_it() {
+    let server = Server::start().await;
+    let client = server.clients(3);
+    server.overlap(&client, 5).await;
+    // `extra` gets a surplus reply, which ends its connection while the slow one waits elsewhere.
+    let slow = tokio::spawn({
+        let client = client.clone();
+        async move { call(&client, b"slow").await }
+    });
+    sleep(Duration::from_millis(10)).await;
+    assert_eq!(call(&client, b"extra").await, Ok(b"extra".to_vec()));
+    sleep(Duration::from_millis(10)).await;
+    // The third was idle. It may have failed too, so it isn't used again.
+    assert_eq!(call(&client, b"next").await, Ok(b"next".to_vec()));
+    assert_eq!(slow.await.unwrap(), Ok(b"slow".to_vec()));
+    assert_eq!(server.overlap(&client, 2).await, [1, 4]);
+    let came = server.came.lock().unwrap();
+    assert_eq!(came[came.len() - 5..came.len() - 2], [2, 1, 1], "extra, then slow after its pause, then next");
+}
+
+#[tokio::test]
+async fn an_extra_connection_that_fails_costs_nobody_anything() {
+    let server = Server::start().await;
+    let client = server.clients(4);
+    call(&client, b"open").await.unwrap();
+    server.handshake.store(false, SeqCst);
+    for _ in 0..5 {
+        let began = Instant::now();
+        assert_eq!(server.overlap(&client, 3).await, [1, 1, 1]);
+        assert!(began.elapsed() < Duration::from_millis(200));
+    }
+    sleep(Duration::from_millis(350)).await;
+    let tried = server.connections.load(SeqCst);
+    assert_eq!(server.overlap(&client, 3).await, [1, 1, 1]);
+    // Each of the other three was tried once, and not again right after its failure.
+    assert_eq!((tried, server.connections.load(SeqCst)), (4, 4));
+}
+
+#[tokio::test]
+async fn close_ends_every_connection() {
+    let server = Server::start().await;
+    let client = server.clients(3);
+    server.overlap(&client, 5).await;
+    server.replies.store(false, SeqCst);
+    let waiting = many(&client, 6);
+    sleep(Duration::from_millis(50)).await;
+    client.close();
+    for task in waiting {
+        assert_eq!(timeout(Duration::from_millis(100), task).await.unwrap().unwrap(), Err(Lost));
+    }
+    assert_eq!(call(&client, b"late").await, Err(Lost));
+    assert_eq!(server.connections.load(SeqCst), 3);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn replies_match_under_load() {
+    for connections in [1, 4] {
+        replies_match(connections).await;
+    }
+}
+
+async fn replies_match(connections: usize) {
     let server = Server::start().await;
-    let client = server.client().clone();
+    let client = server.clients(connections);
     let tasks: Vec<_> = (0..64)
         .map(|i| {
             let client = client.clone();
@@ -256,5 +376,5 @@ async fn replies_match_under_load() {
     for task in tasks {
         task.await.unwrap();
     }
-    assert_eq!(server.connections.load(SeqCst), 1);
+    assert_eq!(server.connections.load(SeqCst), connections);
 }
