@@ -205,6 +205,37 @@ fn ascii_run(bytes: &[u8]) -> usize {
     at + rest.iter().position(|b| *b >= 0x80).unwrap_or(rest.len())
 }
 
+/// Estimates a text that comes in pieces, without keeping it.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct PieceCount {
+    length: u64,
+    wide: Wide,
+}
+
+impl PieceCount {
+    /// Add the next piece.
+    pub fn add(&mut self, piece: &str) {
+        let (length, wide) = count(piece);
+        self.length += length;
+        self.wide.add(&wide);
+    }
+
+    /// [`estimate_tokens`] of all pieces together.
+    #[must_use]
+    pub fn tokens(&self) -> u64 {
+        if self.length == 0 { 0 } else { self.wide.tokens(self.length) }
+    }
+
+    /// The same, with four ASCII characters to a token instead of four and a half, as OpenAI
+    /// and others describe their own tokens. For what was written, not for what is held.
+    #[must_use]
+    pub fn written_tokens(&self) -> u64 {
+        let ascii = self.length - self.wide.chars;
+        // 1/4 - 1/4.5 = 1/36
+        self.tokens() + ascii / 36
+    }
+}
+
 /// Estimate the tokens of a text. Not a ceiling: that is the UTF-8 length. 0 only for "".
 ///
 /// Python's `estimate_tokens`.
@@ -248,6 +279,18 @@ mod tests {
             let std = std::str::from_utf8(text).ok().map(|s| (s.len(), s.chars().count()));
             assert_eq!(ours, std, "{text:x?}");
         }
+    }
+
+    #[test]
+    fn pieces_count_like_the_whole() {
+        let text = "Der Hafen öffnet um 6 Uhr. 漢字 и русский 🙂 end".repeat(9);
+        let mut pieces = PieceCount::default();
+        assert_eq!((pieces.tokens(), pieces.written_tokens()), (0, 0));
+        text.split_inclusive(' ').for_each(|piece| pieces.add(piece));
+        assert_eq!(pieces.tokens(), estimate_tokens(&text));
+        let mut plain = PieceCount::default();
+        (0..400).for_each(|_| plain.add("a"));
+        assert_eq!(plain.written_tokens(), 100);
     }
 
     #[test]

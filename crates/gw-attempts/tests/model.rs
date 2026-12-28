@@ -103,7 +103,8 @@ impl Plan {
     /// What a working store has to record. `None` is a pending hold.
     fn truth(&self) -> Option<u128> {
         match self.kind {
-            Kind::Fine => Some(u128::from(3 * self.prompt + 15 * self.completion)),
+            // What the provider had sent by then is read, and here that is everything.
+            Kind::Fine | Kind::Leaves => Some(u128::from(3 * self.prompt + 15 * self.completion)),
             Kind::Connect => Some(0),
             _ => None,
         }

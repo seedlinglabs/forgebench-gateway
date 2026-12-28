@@ -11,6 +11,7 @@
 //! | [`text`] | nothing: string ends in JSON that was checked before |
 //! | [`multipart`] | `providers/uploads.py`, Starlette's parser |
 
+pub mod arrived;
 pub mod aws;
 pub mod contract;
 mod markers;

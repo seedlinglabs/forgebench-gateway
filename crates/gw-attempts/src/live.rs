@@ -7,8 +7,9 @@
 
 use crate::admission::Held;
 use crate::cuts::{Cuts, Tail};
-use crate::gateway::{Core, late};
+use crate::gateway::{Core, Left, late};
 use crate::guards::Rest;
+use crate::partial::Partial;
 use crate::tasks::{Running, Tasks};
 use crate::watch::Watch;
 use bytes::Bytes;
@@ -22,6 +23,9 @@ use gw_wire::sse::TailBudget;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::{Instant, timeout_at};
+
+/// Most bytes that are still taken in after the client left, if they are there already.
+const READY: usize = 4 << 20;
 
 /// The money and the connection. They are given up together.
 struct Open {
@@ -74,12 +78,15 @@ pub(crate) struct Live {
     watch: Watch,
     stage: Box<dyn StreamStage>,
     cuts: Cuts,
+    partial: Partial,
+    /// The client left before the stream opened.
+    left_early: bool,
     /// What came in the same read as an event that a stage refused.
     left: Bytes,
     rest: Rest,
     buffer: Vec<u8>,
     next: Next,
-    _running: Running,
+    running: Option<Running>,
 }
 
 impl Live {
@@ -89,7 +96,7 @@ impl Live {
         body: Box<dyn ProviderBody>,
         stage: Box<dyn StreamStage>,
         watch: Watch,
-        cuts: Cuts,
+        (cuts, partial): (Cuts, Partial),
         lease: Option<Lease>,
     ) -> Self {
         Self {
@@ -97,11 +104,13 @@ impl Live {
             watch,
             stage,
             cuts,
+            partial,
+            left_early: false,
             left: Bytes::new(),
             rest: Rest { lease, ..Rest::default() },
             buffer: Vec::new(),
             next: Next::Read,
-            _running: core.tasks.enter(),
+            running: Some(core.tasks.enter()),
             core,
         }
     }
@@ -114,7 +123,14 @@ impl Live {
 
     /// Read until the client may have the first output. Until then a failure is a plain error
     /// response, and the pool can still try another replica.
-    pub async fn open(mut self, deadline: Instant, started: Instant) -> Result<Self, Failed> {
+    ///
+    /// If the client leaves meanwhile, the stream is as good as open: [`pump`](Self::pump) ends it.
+    pub async fn open(
+        mut self,
+        deadline: Instant,
+        started: Instant,
+        left: &Left,
+    ) -> Result<Self, Failed> {
         loop {
             let read = async {
                 match &mut self.open {
@@ -122,7 +138,15 @@ impl Live {
                     None => Ok(None),
                 }
             };
-            let read = timeout_at(deadline, self.core.or_stop(read)).await;
+            let read = timeout_at(deadline, self.core.or_stop(read));
+            let read = tokio::select! {
+                biased;
+                read = read => read,
+                () = left.told() => {
+                    self.left_early = true;
+                    return Ok(self);
+                }
+            };
             let step = match read {
                 Err(_) => return Err(self.abort(late(), true).await),
                 // The reply contract holds output back. The client then learns of the break
@@ -173,6 +197,7 @@ impl Live {
             let (used, _) = self.cuts.next(rest);
             at += used;
             let event = rest.get(..used).unwrap_or(rest);
+            self.partial.feed(event);
             let fed = self.stage.feed(event, &mut self.buffer);
             if let Err(error) = fed.and_then(|()| self.released(false)) {
                 self.left = chunk.slice(at.min(chunk.len())..);
@@ -212,16 +237,19 @@ impl Live {
         head: Vec<(String, String)>,
         out: &mut dyn ResponseWriter,
     ) -> Pumped {
+        if self.left_early {
+            return self.leave(out.cut()).await;
+        }
         if let Some(open) = &mut self.open {
             open.held.note_early().await;
         }
         if out.start(200, head).await.is_err() {
-            return self.leave().await;
+            return self.leave(out.cut()).await;
         }
         loop {
             if !self.buffer.is_empty() {
                 if write(&self.core.tasks, out, &self.buffer).await.is_err() {
-                    return self.leave().await;
+                    return self.leave(out.cut()).await;
                 }
                 self.buffer.clear();
             }
@@ -244,19 +272,114 @@ impl Live {
                 read = open.body.next() => Some(read),
             };
             self.next = match read {
-                None => return self.leave().await,
+                None => return self.leave(out.cut()).await,
                 Some(Ok(chunk)) => self.step(chunk),
                 Some(Err(error)) => Next::Broken(error),
             };
         }
     }
 
-    /// The client left, or the gateway stops. Usage that was verified before is charged, as in
-    /// Python. Everything else stays pending.
-    async fn leave(mut self: Box<Self>) -> Pumped {
-        let _ = self.settle(Ending::Cancelled).await;
-        self.release().await;
+    /// Nobody reads any more. If the gateway stops, or the provider had broken the stream off
+    /// before, only verified usage is charged and everything else stays pending. A client that
+    /// left pays for what the provider had sent.
+    async fn leave(mut self: Box<Self>, cut: bool) -> Pumped {
+        // A client also hangs up because it got an error. That is no choice of its own.
+        let broken = self.partial.failed()
+            || self.watch.failed()
+            || matches!(self.next, Next::Broken(_) | Next::Refused(..));
+        if cut || self.core.tasks.stopping() || broken {
+            let _ = self.settle(Ending::Cancelled).await;
+            self.release().await;
+            return Pumped::Cut;
+        }
+        if self.watch.decided() {
+            self.interrupted(false).await; // The body had ended. Only the client missed that.
+            return Pumped::Cut;
+        }
+        let core = self.core.clone();
+        let call = self.open.as_ref().and_then(|open| open.held.call());
+        let place =
+            call.and_then(|call| core.readers.place(&core.settings.read_on, &call, &core.tasks));
+        match place {
+            // The client's connection doesn't wait for that. Its slot does, so that nobody can
+            // start more by leaving.
+            Some(place) => core.tasks.spawn(async move {
+                self.running = None; // This task counts already, and as a settlement.
+                let limit = Instant::now() + self.core.settings.read_on.limit;
+                let tasks = self.core.tasks.clone();
+                let whole = tokio::select! {
+                    biased;
+                    () = tasks.stopped() => false,
+                    whole = timeout_at(limit, self.read_on()) => whole.unwrap_or(false),
+                };
+                self.interrupted(whole).await;
+                drop(place);
+            }),
+            None => {
+                self.take_ready().await;
+                self.interrupted(false).await;
+            }
+        }
         Pumped::Cut
+    }
+
+    /// Bring one chunk through the stages for its numbers. Whatever a check refuses now, nobody
+    /// sees it. False once the translator can't go on.
+    fn note(&mut self, chunk: Option<Bytes>) -> bool {
+        self.left = Bytes::new();
+        self.buffer.clear();
+        let next = self.step(chunk);
+        self.buffer.clear();
+        !matches!(next, Next::Refused(..)) && !self.watch.failed()
+    }
+
+    /// What has come in already, without waiting for more. A client can't make output free by
+    /// leaving it unread.
+    async fn take_ready(&mut self) {
+        let mut left = READY;
+        while left > 0
+            && let Some(open) = &mut self.open
+            && let Ok(Ok(chunk)) = timeout_at(Instant::now(), open.body.next()).await
+        {
+            left = left.saturating_sub(chunk.as_ref().map_or(READY, Bytes::len));
+            if !self.note(chunk) {
+                return;
+            }
+        }
+    }
+
+    /// Read to the end of the body. True if it came and the translator accepted it.
+    async fn read_on(&mut self) -> bool {
+        while let Some(open) = &mut self.open {
+            match open.body.next().await {
+                Ok(Some(chunk)) => {
+                    if !self.note(Some(chunk)) {
+                        return false;
+                    }
+                }
+                Ok(None) => return self.note(None),
+                Err(_) => return false,
+            }
+            if self.watch.proven() {
+                return false; // Its last event is in. Don't wait for the connection to close.
+            }
+        }
+        false
+    }
+
+    /// Close the provider's connection first, so that it can stop, and then settle.
+    async fn interrupted(mut self: Box<Self>, whole: bool) {
+        if let Some(Open { held, mut body, watch }) = self.open.take() {
+            body.close().await;
+            let ending = if whole { Ending::Clean(Evidence::default()) } else { Ending::Cancelled };
+            let outcome = watch.end(ending);
+            let known = matches!(outcome.proof, Proof::Final(_) | Proof::FinalUnits(_));
+            match held.call().filter(|_| !known) {
+                None => drop(self.core.tasks.run(held.finish(outcome)).await),
+                Some(call) => drop(self.partial.settle(held, &call).await),
+            }
+        }
+        self.release().await;
     }
 
     /// Settle on a task of its own, so that a disconnect during the settlement changes nothing.

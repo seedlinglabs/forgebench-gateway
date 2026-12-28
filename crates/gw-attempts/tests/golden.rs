@@ -237,7 +237,7 @@ fn golden_outcome(outcome: &Outcome) -> gw_golden::Outcome {
         proof: match outcome.proof {
             Proof::Unsent => gw_golden::Proof::Unsent,
             Proof::Unknown => gw_golden::Proof::Unknown,
-            Proof::Final(u) => {
+            Proof::Final(u) | Proof::Estimated(u) => {
                 gw_golden::Proof::Final { prompt: u.prompt, completion: u.completion }
             }
             Proof::FinalUnits(n) => gw_golden::Proof::FinalUnits(n.to_string()),

@@ -56,6 +56,15 @@ impl Drop for Running {
     }
 }
 
+/// Counts as settling until it is dropped.
+pub(crate) struct Settling(Tasks);
+impl Drop for Settling {
+    fn drop(&mut self) {
+        self.0.0.settling.fetch_sub(1, SeqCst);
+        self.0.0.changed.send_replace(());
+    }
+}
+
 impl Tasks {
     pub fn new() -> Self {
         Self(Arc::new(Inner {
@@ -110,17 +119,16 @@ impl Tasks {
         let _ = tokio::time::timeout(limit, self.run(work)).await;
     }
 
+    /// Count one of the running tasks as a settlement for as long as the value lives.
+    pub fn settle_apart(&self) -> Settling {
+        self.0.settling.fetch_add(1, SeqCst);
+        self.0.changed.send_replace(());
+        Settling(self.clone())
+    }
+
     /// The same as [`spawn`](Self::spawn), for a settlement that may outlive its request.
     pub fn spawn_settlement(&self, work: impl Future<Output = ()> + Send + 'static) {
-        struct Settling(Tasks);
-        impl Drop for Settling {
-            fn drop(&mut self) {
-                self.0.0.settling.fetch_sub(1, SeqCst);
-                self.0.0.changed.send_replace(());
-            }
-        }
-        self.0.settling.fetch_add(1, SeqCst);
-        let settling = Settling(self.clone());
+        let settling = self.settle_apart();
         let work = Box::pin(work);
         self.spawn(async move {
             let _settling = settling;

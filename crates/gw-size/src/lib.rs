@@ -39,6 +39,6 @@ pub use prompt::{
     has_cache_control, token_sizes, usage_from_messages,
 };
 pub use scan::{Api, Member, ScanError, Scanned, scan_request};
-pub use text::{estimate_tokens, estimate_tokens_and_bytes};
+pub use text::{PieceCount, estimate_tokens, estimate_tokens_and_bytes};
 pub use token_count::{InvalidTokenInput, count_tokens};
 pub use tokenizer::{Encoding, OfflineTokenizers, VocabularyError};

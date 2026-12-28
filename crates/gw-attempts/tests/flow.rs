@@ -409,7 +409,8 @@ fn the_early_note_is_written_before_the_stream_and_only_once() {
         hooks.resume();
         work.await;
         support::settled(&attempts, &provider, None).await;
-        assert_eq!(ledger.rows()[0].1, None);
+        // The client left: 3 tokens of input and one of output.
+        assert_eq!(ledger.rows()[0].1, Some(24));
     });
 }
 

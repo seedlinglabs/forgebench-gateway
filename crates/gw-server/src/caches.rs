@@ -132,4 +132,7 @@ impl ResponseWriter for Free<'_> {
     fn gone(&mut self) -> BoxFuture<'_, ()> {
         self.0.gone()
     }
+    fn cut(&self) -> bool {
+        self.0.cut()
+    }
 }

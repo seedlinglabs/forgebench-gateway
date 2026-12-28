@@ -7,7 +7,7 @@ use gw_store_local::{RateHeaders, actual_tokens, rate_tokens};
 use gw_types::{
     Admission, AttemptCx, BoxFuture, BudgetStore, Call, Caller, Cap, Charge, ErrorKind,
     GatewayError, Hold, MinuteAnswer, MinuteReceipt, MinuteStore, Outcome, Price, Proof, Receipt,
-    Reservation, Settlement, StoreError, UnitKind, Units,
+    Reservation, Settlement, State, StoreError, TokenUsage, UnitKind, Units,
 };
 use std::collections::HashMap;
 use std::fmt;
@@ -59,6 +59,9 @@ pub struct Counters {
     failed: AtomicU64,
     late: AtomicU64,
     abandoned: AtomicU64,
+    estimated: AtomicU64,
+    unseen: AtomicU64,
+    unseen_tokens: AtomicU64,
 }
 
 /// One reading of the [`Counters`].
@@ -76,6 +79,12 @@ pub struct Counts {
     pub late: u64,
     /// Of `held`: ended by a disconnect, a panic or a shutdown, not by the request itself.
     pub abandoned: u64,
+    /// Of `held`: the client left a stream, and what had arrived was charged.
+    pub estimated: u64,
+    /// Of `estimated`: the model may have reasoned without any sign of how much.
+    pub unseen: u64,
+    /// The most output tokens that these may have cost beyond their charge.
+    pub unseen_tokens: u64,
 }
 
 impl Counters {
@@ -88,6 +97,9 @@ impl Counters {
             failed: self.failed.load(SeqCst),
             late: self.late.load(SeqCst),
             abandoned: self.abandoned.load(SeqCst),
+            estimated: self.estimated.load(SeqCst),
+            unseen: self.unseen.load(SeqCst),
+            unseen_tokens: self.unseen_tokens.load(SeqCst),
         }
     }
 }
@@ -543,6 +555,48 @@ impl Held {
     /// Attach the send. From here on, only `cx` can prove that nothing was sent.
     pub fn attach(&mut self, cx: Arc<AttemptCx>) {
         self.cx = Some(cx);
+    }
+
+    /// The call as it was admitted.
+    pub(crate) fn call(&self) -> Option<Arc<Call>> {
+        self.open.as_ref().map(|open| open.call.clone())
+    }
+
+    /// End a stream whose client left with what `usage` says, and tell the operator. `unseen` is
+    /// how many output tokens of hidden reasoning it may lack at most, if it may lack any.
+    pub(crate) async fn finish_interrupted(
+        self,
+        usage: TokenUsage,
+        unseen: Option<u64>,
+    ) -> Result<Settled, GatewayError> {
+        let Some(open) = &self.open else { return self.finish(outcome_of_abandoned(None)).await };
+        let shared = open.shared.clone();
+        let attempt = open.money.as_ref().map(|money| money.hold.attempt.0.clone());
+        let request = self.cx.as_ref().and_then(|cx| cx.evidence.request_id());
+        let request = request.map(|(provider, id)| format!("{provider} request {id}"));
+        let proof = Proof::Estimated(usage);
+        let settled =
+            self.finish(Outcome { state: State::Interrupted, status: Some(200), proof }).await;
+        shared.counters.estimated.fetch_add(1, SeqCst);
+        if let Some(most) = unseen {
+            shared.counters.unseen.fetch_add(1, SeqCst);
+            shared.counters.unseen_tokens.fetch_add(most, SeqCst);
+        }
+        if let Some(attempt) = attempt {
+            let request = request.unwrap_or_else(|| "no provider request ID".to_owned());
+            let reasoning = unseen.map_or_else(String::new, |most| {
+                format!(". Reasoning not counted, at most {most} output tokens")
+            });
+            let charge = match &settled {
+                Ok(Settled { charged: Some(charge), .. }) => format!("charge {charge}"),
+                _ => "not settled yet".to_owned(),
+            };
+            (shared.log)(&format!(
+                "Attempt {attempt}: estimated after interruption, {} input and {} output tokens, {charge}, {request}{reasoning}",
+                usage.prompt, usage.completion
+            ));
+        }
+        settled
     }
 
     /// Save the provider's request ID now, if the policy asks for it. Best effort.

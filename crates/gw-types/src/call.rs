@@ -136,6 +136,10 @@ pub enum Proof {
         /// Tokens given to the client.
         delivered: u64,
     },
+    /// The client left while the provider was still answering. The provider's counters as far as
+    /// it had sent them, and otherwise what arrived, counted by the gateway. Charge them, and give
+    /// the rest of the hold back.
+    Estimated(TokenUsage),
     /// Anything else. The hold stays pending.
     #[default]
     Unknown,

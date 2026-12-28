@@ -19,6 +19,7 @@ There is no access log, as in Python by default. No line has a prompt, a reply, 
 | `Serving on ADDRESS` | Ready |
 | `Budget hold ID may still be pending (REASON). Known spend: N` | Money stays reserved. Settle it with `forgebench-gateway ledger ... pending` and `apply` |
 | `Some calls were still open at the end. Their holds stay pending.` | The same, after a stop |
+| `Attempt ID: estimated after interruption, ...` | A client left a stream, and what had arrived was charged. Nothing to do. `Reasoning not counted` means that the provider may bill more, see [budgets.md](budgets.md) |
 | `stopped with N connections cut, ...` | Requests were still open after `--graceful-timeout`. Their money may be pending too |
 | `new connections have to wait: ...` | The process has no free file descriptors |
 | `Stopping. Open requests have N seconds.`, `Stopped` | A normal end |

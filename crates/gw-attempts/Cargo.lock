@@ -286,6 +286,7 @@ dependencies = [
  "gw-prov-openai",
  "gw-prov-responses",
  "gw-prov-units",
+ "gw-size",
  "gw-store-local",
  "gw-store-sqlite",
  "gw-store-valkey-limits",

@@ -18,6 +18,7 @@ mod guards;
 mod hints;
 mod late;
 mod live;
+mod partial;
 mod proof;
 mod reply;
 mod tasks;
@@ -29,6 +30,7 @@ pub use gateway::{
     Settings, Upstream,
 };
 pub use hints::ClientHints;
+pub use partial::ReadOn;
 pub use proof::{outcome_of_abandoned, outcome_of_error};
 pub use reply::{Plain, Shape, fingerprint};
 pub use tasks::Log;

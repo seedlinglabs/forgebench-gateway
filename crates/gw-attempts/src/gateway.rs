@@ -5,8 +5,10 @@ use crate::cuts::Cuts;
 use crate::guards::{OpenClaim, Rest, Sends, Slot};
 use crate::hints::ClientHints;
 use crate::live::{Live, Pumped};
+use crate::partial::{Partial, ReadOn, Readers, may_reason};
 use crate::proof::{
-    complete_if_billed, counted_tokens, outcome_of_error, proof_of_broken_contract, replica_failed,
+    complete_if_billed, counted_tokens, outcome_of_abandoned, outcome_of_error,
+    proof_of_broken_contract, replica_failed,
 };
 use crate::reply::{Keep, Page, Raw, Shape, cost_header, unpriced};
 use crate::tasks::{Log, Tasks};
@@ -21,7 +23,9 @@ use gw_types::{
     Sent, SlotStore, State, StoreError, StoredReply, Target, Translator,
 };
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::time::Duration;
+use tokio::sync::Notify;
 use tokio::time::{Instant, sleep, timeout_at};
 
 /// Longest connection attempt, from `transport.CONNECT_TIMEOUT_S`.
@@ -44,6 +48,8 @@ pub struct Settings {
     pub retry_delay: fn(&str, f64) -> Option<u64>,
     /// Where lines for the operator go.
     pub log: Log,
+    /// Who is read to the end after the client left.
+    pub read_on: ReadOn,
     /// Told about every settlement.
     pub on_settled: Option<OnSettled>,
 }
@@ -181,8 +187,8 @@ pub struct Served {
 /// Runs requests.
 ///
 /// Each one runs on a task of its own until its answer is ready. A client that leaves early
-/// doesn't stop it, as in Python: cancelling a send that may be billed only creates a hold that
-/// somebody has to reconcile.
+/// doesn't stop a buffered call, as in Python: cancelling one that may be billed only creates a
+/// hold that somebody has to reconcile. A stream stops, see [`ReadOn`].
 #[derive(Clone)]
 pub struct Attempts(Arc<Core>);
 
@@ -191,6 +197,7 @@ pub(crate) struct Core {
     parts: Parts,
     admitter: Admitter,
     pub tasks: Tasks,
+    pub readers: Readers,
 }
 
 pub(crate) enum Finished {
@@ -250,7 +257,7 @@ impl Attempts {
             settings.log.clone(),
             settings.on_settled.clone(),
         );
-        Self(Arc::new(Core { settings, parts, admitter, tasks }))
+        Self(Arc::new(Core { settings, parts, admitter, tasks, readers: Readers::default() }))
     }
 
     /// For packages that do their own sending, such as stored responses.
@@ -268,13 +275,32 @@ impl Attempts {
     pub async fn serve(&self, mut job: Job, out: &mut dyn ResponseWriter) -> Served {
         let headers = std::mem::take(&mut job.headers);
         let (shape, dialect, core) = (job.shape.clone(), job.dialect, self.0.clone());
-        let work = async move {
-            let mut rates = RateHeaders::default();
-            let finished = core.run(job, &mut rates).await;
-            (finished, rates)
+        let (stream, left) = (job.request.stream, Left::default());
+        let work = {
+            let left = left.clone();
+            async move {
+                let mut rates = RateHeaders::default();
+                let finished = core.run(job, &mut rates, &left).await;
+                (finished, rates)
+            }
         };
         // A result that nobody takes is dropped by the task, and a stream then closes itself.
-        let (finished, rates) = self.0.tasks.run(work).await.unwrap_or_else(|| {
+        let mut run = std::pin::pin!(self.0.tasks.run(work));
+        let early = tokio::select! {
+            biased;
+            done = &mut run => Some(done),
+            () = out.gone(), if stream => None,
+        };
+        let done = match early {
+            Some(done) => done,
+            None => {
+                if !out.cut() {
+                    left.tell();
+                }
+                run.await
+            }
+        };
+        let (finished, rates) = done.unwrap_or_else(|| {
             let error = GatewayError::local(ErrorKind::Transport, 500, "Internal gateway error");
             (Finished::Page(Page::error(error, &*shape, dialect, false)), RateHeaders::default())
         });
@@ -324,14 +350,14 @@ impl Attempts {
 }
 
 impl Core {
-    async fn run(self: Arc<Self>, job: Job, rates: &mut RateHeaders) -> Finished {
+    async fn run(self: Arc<Self>, job: Job, rates: &mut RateHeaders, left: &Left) -> Finished {
         let sends = Sends::default();
         let claim = match self.claim(&job, &sends).await {
             Ok(claim) => claim,
             Err(page) => return Finished::Page(page),
         };
         let mut rest = Rest { claim, ..Rest::default() };
-        let answer = self.dispatch(&job, &sends, rates, &mut rest).await;
+        let answer = self.dispatch(&job, &sends, rates, &mut rest, left).await;
         match answer {
             Answer::Live(mut live) => {
                 live.keep(rest);
@@ -394,6 +420,7 @@ impl Core {
         sends: &Sends,
         rates: &mut RateHeaders,
         rest: &mut Rest,
+        left: &Left,
     ) -> Answer {
         let refuse = |error| Answer::Page(Page::error(error, &*job.shape, job.dialect, false));
         // Python sends these only against an exact price.
@@ -413,7 +440,7 @@ impl Core {
             Ok(slot) => rest.slot = slot,
             Err(error) => return refuse(error),
         }
-        let result = self.attempts(job, sends, rates, &mut rest.lease).await;
+        let result = self.attempts(job, (sends, left), rates, &mut rest.lease).await;
         result.unwrap_or_else(refuse)
     }
 
@@ -441,16 +468,17 @@ impl Core {
     async fn attempts(
         self: &Arc<Self>,
         job: &Job,
-        sends: &Sends,
+        shared: (&Sends, &Left),
         rates: &mut RateHeaders,
         lease: &mut Option<Lease>,
     ) -> Result<Answer, GatewayError> {
+        let sends = shared.0;
         let (targets, group) = match &job.route {
             Route::Direct(target) => {
                 let prepared = self.prepare(job, target)?;
                 let single = job.hints.no_retries || target.family.0 == "anthropic_compatible";
                 let send = self.plan(job, target, prepared, single, job.hints.timeout)?;
-                return self.send(job, send, sends, rates, lease).await.map_err(|f| f.error);
+                return self.send(job, send, shared, rates, lease).await.map_err(|f| f.error);
             }
             Route::Pool { targets, group } => (targets, group),
         };
@@ -476,7 +504,7 @@ impl Core {
         let prepared = if index == 0 { prepared } else { self.prepare(job, target)? };
         let send = self.plan(job, target, prepared, single, job.hints.timeout)?;
         let deadline = Instant::now() + send.timeout;
-        let failure = match self.send(job, send, sends, rates, lease).await {
+        let failure = match self.send(job, send, shared, rates, lease).await {
             Ok(answer) => return Ok(answer),
             Err(failure) => failure,
         };
@@ -500,7 +528,7 @@ impl Core {
         let prepared = self.prepare(job, target)?;
         let send = self.plan(job, target, prepared, true, Some(left.as_secs_f64()))?;
         let before = sends.admitted();
-        let result = self.send(job, send, sends, rates, lease).await;
+        let result = self.send(job, send, shared, rates, lease).await;
         let reached = sends.any_since(before);
         result.map_err(|failure| {
             self.blame(lease, &failure);
@@ -565,12 +593,12 @@ impl Core {
         self: &Arc<Self>,
         job: &Job,
         send: Send_<'_>,
-        sends: &Sends,
+        shared: (&Sends, &Left),
         rates: &mut RateHeaders,
         lease: &mut Option<Lease>,
     ) -> Result<Answer, Failure> {
         let mut answered = false;
-        let result = self.send_once(job, send, sends, rates, lease, &mut answered).await;
+        let result = self.send_once(job, send, shared, rates, lease, &mut answered).await;
         result.map_err(|mut failure| {
             failure.error.no_retry |= answered;
             failure
@@ -583,7 +611,7 @@ impl Core {
         self: &Arc<Self>,
         job: &Job,
         send: Send_<'_>,
-        sends: &Sends,
+        (sends, left): (&Sends, &Left),
         rates: &mut RateHeaders,
         lease: &mut Option<Lease>,
         answered: &mut bool,
@@ -635,7 +663,22 @@ impl Core {
         held.attach(cx.clone());
         sends.add(cx.clone());
 
-        let sent = self.transmit(job, translator, out, target, replicas, &cx).await;
+        let stops = call.stream && !self.settings.read_on.wants(&call);
+        let sent = tokio::select! {
+            biased;
+            () = left.told(), if stops => None,
+            sent = self.transmit(job, translator, out, target, replicas, &cx) => Some(sent),
+        };
+        let Some(sent) = sent else {
+            // Dropping the send closed its connection. The provider has the input, if anything.
+            if cx.sent() == Sent::No {
+                drop(held.finish(outcome_of_abandoned(Some(&cx))).await);
+            } else {
+                let partial = Partial::new(&call, may_reason(&job.request.text, &call));
+                drop(partial.settle(held, &call).await);
+            }
+            return Err(Failure::local(GatewayError::transport("The client left")));
+        };
         let (reply, sent) = match sent {
             Ok(accepted) => accepted,
             Err(error) => {
@@ -658,10 +701,10 @@ impl Core {
                 reply.body,
                 stage,
                 watch,
-                Cuts::new(&call),
+                (Cuts::new(&call), Partial::new(&call, may_reason(&job.request.text, &call))),
                 lease.take(),
             );
-            let opened = live.open(deadline, started).await;
+            let opened = live.open(deadline, started, left).await;
             return opened.map(|live| Answer::Live(Box::new(live))).map_err(|broken| {
                 *lease = broken.lease;
                 let source = if broken.settled {
@@ -822,6 +865,24 @@ impl Core {
             biased;
             result = wait => result,
             () = self.tasks.stopped() => Err(stopping()),
+        }
+    }
+}
+
+/// Tells a stream that isn't open yet that its client has left.
+#[derive(Clone, Default)]
+pub(crate) struct Left(Arc<(AtomicBool, Notify)>);
+
+impl Left {
+    fn tell(&self) {
+        self.0.0.store(true, SeqCst);
+        self.0.1.notify_one();
+    }
+
+    /// Resolves once the client has left. For one waiter.
+    pub async fn told(&self) {
+        while !self.0.0.load(SeqCst) {
+            self.0.1.notified().await;
         }
     }
 }

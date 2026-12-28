@@ -123,6 +123,8 @@ async fn check(world: &World, what: &str) -> Option<(u128, Option<u128>)> {
         match actual {
             Some(0) => assert!(!sent, "{what}: released although it was sent"),
             Some(138) => {}
+            // The input and what had arrived.
+            Some(1..138) if sent && world.hooks.has_left() => {}
             None => assert!(sent, "{what}: pending although nothing was sent"),
             other => panic!("{what}: charged {other:?}"),
         }

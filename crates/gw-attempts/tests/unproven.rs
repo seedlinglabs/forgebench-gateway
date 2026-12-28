@@ -176,7 +176,14 @@ fn cases() -> Vec<Case> {
                 // Passed on unread by both native formats, so the verified end still counts.
                 add("junk-middle", 200, SSE, junk(1), End::Clean, Row::Charged(paid));
                 add("junk-cut", 200, SSE, junk(1)[..2].to_vec(), End::Cut, Row::Pending);
-                add("gone-middle", 200, SSE, good(usage_at), End::Gone, Row::Pending);
+                add(
+                    "gone-middle",
+                    200,
+                    SSE,
+                    good(usage_at),
+                    End::Gone,
+                    Row::Charged(if chat { 24 } else { 42 }),
+                );
                 add(
                     "gone-after-usage",
                     200,
@@ -312,7 +319,7 @@ fn cases() -> Vec<Case> {
     add("junk-after-usage", junk(5), End::Clean, Row::Pending);
     add("cut-after-usage", full[..5].to_vec(), End::Cut, Row::Pending);
     add("no-end", full[..5].to_vec(), End::Clean, Row::Pending);
-    add("gone-after-usage", full[..5].to_vec(), End::Gone, Row::Pending);
+    add("gone-after-usage", full[..5].to_vec(), End::Gone, Row::Charged(87));
     add(
         "error-after-usage",
         [full[..5].to_vec(), events(&[FAILED])].concat(),

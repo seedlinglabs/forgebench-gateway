@@ -379,6 +379,17 @@ impl TextPrice {
     }
 }
 
+impl TextPrice {
+    fn highest(&self, prompt: u64, completion: u64) -> Option<u128> {
+        let (input, output) = match self {
+            Self::Flat(r) | Self::Capped(r, _) => (r.input_per_token, r.output_per_token),
+            Self::Messages(r) => (r.normal.max(r.read).max(r.short).max(r.long), r.output),
+            Self::OpenAiChat(r) | Self::OpenAiResponses(r) => (r.normal.max(r.read), r.output),
+        };
+        cost(&[(prompt, input), (completion, output)])
+    }
+}
+
 impl Price for TextPrice {
     fn estimate(&self, call: &Call) -> Result<Units, GatewayError> {
         let text = matches!(
@@ -431,6 +442,8 @@ impl Price for TextPrice {
         let usage = match outcome.proof {
             Proof::Unsent | Proof::LocalReplay { .. } => return FREE,
             Proof::Final(usage) => usage,
+            // Nobody knows which part came from a cache, so all input has its highest rate.
+            Proof::Estimated(usage) => return settled(self.highest(usage.prompt, usage.completion)),
             Proof::FinalUnits(_) | Proof::Unknown => return Charge::Pending,
         };
         let (prompt, completion) = (usage.prompt, usage.completion);

@@ -6,7 +6,7 @@ Takes an authorised request to a settled one: limits, sending, retries, streams,
 
 Claim, slot, translation, replica, minute hold, budget, minute commit, send, settlement, tool checks and conversion, release (replica, slot, claim), answer.
 
-A request runs on its own task until its answer is ready. A client that leaves early doesn't stop it.
+A request runs on its own task until its answer is ready. A client that leaves early doesn't stop a buffered call. It ends a stream at once, except at Bedrock (`ReadOn` in `partial.rs`).
 
 ## Why money can't get lost
 
@@ -29,7 +29,8 @@ A request runs on its own task until its answer is ready. A client that leaves e
 | Buffered reply that broke the reply contract, with usage | Charged |
 | Stream that broke the reply contract, with usage | Pending |
 | Client left, or the gateway stopped, after verified usage | Charged |
-| The same, before it | Pending |
+| Client left a stream before it | The provider's counters so far, or else the estimated input and the output that arrived, are charged. The rest is released. One log line |
+| The gateway stopped before it | Pending |
 | Connection lost after the usage report, OpenAI format | Pending |
 | Anything else | Pending, with the provider's request ID beside it |
 
@@ -75,6 +76,7 @@ attempts.shutdown(grace, Attempts::DRAIN).await;         // then close the budge
 | `model.rs` | 200 clients, random calls, midnight and new year, store away for 1, 5 and 30 seconds. Python's `budget_model.py` replays every ledger command. `P13_SEEDS` sets the number of seeds |
 | `cancel.rs` | The answer is dropped at every poll. The client leaves and the gateway stops at every named point |
 | `unproven.rs` | 298 kinds of provider answers over TCP through the real client, into SQLite and Valkey, with the one ledger row each may leave. Fails for every rule that releases or charges too much |
+| `interrupted.rs` | A client leaves a stream at different places, for each format, with and without reading on. The gateway's stop and the provider's break aren't mistaken for it |
 | `review.rs` | The second reader's findings: a hold before its minute is committed, slow side stores, sends after the stop |
 | `flow.rs` | Claims, caches, minutes, pools, headers, masking |
 
@@ -83,6 +85,7 @@ attempts.shutdown(grace, Attempts::DRAIN).await;         // then close the budge
 | Case | Python | Here | Allowed by |
 | --- | --- | --- | --- |
 | Connection failed before any byte | Pending, key blocked | Released, key free | Ruling 9.4, 9.5. The key follows the same proof |
+| Client leaves a stream | Pending | What arrived is charged, the rest released | The owner's decision of 28 December |
 | Provider can't serve the request | Refused after admission | Before anything is held | Ruling "refuse before admission" |
 | Counter above 64 bits | Charged | Pending | `gw-wire` |
 | Pool without size limits | Translates once | Translates twice if the first replica isn't picked | Follows from the row above |

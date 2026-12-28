@@ -1,0 +1,405 @@
+//! Reads what a provider has sent so far, in its own format, for a stream that nobody waits for
+//! any more.
+//!
+//! [`UsageObserver`](crate::observe::UsageObserver) decides what is proven. This one never proves
+//! anything: it names the output that arrived and the counters the provider gave on the way, so
+//! that an interrupted reply can be charged for its part. It reads the raw stream, because
+//! translators and checks hold back or drop some of it.
+
+use crate::aws::{Header, Messages};
+use crate::scan::{Want, project, some};
+use crate::sse::SseEvents;
+use gw_types::{Family, Operation, Value};
+
+/// One thing that a provider's event says.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Seen<'a> {
+    /// A piece of text, a tool's name or its arguments.
+    Text(&'a str),
+    /// A piece of reasoning, or of its summary.
+    Thought(&'a str),
+    /// The model began to reason. Its text may stay hidden.
+    Thinks,
+    /// Characters of the encrypted copy of the reasoning, which ends it. The only sign of its
+    /// size if the text stays hidden.
+    Sealed(u64),
+    /// The event carried output, whatever its text was. After its texts.
+    Output,
+    /// All input tokens, cached ones included, as the provider counted them.
+    Input(u64),
+    /// Output tokens so far. The provider counts from the start each time.
+    Total(u64),
+    /// An output count that was sent before the output, so it can't cover it.
+    Opening(u64),
+    /// The provider reported an error in the stream.
+    Failed,
+}
+
+const EVENT: Want = Want::Of(&[
+    ("type", Want::Leaf),
+    ("error", Want::Stub),
+    ("delta", Want::All),
+    ("usage", Want::All),
+    ("message", Want::Of(&[("usage", Want::All)])),
+    (
+        "content_block",
+        Want::Of(&[
+            ("type", Want::Leaf),
+            ("name", Want::Leaf),
+            ("text", Want::Leaf),
+            ("data", Want::Leaf),
+        ]),
+    ),
+    ("choices", Want::Each(&Want::Of(&[("delta", Want::All), ("text", Want::Leaf)]))),
+    ("candidates", Want::Each(&Want::Of(&[("content", Want::All)]))),
+    ("usageMetadata", Want::All),
+    ("response", Want::Of(&[("usage", Want::All)])),
+    (
+        "item",
+        Want::Of(&[("type", Want::Leaf), ("name", Want::Leaf), ("encrypted_content", Want::Leaf)]),
+    ),
+    // Bedrock Converse.
+    ("start", Want::All),
+]);
+
+/// Members of a delta that aren't output, or that repeat another member.
+const NOT_OUTPUT: [&str; 23] = [
+    "type",
+    "role",
+    "id",
+    "index",
+    "call_id",
+    "toolUseId",
+    "tool_call_id",
+    "signature",
+    "thoughtSignature",
+    "encrypted_content",
+    "encrypted_index",
+    "redactedContent",
+    "data",
+    "obfuscation",
+    "logprobs",
+    "annotations",
+    "citation",
+    "citations",
+    "finish_reason",
+    "stop_reason",
+    "stop_sequence",
+    "reasoning_details",
+    "usage",
+];
+
+enum Wire {
+    Lines(SseEvents),
+    Messages(Messages),
+}
+
+/// Follows one raw stream. Give it every byte.
+pub struct Arrived {
+    wire: Wire,
+}
+
+impl std::fmt::Debug for Arrived {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Arrived(..)")
+    }
+}
+
+impl Arrived {
+    /// For a stream of this kind.
+    pub fn new(op: Operation, family: Family) -> Self {
+        let binary = op == Operation::Chat && family.0 == "bedrock";
+        let wire =
+            if binary { Wire::Messages(Messages::new()) } else { Wire::Lines(SseEvents::new()) };
+        Self { wire }
+    }
+
+    /// Read on, cut anywhere. What makes no sense is skipped: the translator judges it.
+    pub fn feed(&mut self, chunk: &[u8], mut each: impl FnMut(Seen<'_>)) {
+        match &mut self.wire {
+            Wire::Lines(events) => {
+                let fed = events.feed(chunk, |frame| {
+                    if let Some(data) = frame.data().filter(|data| !data.is_empty()) {
+                        read(&data, &mut each);
+                    }
+                });
+                if fed.is_err() {
+                    each(Seen::Failed);
+                }
+            }
+            Wire::Messages(messages) => {
+                let fed = messages.feed(chunk, |message| {
+                    if message.header(":message-type") == Some(Header::Text("event")) {
+                        read(message.payload, &mut each);
+                    } else {
+                        each(Seen::Failed);
+                    }
+                    true
+                });
+                if fed.is_err() {
+                    each(Seen::Failed);
+                }
+            }
+        }
+    }
+}
+
+fn read(data: &[u8], each: &mut impl FnMut(Seen<'_>)) {
+    let Some(event) = project(data, &EVENT) else { return };
+    let kind = event.get("type").and_then(Value::as_str).unwrap_or_default();
+    if matches!(kind, "error" | "response.failed") || some(event.get("error")).is_some() {
+        each(Seen::Failed);
+    }
+    let leaf = |outer: &str, name: &str| {
+        event.get(outer).and_then(|v| v.get(name)).and_then(Value::as_str).unwrap_or_default()
+    };
+    let delta = leaf("delta", "type");
+    let (block, item) = (leaf("content_block", "type"), leaf("item", "type"));
+    let begins = kind == "content_block_start" && block.ends_with("thinking")
+        || kind == "response.output_item.added" && item == "reasoning";
+    if begins {
+        each(Seen::Thinks);
+    }
+    let sealed = match kind {
+        "content_block_start" => leaf("content_block", "data"),
+        "content_block_delta" => leaf("delta", "signature"),
+        "response.output_item.done" if item == "reasoning" => leaf("item", "encrypted_content"),
+        _ => "",
+    };
+    let reasons = delta == "thinking_delta" || kind.contains("reasoning");
+    let mut output = false;
+    let mut say = |value: Option<&Value>| {
+        if let Some(value) = value {
+            walk(value, reasons, &mut |text, thought| {
+                output = true;
+                each(if thought { Seen::Thought(text) } else { Seen::Text(text) });
+            });
+        }
+    };
+    let list = |name: &str| event.get(name).and_then(Value::as_array).unwrap_or_default();
+    match event.get("delta") {
+        // Responses. Spoken output comes as base64 and isn't text.
+        Some(Value::String(_)) if kind.contains("audio.delta") => {}
+        delta => say(delta),
+    }
+    // The name of a tool. Its arguments follow as deltas.
+    let named = |name: &str| event.get(name).and_then(|v| v.get("name"));
+    if kind == "content_block_start" {
+        say(event.get("content_block"));
+    } else if kind == "response.output_item.added" {
+        say(named("item"));
+    }
+    say(event.get("start"));
+    for choice in list("choices") {
+        say(choice.get("delta"));
+        say(choice.get("text"));
+    }
+    for candidate in list("candidates") {
+        say(candidate.get("content"));
+    }
+    // A thought without its text is output too.
+    if output || matches!(delta, "thinking_delta" | "signature_delta") {
+        each(Seen::Output);
+    }
+    if !sealed.is_empty() {
+        each(Seen::Sealed(sealed.len() as u64));
+    }
+    usage(&event, kind, each);
+}
+
+/// Every string below `value` that the model wrote, and whether it is reasoning. Structured
+/// arguments count with their names.
+fn walk(value: &Value, thought: bool, each: &mut impl FnMut(&str, bool)) {
+    match value {
+        Value::String(text) if !text.is_empty() => each(text, thought),
+        Value::Array(items) => items.iter().for_each(|item| walk(item, thought, each)),
+        Value::Object(members) => {
+            for (name, value) in members {
+                let name = name.as_str();
+                if matches!(name, "args" | "arguments") && value.as_object().is_some() {
+                    structured(value, &mut |text| each(text, thought));
+                } else if !NOT_OUTPUT.contains(&name) {
+                    walk(value, thought || name.starts_with("reasoning"), each);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Arguments that come as JSON and not as its text. Nothing in there is a name of the format.
+fn structured(value: &Value, each: &mut impl FnMut(&str)) {
+    match value {
+        Value::String(text) => each(text),
+        Value::Number(number) => each(number.as_str()),
+        Value::Bool(_) | Value::Null => each("true"),
+        Value::Array(items) => items.iter().for_each(|item| structured(item, each)),
+        Value::Object(members) => {
+            for (name, value) in members {
+                each(name);
+                each("\":\"");
+                structured(value, each);
+            }
+        }
+    }
+}
+
+/// The provider's own counters, if this event has any.
+fn usage(event: &Value, kind: &str, each: &mut impl FnMut(Seen<'_>)) {
+    let start = kind == "message_start";
+    let inner = |name: &str| event.get(name).and_then(|v| v.get("usage"));
+    let found = [
+        event.get("usage"),
+        inner("message"),
+        inner("response"),
+        inner("delta"),
+        event.get("usageMetadata"),
+    ];
+    let Some(usage) = found.into_iter().flatten().find(|usage| usage.as_object().is_some()) else {
+        return;
+    };
+    // Cohere has the counters one level lower.
+    let usage = usage.get("tokens").filter(|v| v.as_object().is_some()).unwrap_or(usage);
+    let count = |name: &str| usage.get(name).and_then(Value::as_u64);
+    let sum = |first: &str, others: &[&str]| {
+        others.iter().filter_map(|name| count(name)).try_fold(count(first)?, u64::checked_add)
+    };
+    let input = sum("prompt_tokens", &[])
+        .or_else(|| {
+            sum("input_tokens", &["cache_read_input_tokens", "cache_creation_input_tokens"])
+        })
+        .or_else(|| sum("promptTokenCount", &["toolUsePromptTokenCount"]))
+        .or_else(|| sum("inputTokens", &["cacheReadInputTokens", "cacheWriteInputTokens"]));
+    let output = sum("completion_tokens", &[])
+        .or_else(|| sum("output_tokens", &[]))
+        .or_else(|| sum("outputTokens", &[]))
+        .or_else(|| match (count("candidatesTokenCount"), count("thoughtsTokenCount")) {
+            (None, None) => None,
+            (text, thoughts) => text.unwrap_or(0).checked_add(thoughts.unwrap_or(0)),
+        });
+    // A zero says that nothing was counted yet.
+    if let Some(input) = input.filter(|n| *n > 0) {
+        each(Seen::Input(input));
+    }
+    if let Some(output) = output.filter(|n| *n > 0) {
+        each(if start { Seen::Opening(output) } else { Seen::Total(output) });
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    fn seen(family: &'static str, op: Operation, stream: &str) -> (String, Vec<String>) {
+        let run = |size: usize| {
+            let (mut arrived, mut text, mut rest) =
+                (Arrived::new(op, Family(family)), String::new(), Vec::new());
+            for chunk in stream.as_bytes().chunks(size) {
+                arrived.feed(chunk, |seen| match seen {
+                    Seen::Text(more) | Seen::Thought(more) => text.push_str(more),
+                    other => rest.push(format!("{other:?}")),
+                });
+            }
+            (text, rest)
+        };
+        let whole = run(usize::MAX);
+        assert_eq!(run(1), whole, "the network must have no say");
+        whole
+    }
+
+    #[test]
+    fn messages_text_thinking_and_arguments() {
+        let (text, rest) = seen(
+            "anthropic",
+            Operation::Messages,
+            concat!(
+                "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":5,\"cache_read_input_tokens\":100,\"cache_creation_input_tokens\":20,\"output_tokens\":1}}}\n\n",
+                "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"\"}}\n\n",
+                "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"Hm\"}}\n\n",
+                "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"\"}}\n\n",
+                "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"zzzz\"}}\n\n",
+                "data: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu\",\"name\":\"Bash\",\"input\":{}}}\n\n",
+                "data: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"a\\\":1\"}}\n\n",
+                "data: {\"type\":\"ping\"}\n\n",
+                "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":44}}\n\n",
+            ),
+        );
+        assert_eq!(text, "HmBash{\"a\":1");
+        let output = "Output";
+        assert_eq!(
+            rest,
+            [
+                "Input(125)",
+                "Opening(1)",
+                "Thinks",
+                output,
+                output,
+                output,
+                "Sealed(4)",
+                output,
+                output,
+                "Total(44)"
+            ]
+        );
+    }
+
+    #[test]
+    fn chat_reasoning_tools_and_running_usage() {
+        let (text, rest) = seen(
+            "deepseek",
+            Operation::Chat,
+            concat!(
+                "data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"}}],\"usage\":null}\n\n",
+                "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"so\"}}]}\n\n",
+                "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":\"x\",\"reasoning_details\":[{\"text\":\"x\"}]}}]}\n\n",
+                "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"f\",\"arguments\":\"{}\"}}]}}],\"usage\":{\"prompt_tokens\":9,\"completion_tokens\":3}}\n\n",
+                "data: [DONE]\n\n",
+            ),
+        );
+        assert_eq!(text, "soxf{}");
+        assert_eq!(rest, ["Output", "Output", "Output", "Input(9)", "Total(3)"]);
+    }
+
+    #[test]
+    fn responses_gemini_and_cohere() {
+        let (text, rest) = seen(
+            "openai",
+            Operation::Responses,
+            concat!(
+                "data: {\"type\":\"response.created\",\"response\":{\"status\":\"in_progress\",\"usage\":null}}\n\n",
+                "data: {\"type\":\"response.output_item.added\",\"item\":{\"type\":\"function_call\",\"name\":\"shell\",\"arguments\":\"\"}}\n\n",
+                "data: {\"type\":\"response.function_call_arguments.delta\",\"delta\":\"{}\",\"obfuscation\":\"abc\"}\n\n",
+                "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Hi\",\"logprobs\":[]}\n\n",
+                "data: {\"type\":\"response.output_text.done\",\"text\":\"Hi\"}\n\n",
+                "data: {\"type\":\"response.failed\",\"response\":{\"usage\":{\"input_tokens\":7,\"output_tokens\":2}}}\n\n",
+            ),
+        );
+        assert_eq!(text, "shell{}Hi");
+        assert_eq!(rest, ["Output", "Output", "Output", "Failed", "Input(7)", "Total(2)"]);
+        let (text, rest) = seen(
+            "gemini",
+            Operation::Chat,
+            "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Hi\",\"thoughtSignature\":\"zz\"},{\"functionCall\":{\"name\":\"f\",\"args\":{\"id\":7}}}]}}],\"usageMetadata\":{\"promptTokenCount\":5,\"candidatesTokenCount\":2,\"thoughtsTokenCount\":30,\"totalTokenCount\":37}}\n\n",
+        );
+        assert_eq!(text, "Hifid\":\"7");
+        assert_eq!(rest, ["Output", "Input(5)", "Total(32)"]);
+        let (text, rest) = seen(
+            "cohere",
+            Operation::Chat,
+            "data: {\"type\":\"content-delta\",\"index\":0,\"delta\":{\"message\":{\"content\":{\"text\":\"Hi\"}}}}\n\ndata: {\"type\":\"message-end\",\"delta\":{\"finish_reason\":\"COMPLETE\",\"usage\":{\"tokens\":{\"input_tokens\":3,\"output_tokens\":4}}}}\n\n",
+        );
+        assert_eq!(text, "Hi");
+        assert_eq!(rest, ["Output", "Input(3)", "Total(4)"]);
+    }
+
+    #[test]
+    fn errors_and_nonsense() {
+        let (text, rest) = seen(
+            "anthropic",
+            Operation::Messages,
+            "data: {broken\n\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\"}}\n\n",
+        );
+        assert_eq!((text.as_str(), rest), ("", vec!["Failed".to_owned()]));
+    }
+}

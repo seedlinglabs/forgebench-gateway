@@ -332,6 +332,11 @@ impl UsageObserver {
         self.usage = Some(merged);
     }
 
+    /// The last event was seen, and the usage is final whatever happens to the connection.
+    pub fn proven(&self) -> bool {
+        self.terminal && self.usage_final && !self.stream_error
+    }
+
     /// Close the books. The proof is final only if the rules of the format were kept.
     pub fn end(mut self, ending: Ending) -> Observed {
         match ending {

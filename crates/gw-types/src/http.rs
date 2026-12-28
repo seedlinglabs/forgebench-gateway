@@ -66,8 +66,13 @@ pub trait ResponseWriter: Send {
     fn chunk<'a>(&'a mut self, data: &'a [u8]) -> BoxFuture<'a, Result<(), Gone>>;
     /// The proper end of a stream. Without it the connection is cut.
     fn end(&mut self) -> BoxFuture<'_, Result<(), Gone>>;
-    /// Resolves when the client disconnects.
+    /// Resolves when the client disconnects, or when the server gives up waiting because it stops.
     fn gone(&mut self) -> BoxFuture<'_, ()>;
+    /// Whether the server itself ends this connection. Then nobody can tell whether the client
+    /// left, so it doesn't count as leaving. A writer that wraps another one has to ask it.
+    fn cut(&self) -> bool {
+        false
+    }
 }
 
 /// The application behind the server.

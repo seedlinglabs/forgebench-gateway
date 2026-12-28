@@ -11,6 +11,7 @@ publish = false
 bytes = "1"
 gw-policy-rules = { path = "../gw-policy-rules" }
 gw-prov-units = { path = "../gw-prov-units" }
+gw-size = { path = "../gw-size" }
 gw-store-local = { path = "../gw-store-local" }
 gw-store-sqlite = { path = "../gw-store-sqlite" }
 gw-store-valkey-money = { path = "../gw-store-valkey-money" }

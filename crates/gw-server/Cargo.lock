@@ -326,6 +326,7 @@ dependencies = [
  "bytes",
  "gw-policy-rules",
  "gw-prov-units",
+ "gw-size",
  "gw-store-local",
  "gw-store-sqlite",
  "gw-store-valkey-money",

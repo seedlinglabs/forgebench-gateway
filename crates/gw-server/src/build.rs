@@ -8,7 +8,7 @@ use crate::memory::{Limits, Memory};
 use crate::owner::Ownership;
 use crate::translators::{Rules, registry};
 use crate::valkey;
-use gw_attempts::{Attempts, Budget, Log, OnSettled, Parts, Settings, Unsettled};
+use gw_attempts::{Attempts, Budget, Log, OnSettled, Parts, ReadOn, Settings, Unsettled};
 use gw_discovery::{Discovery, Metrics, MetricsAccess};
 use gw_http_client::{Client, Options, Proxies, Trust};
 use gw_http_server::Bridge;
@@ -219,6 +219,7 @@ pub fn build(config: Config, extras: Extras) -> Result<App, ConfigError> {
         clock: clock.clone(),
         retry_delay: gw_http_client::retry_delay,
         log: log.clone(),
+        read_on: ReadOn::default(),
         on_settled,
     };
     let ledger = budget.as_ref().map(|budget| budget.store.clone());

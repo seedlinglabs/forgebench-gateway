@@ -633,6 +633,31 @@ fn compare(all: &[Scenario], python: &[Result_], native: &[Result_]) {
             expected.before[0].0 = expected.rows[0].0;
             ruled += 1;
         }
+        // A client that is gone before the send. Python sends all the same.
+        if scenario.stream && scenario.gone_first {
+            assert_eq!((native.sends, native.rows.len()), (0, 1), "{}", scenario.name);
+            assert_eq!((expected.rows.len(), expected.rows[0].1), (1, None), "{}", scenario.name);
+            expected.rows = vec![(expected.rows[0].0, Some(0), None)];
+            (expected.before, expected.sends) = (expected.rows.clone(), 0);
+            ruled += 1;
+        }
+        // The owner's rule for a client that leaves a stream, which Python doesn't have: it pays
+        // for what arrived. The amounts are in `interrupted.rs`.
+        if scenario.stream
+            && scenario.last == "hang"
+            && native.sends > 0
+            && let ([python], [native]) = (&mut expected.rows[..], &native.rows[..])
+            && python.1.is_none()
+        {
+            let broken = scenario.chunks.concat().contains("error");
+            assert!(broken || native.1 > Some(0), "{}", scenario.name);
+            assert!(native.1 < Some(138), "{}: {native:?}", scenario.name);
+            if native.1.is_some() {
+                (python.1, python.2) = (native.1, None);
+                expected.before = vec![(native.0, native.1, None)];
+                ruled += 1;
+            }
+        }
         // Approved too: nothing was sent, so a reservation whose reply was lost holds nothing in
         // the end. Python leaves it. One that never arrived is made and ended by the release.
         if let Some(trouble @ ("reserve-down" | "reserve-lost")) = scenario.trouble {
@@ -689,11 +714,9 @@ fn compare(all: &[Scenario], python: &[Result_], native: &[Result_]) {
     // 2. After the usage report, a lost connection and a refused stream settle differently.
     assert_eq!(charged("chat/stream/cut@4"), None);
     assert_eq!(charged("chat/stream/bad-choices@4"), Some(138));
-    // 3. A client that leaves after verified usage is charged, and not before it.
+    // 3. A client that leaves after verified usage is charged for it.
     assert_eq!(charged("chat/stream/hang@4"), Some(138));
-    assert_eq!(charged("chat/stream/hang@3"), None);
     assert_eq!(charged("messages/stream/hang@5"), Some(87));
-    assert_eq!(charged("messages/stream/hang@4"), None);
 }
 
 fn runtime() -> tokio::runtime::Runtime {

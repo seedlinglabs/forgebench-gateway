@@ -20,6 +20,7 @@ The full reasons are in [PORT_MAP.md](../PORT_MAP.md), section 5. The owner stil
 | The connection to a provider fails before any byte is sent | The reserved money stays pending | Released, and the idempotency key is free again |
 | A request that a translated provider can't serve | Uses up one request of the minute limit | Refused first, uses up nothing |
 | A provider reports more than 2^64 tokens | Charged | Stays pending |
+| A client leaves a stream before its end | The reserved money stays pending | What had arrived is charged, the rest is released. See [budgets.md](budgets.md) |
 
 ## Requests that are refused now
 

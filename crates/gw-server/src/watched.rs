@@ -70,6 +70,10 @@ impl ResponseWriter for Watched<'_> {
     fn gone(&mut self) -> BoxFuture<'_, ()> {
         self.inner.gone()
     }
+
+    fn cut(&self) -> bool {
+        self.inner.cut()
+    }
 }
 
 impl Exchange for Watched<'_> {

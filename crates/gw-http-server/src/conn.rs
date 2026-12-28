@@ -672,6 +672,10 @@ impl ResponseWriter for Turn<'_> {
     fn gone(&mut self) -> BoxFuture<'_, ()> {
         Box::pin(self.wait_gone())
     }
+
+    fn cut(&self) -> bool {
+        *self.conn.phase.borrow() >= Phase::Cut
+    }
 }
 
 impl Exchange for Turn<'_> {

@@ -4,7 +4,7 @@
 pub mod ledger;
 
 use bytes::Bytes;
-use gw_attempts::{Attempts, Parts, Settings};
+use gw_attempts::{Attempts, Parts, ReadOn, Settings};
 use gw_policy_rules::{EmbeddingPrice, PriceBook, SpeechPrice, TextPrice, TextRates};
 use gw_types::*;
 use std::collections::{HashMap, VecDeque};
@@ -50,7 +50,7 @@ impl Hooks {
     pub fn leave(&self) {
         self.0.left.send_replace(true);
     }
-    fn has_left(&self) -> bool {
+    pub fn has_left(&self) -> bool {
         *self.0.left.borrow()
     }
     async fn left(&self) {
@@ -358,12 +358,14 @@ pub struct Writer {
     pub got: Arc<Mutex<Got>>,
     pub hooks: Hooks,
     pub patience: usize,
+    /// The server ends the connection, not the client.
+    pub cut: bool,
     /// Checked when the proper end arrives, for the order of settlement and answer.
     pub at_end: Option<Box<dyn Fn() + Send>>,
 }
 impl Writer {
     pub fn new(hooks: Hooks) -> Self {
-        Self { got: Arc::default(), hooks, patience: usize::MAX, at_end: None }
+        Self { got: Arc::default(), hooks, patience: usize::MAX, cut: false, at_end: None }
     }
     fn take(&mut self) -> Result<(), Gone> {
         self.patience = self.patience.checked_sub(1).ok_or(Gone)?;
@@ -428,6 +430,9 @@ impl ResponseWriter for Writer {
                 self.hooks.left().await;
             }
         })
+    }
+    fn cut(&self) -> bool {
+        self.cut
     }
 }
 
@@ -506,6 +511,7 @@ pub fn settings() -> Settings {
         clock: Arc::new(SystemClock::new()),
         retry_delay: gw_http_client::retry_delay,
         log: Arc::new(|_| {}),
+        read_on: ReadOn::default(),
         on_settled: None,
     }
 }

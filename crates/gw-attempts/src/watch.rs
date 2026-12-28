@@ -81,6 +81,11 @@ impl Watch {
         self.lock().outcome.is_some()
     }
 
+    /// The stream has said everything, and its usage may be charged.
+    pub fn proven(&self) -> bool {
+        self.lock().observer.as_ref().is_some_and(UsageObserver::proven)
+    }
+
     /// Close the books. A verdict of the translator stands. Without one, the usage seen so far
     /// decides, by the rules for this kind of ending.
     pub fn end(&self, ending: Ending) -> Outcome {
