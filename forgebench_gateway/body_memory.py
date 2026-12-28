@@ -1,11 +1,10 @@
 """Bound the memory that all request bodies in this process may take together.
 
 A body counts from before its first byte is read until its request has ended, because a
-stream keeps a copy until then. Nobody
-waits for room. A request that does not fit is refused at once, before it is read,
-reserved or charged, so two half-read bodies cannot block each other. Only a body made
-of very small values can still be refused once it is there, because its objects need
-more memory than its text.
+stream keeps a copy until then. Nobody waits for room. A request that does not fit is
+refused at once, before it is read, reserved or charged, so two half-read bodies cannot
+block each other. Only a body made of very small values can still be refused once it is
+there, because its objects need more memory than its text.
 """
 
 from __future__ import annotations
@@ -116,7 +115,8 @@ class BodyMemory:
         total = positive_integer(environ, "FORGEBENCH_GATEWAY_MAX_BODY_MEMORY")
         share = positive_integer(environ, "FORGEBENCH_GATEWAY_MAX_CLIENT_BODY_MEMORY")
         if total is None:
-            workers = int(os.environ.get("FORGEBENCH_GATEWAY_WORKERS", 1))  # Set by forgebench_gateway.workers.
+            # Set by forgebench_gateway.workers.
+            workers = positive_integer(os.environ, "FORGEBENCH_GATEWAY_WORKERS") or 1
             total = max(_available() // workers // 4, 2 * longest, share or 0)
         if share is None:
             share = min(max(total // 4, longest), total)

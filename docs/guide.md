@@ -1325,8 +1325,8 @@ total. With a shared gateway token there is one client, who can use all of it.
 
 **The limits hold for each worker, not for the host.** The default total is a
 quarter of the memory of the machine or container, divided by `--workers`. If
-you start workers another way, such as `uvicorn --workers`, set the total
-yourself. While the gateway waits for the provider it can hold three copies of
+you start workers another way, such as `uvicorn --workers`, set
+`FORGEBENCH_GATEWAY_WORKERS` to their number, or the total yourself. While the gateway waits for the provider it can hold three copies of
 a body: as received, parsed and as sent. So plan for three times the total in
 each worker. On small hosts, lower `FORGEBENCH_GATEWAY_MAX_BODY_BYTES` too,
 because the defaults always leave room for two of the longest bodies.
