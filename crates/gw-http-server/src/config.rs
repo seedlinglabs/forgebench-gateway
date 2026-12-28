@@ -15,6 +15,10 @@ pub struct Config {
     pub head_timeout: Duration,
     /// Between two pieces of a request body.
     pub body_timeout: Duration,
+    /// Bytes for which a body may take one more second than `body_timeout` in all. A client that
+    /// sends a byte now and then would otherwise hold its place, and its memory, for ever. Only
+    /// time that is spent waiting for the client counts. 0 turns this off.
+    pub body_rate: u32,
     /// How long a client may accept no byte of its response.
     pub write_timeout: Duration,
     /// Bytes in a request head. Beyond it: 431.
@@ -48,6 +52,7 @@ impl Default for Config {
             keep_alive: Duration::from_secs(75),
             head_timeout: Duration::from_secs(30),
             body_timeout: Duration::from_secs(30),
+            body_rate: 16 << 10,
             write_timeout: Duration::from_secs(300),
             max_head: 64 << 10,
             max_headers: 256,

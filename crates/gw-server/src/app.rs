@@ -299,6 +299,11 @@ impl Shared {
         route: &str,
         out: &mut dyn Exchange,
     ) -> Result<(), Stop> {
+        // Quotes, token counts and lists too: they use up minutes and slots, and a counter in memory
+        // belongs to one process.
+        if let Some(reason) = self.owner.whole() {
+            return Err(Stop::Python(reason));
+        }
         if let Some((path, op)) = operation(route) {
             if req.method != "POST" {
                 return self.wrong_method("POST", dialect(req, route));

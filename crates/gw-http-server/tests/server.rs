@@ -124,6 +124,37 @@ async fn timeouts() {
     assert!(t < 1.0 && c.buf.starts_with(b"HTTP/1.1 408"), "{t}");
     let got = s.all("POST / HTTP/1.1\r\nhost: t\r\ncontent-length: 9\r\n\r\nabc").await;
     assert!(got.starts_with("HTTP/1.1 408"), "{got}");
+    // Nor for a body, whose memory is taken before it comes, whether its length is known or not.
+    for (framing, byte) in
+        [("content-length: 999999", "a"), ("transfer-encoding: chunked", "1\r\na\r\n")]
+    {
+        let mut c = s.client().await;
+        c.send(format!("POST /p HTTP/1.1\r\nhost: t\r\n{framing}\r\n\r\n")).await;
+        let (t, ()) = seconds(async {
+            for _ in 0..200 {
+                c.send(byte).await;
+                if tokio::time::timeout(ms(20), c.more()).await.is_ok() {
+                    break;
+                }
+            }
+        })
+        .await;
+        assert!((0.25..1.0).contains(&t) && c.buf.starts_with(b"HTTP/1.1 408"), "{framing} {t}");
+    }
+    // A body that keeps the pace may take longer than one timeout.
+    let mut c = s.client().await;
+    c.send("POST /p HTTP/1.1\r\nhost: t\r\ncontent-length: 40000\r\n\r\n").await;
+    let (t, ()) = seconds(async {
+        for _ in 0..10 {
+            tokio::time::sleep(ms(60)).await;
+            c.send("a".repeat(4000)).await;
+        }
+        while !c.buf.starts_with(b"HTTP/1.1 200") {
+            c.more().await;
+        }
+    })
+    .await;
+    assert!(t > 0.55, "{t}");
     // The idle time starts anew after each response.
     let mut c = s.client().await;
     for _ in 0..4 {

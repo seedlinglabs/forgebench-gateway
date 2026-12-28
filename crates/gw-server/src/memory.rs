@@ -30,15 +30,15 @@ pub struct Limits {
 
 impl Limits {
     /// `total` and `share` as the operator set them. By default a quarter of the memory that this
-    /// process may use, and a quarter of that for each customer, but always enough for two of
-    /// the longest bodies.
+    /// process may use, but enough for two of the longest bodies, and a quarter of that for each
+    /// customer, but enough for one. So by default nobody can take all of it alone.
     ///
     /// # Errors
     /// A limit that would refuse a body which `max_body` allows, even with nobody else there.
     pub fn new(total: Option<u64>, share: Option<u64>, max_body: u64) -> Result<Self, String> {
         let two = max_body.saturating_mul(2);
         let total = total.unwrap_or_else(|| (available() / 4).max(two).max(share.unwrap_or(0)));
-        let share = share.unwrap_or_else(|| (total / 4).max(two).min(total));
+        let share = share.unwrap_or_else(|| (total / 4).max(max_body).min(total));
         if share < max_body || total < share {
             return Err("The memory for request bodies must hold the longest body, and the total \
                         at least one client's share"
@@ -244,10 +244,29 @@ mod tests {
     }
 
     #[test]
+    fn by_default_one_customer_leaves_room_for_the_others() {
+        // Whatever this machine has. The smallest total is that of a machine with 512 MiB.
+        for total in [None, Some(128 * MIB)] {
+            let memory = Memory::new(Limits::new(total, None, 64 * MIB).unwrap());
+            let mut held = Vec::new();
+            for length in [64 * MIB, 32 * MIB, MIB, 1 << 16] {
+                for _ in 0..5000 {
+                    let room = memory.open(Some("a"));
+                    if room.hold(length, 0).is_err() {
+                        break;
+                    }
+                    held.push(room);
+                }
+            }
+            assert_eq!(status(memory.open(Some("b")).hold(1000, 0)), 200);
+        }
+    }
+
+    #[test]
     fn limits_always_let_one_longest_body_in() {
         let body = 64 * MIB;
         let limits = Limits::new(None, None, body).unwrap();
-        assert!(limits.share >= 2 * body && limits.total >= limits.share);
+        assert!(limits.share >= body && limits.total >= 2 * limits.share);
         let one = Limits::new(Some(body), None, body).unwrap();
         assert_eq!(one, Limits { total: body, share: body });
         assert!(Limits::new(None, Some(1 << 50), body).is_ok_and(|l| l.total == 1 << 50));

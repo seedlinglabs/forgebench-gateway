@@ -240,6 +240,8 @@ impl Conn {
             out: Out::Idle,
             torn: false,
             left: false,
+            waited: Duration::ZERO,
+            arrived: 0,
             conn: self,
         };
         if let Some(local) = local {
@@ -279,6 +281,8 @@ impl Conn {
             out: Out::Idle,
             torn: false,
             left: false,
+            waited: Duration::ZERO,
+            arrived: 0,
             conn: self,
         };
         turn.local(routes::refusal(status, message, false)).await;
@@ -349,6 +353,9 @@ struct Turn<'c> {
     /// A write began and didn't finish, so nothing sensible can follow.
     torn: bool,
     left: bool,
+    /// How long the body has kept us waiting, and how much of it came.
+    waited: Duration,
+    arrived: u64,
 }
 
 impl Turn<'_> {
@@ -485,15 +492,26 @@ impl Turn<'_> {
         if std::mem::take(&mut self.expects) && self.conn.buf.is_empty() {
             self.send(&[b"HTTP/1.1 100 Continue\r\n\r\n"]).await.map_err(|Gone| BodyError::Gone)?;
         }
-        let limit = self.conn.core.config.body_timeout;
+        let config = &self.conn.core.config;
+        let mut limit = config.body_timeout;
+        if config.body_rate > 0 {
+            let earned = self.arrived as f64 / f64::from(config.body_rate);
+            let all = limit.saturating_add(Duration::from_secs_f64(earned));
+            limit = limit.min(all.saturating_sub(self.waited));
+        }
+        let began = Instant::now();
         let Conn { io, buf, phase, .. } = &mut *self.conn;
         let filled = tokio::select! {
             biased;
             n = timeout(limit, io.fill(buf, want)) => n,
             () = reached(phase, Phase::Cut) => Ok(0),
         };
+        self.waited += began.elapsed();
         let error = match filled {
-            Ok(1..) => return Ok(()),
+            Ok(n @ 1..) => {
+                self.arrived += n as u64;
+                return Ok(());
+            }
             Ok(0) => {
                 self.left = true;
                 BodyError::Gone
