@@ -5,7 +5,7 @@
 //! Python gateway, if one is attached.
 //!
 //! The order of checks is a contract: it decides which of two errors a client sees and what is
-//! charged. It is written down once, in [`App`]'s pipeline, and `tests/order.rs` compares it with
+//! charged. It is written down once, in [`App`]'s pipeline, and `tests/py/order.py` compares it with
 //! Python.
 
 #![forbid(unsafe_code)]
@@ -26,9 +26,6 @@ mod feed;
 #[cfg(feature = "lab")]
 pub mod lab;
 mod managed;
-// The file that gw-http-client tests.
-#[allow(dead_code)]
-#[path = "../../gw-http-client/adapters/managed_http.rs"]
 mod managed_http;
 mod memory;
 pub mod owner;

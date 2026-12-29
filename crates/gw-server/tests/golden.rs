@@ -1,7 +1,7 @@
 //! Recorded cases through the whole gateway: real configuration, real HTTP server and client over
 //! sockets, a scripted provider, and a SQLite ledger whose rows are compared with Python's.
 //!
-//! `P14_ONLY` picks cases, `P14_SHARD=2/8` a part of them, `P14_SPLITS` the random splits.
+//! `CASES` picks cases, `SHARD=2/8` a part of them, `SPLITS` the random splits.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use gw_golden::case::{Accounting, End, header};
@@ -504,7 +504,7 @@ fn only_wording(difference: &gw_golden::Difference) -> bool {
 /// the bad one, it drops them, and the client gets a 502. The gateway always hands them over, as
 /// Python does when each event has a read of its own. The hold stays pending either way.
 ///
-/// This is wt-rc5's own answer to the same bytes, one event for each read. It also gave it for
+/// This is Python's own answer to the same bytes, one event for each read. It also gave it for
 /// single bytes and for at least 19 of 20 random cuts. The others lost the last good events, or all
 /// of them. It takes the place of the recording, and has to be met at every cut.
 struct Arrival {
@@ -668,7 +668,7 @@ fn invented_ids(all: &[gw_golden::replay::Finding]) -> bool {
     })
 }
 
-/// Why a whole case may differ although no ruling lists it. Every condition is on the recording and
+/// Why a whole case may differ although no exception lists it. Every condition is on the recording and
 /// on all of its differences at once, so one more difference makes the case a failure again.
 /// Each names the exact cases or the exact values.
 /// Where strict holds differ from Python on purpose, and nowhere else. Each entry names its cases.
@@ -688,7 +688,7 @@ fn explained_strict(case: &Case, all: &[gw_golden::replay::Finding]) -> Option<&
         return Some("strict: an option that nobody knows is refused, not passed on unpriced");
     }
     if name == "unknown" && every(&|d| d.part == "attempts.count" && d.actual == "0") {
-        return Some("strict: refused before admission, as in the ruling of that name");
+        return Some("strict: refused before admission, as in the exception of that name");
     }
     None
 }
@@ -831,12 +831,12 @@ fn strict_holds_are_what_python_holds() {
 fn replay_all(corpus: &str) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../gw-golden");
     let env = |name: &str| std::env::var(name).ok();
-    let only = env("P14_ONLY").unwrap_or_else(|| "*".into());
+    let only = env("CASES").unwrap_or_else(|| "*".into());
     let mut cases = Vec::new();
     for pattern in only.split(',') {
         cases.extend(load_all(&root.join(corpus), pattern).unwrap());
     }
-    if let Some((i, n)) = env("P14_SHARD").as_deref().and_then(|s| s.split_once('/')) {
+    if let Some((i, n)) = env("SHARD").as_deref().and_then(|s| s.split_once('/')) {
         let (i, n): (usize, usize) = (i.parse().unwrap(), n.parse().unwrap());
         cases =
             cases.into_iter().enumerate().filter(|(k, _)| k % n == i % n).map(|c| c.1).collect();
@@ -852,7 +852,7 @@ fn replay_all(corpus: &str) {
     let replaced = cases.iter_mut().filter_map(|c| one_event_each(c).then_some(())).count();
     println!("compared with Python's answer to one event at a time: {replaced}");
     let rulings = Rulings::load(&root.join("rulings.toml")).unwrap();
-    let splits = env("P14_SPLITS").map_or(1, |n| n.parse().unwrap());
+    let splits = env("SPLITS").map_or(1, |n| n.parse().unwrap());
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
     let now = i64::try_from(now.as_secs()).unwrap();
     let options = |case: &Case| Options {
@@ -913,7 +913,7 @@ fn replay_all(corpus: &str) {
     for (why, count) in reasons.into_inner().unwrap() {
         println!("explained: {count} {why}");
     }
-    let examples = env("P14_EXAMPLES").map_or(4, |n| n.parse().unwrap());
+    let examples = env("EXAMPLES").map_or(4, |n| n.parse().unwrap());
     println!("{}", report.text(examples));
     let mut pairs: BTreeMap<String, usize> = BTreeMap::new();
     for case in &cases {

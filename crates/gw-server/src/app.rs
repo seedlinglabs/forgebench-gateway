@@ -1,6 +1,6 @@
 //! The request pipeline. **Its order is a contract**: it decides which of two errors a client sees
-//! and what is charged. The numbers are those of INTERFACES.md section 11. Steps 16 to 24 belong to
-//! [`gw_attempts`].
+//! and what is charged. Its steps have numbers. The last ones, from
+//! admission to the answer, belong to [`gw_attempts`].
 
 use crate::auth::{Accept, Keys, granted};
 use crate::caches::{Caches, Free};

@@ -1,5 +1,4 @@
-//! Web searches that the provider runs and charges for: who may use them and how many may run
-//! (Python: `providers/web_search.py`).
+//! Web searches that the provider runs and charges for: who may use them and how many may run.
 
 use crate::checks::rebuilt;
 use gw_types::{Family, GatewayError, JsonText, Operation, PyStyle, Searches, Value, py_dumps};

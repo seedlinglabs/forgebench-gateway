@@ -1,6 +1,6 @@
 """For every pair of faults in one request, the same error wins as in Python. And revocation counts at once.
 
-    BINARY=... python order.py [-v]      needs valkey-server
+    BINARY=... python3 order.py [-v]      needs valkey-server, the Python gateway on PYTHONPATH and a gateway with the feature `lab`
 
 The native gateway runs alone, so nothing can come from Python by way of the bridge. Both get the same configuration
 and the same bytes. Status, body and the headers that clients act on must be equal.
@@ -8,10 +8,8 @@ and the same bytes. Status, body and the headers that clients act on must be equ
 import asyncio, collections, copy, hashlib, itertools, json, os, subprocess, sys, tempfile, time
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent; P = HERE.parents[4]
-os.environ.setdefault("GATEWAY_SRC", str(P / "wt-rc5")); os.environ.setdefault("BENCH_DECODER", "stdlib")
-sys.path[:0] = [os.environ["GATEWAY_SRC"], str(P / "blood/conform"), str(P / "blood/hybrid/tests")]
-import lab, hybrid_gate
+HERE = Path(__file__).resolve().parent; sys.path[:0] = [str(HERE), str(HERE.parents[3] / "tests/conform")]
+import lab, python_side
 
 ROOT = Path(tempfile.mkdtemp()); MOCK, STORE = lab.Mock(), lab.Store(ROOT)
 MODELS = {"chat": "openai/gpt-4o-mini", "claude": "anthropic/" + lab.CLAUDE, "bridged": "openai/gpt-4o-mini", "tools": "openai/gpt-4o-mini", "hidden": "openai/gpt-4o",
@@ -33,20 +31,17 @@ def config(name, port):
 
 
 async def provision(ns):
-    import policy
-    policy.NAMESPACE = ns; os.environ["FORGEBENCH_GATEWAY_BUDGET_URL"] = f"redis://127.0.0.1:{STORE.real}/0"; await policy.initialize(); os.environ.pop("FORGEBENCH_GATEWAY_BUDGET_URL")
+    await lab.provision(STORE.real, ns)
 
 
 def start(name):
-    port = lab.free_port(); c = config(name, port); root = ROOT / name; root.mkdir(mode=0o700); asyncio.run(provision(c["namespace"])); env = hybrid_gate.configure(c, root); env.pop("FORGEBENCH_GATEWAY_BUDGET_URL")
+    port = lab.free_port(); c = config(name, port); root = ROOT / name; root.mkdir(mode=0o700); asyncio.run(provision(c["namespace"])); env = python_side.configure(c, root); env.pop("FORGEBENCH_GATEWAY_BUDGET_URL")
     log = open(ROOT / f"{name}.log", "wb")
     if name == "native":
-        own = {k: v for k, v in env.items() if k.startswith("FORGEBENCH_GATEWAY_") or k.endswith("_API_KEY")}
-        (root / "c.json").write_text(json.dumps({**{k: v for k, v in c.items() if k not in ("policy", "env")}, "env": own})); p = subprocess.Popen([os.environ["BINARY"], str(root / "c.json")], stdout=log, stderr=log)
+        p = subprocess.Popen([os.environ["BINARY"], str(python_side.native(c, env, root / "c.json"))], stdout=log, stderr=log)
     else:
-        # Python alone, on TCP.
-        code = "import sys; sys.path.insert(0, %r); import forgebench_gateway; print('gateway', forgebench_gateway.__file__, flush=True); import backend, forgebench_gateway.workers as w; sys.exit(w.serve(w.Options(app='backend:gateway', workers=1, host='127.0.0.1', port=%d, keep_alive=75, proxy_headers=False, log_level='warning')))" % (str(HERE / "half"), port)
-        p = subprocess.Popen([sys.executable, "-c", code], env={**os.environ, **env, "PYTHONPATH": f"{HERE / 'half'}:{env['PYTHONPATH']}"}, stdout=log, stderr=log, cwd=ROOT)  # Not /app: an older gateway is there.
+        code = f"import forgebench_gateway, sys, forgebench_gateway.workers as w; print('gateway', forgebench_gateway.__file__, flush=True); sys.exit(w.serve(w.Options(app='python_side:gateway', workers=1, host='127.0.0.1', port={port}, keep_alive=75, proxy_headers=False, log_level='warning')))"
+        p = subprocess.Popen([sys.executable, "-c", code], env={**os.environ, **env, "PYTHONPATH": f"{HERE}:{os.environ['PYTHONPATH']}"}, stdout=log, stderr=log, cwd=ROOT)
     for _ in range(400):
         try:
             x = lab.Client(port, 2); x.send(lab.head("/health/readiness", method="GET")); ok = x.read(2).status == 200; x.close()
@@ -104,10 +99,10 @@ def send(port, r, n):
 def expected(route, a, b):
     """Differences with a cause outside the order of checks. Anything else fails."""
     text = json.dumps(b[1])
-    if a[0] == 400 and b[0] == 503 and "Embeddings pricing unavailable" in text: return "ruling: refused before admission"
-    # Python's provider addresses can't all be moved to the lab. It got as far as sending, and so did native.
-    if route in ("responses", "compact") and "ConnectError: Provider connection failed" in text and a[0] in (200, 502): return "lab: Python can't reach the provider"
-    if route == "google" and a[:2] == b[:2] and a[0] == 502: return "lab: Python can't reach the provider"
+    if a[0] == 400 and b[0] == 503 and "Embeddings pricing unavailable" in text: return "on purpose: refused before admission"
+    # Python's provider addresses can't all be moved to the test. It got as far as sending, and so did native.
+    if route in ("responses", "compact") and "ConnectError: Provider connection failed" in text and a[0] in (200, 502): return "test: Python can't reach the provider"
+    if route == "google" and a[:2] == b[:2] and a[0] == 502: return "test: Python can't reach the provider"
     return None
 
 

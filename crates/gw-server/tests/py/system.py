@@ -11,7 +11,7 @@ RULES names what the build under test has to do. The default is all of them, and
   left     A client that leaves a stream pays for the input and for what had arrived, and gets the rest back.
   strict   A hold is at least the bytes of the body plus the whole output limit.
   codes    A full budget is 429 budget_busy with retry-after while calls run, and insufficient_quota with x-should-retry: false when it is spent.
-Real Python is wt-rc5. The provider's names lead to this container, and there is no network.
+The provider's names lead to this container, and there is no network.
 """
 import asyncio, collections, contextlib, hashlib, json, os, random, re, signal, socket, sqlite3, ssl, subprocess, sys, tempfile, time
 from datetime import datetime, timezone
@@ -19,8 +19,8 @@ from pathlib import Path
 
 import aiohttp, certifi
 
-HERE = Path(__file__).resolve().parent; RC5 = str(HERE.parents[4] / "wt-rc5"); sys.path.insert(0, RC5)
-BINARY = os.environ.get("BINARY", "/target/gw-system"); TOP = Path(tempfile.mkdtemp(dir=os.environ.get("SYSTEM_DIR", "/dev/shm"))); TOP.chmod(0o700)
+HERE = Path(__file__).resolve().parent; PYTHON = os.environ["PYTHONPATH"]
+BINARY = os.environ["BINARY"]; TOP = Path(tempfile.mkdtemp(dir=os.environ.get("SYSTEM_DIR", "/dev/shm"))); TOP.chmod(0o700)
 CHAT, MSGS, CLAUDE, UNIT = "/v1/chat/completions", "/v1/messages", "claude-lab-1", 4096
 PATHS = {"chat": CHAT, "stream": CHAT, "messages": MSGS, "mstream": MSGS}
 CERT = {k: str(TOP / v) for k, v in dict(ca="ca.pem", cert="leaf.pem", key="leaf.key").items()}
@@ -99,7 +99,7 @@ async def provider(churn):
 # ------------------------------------------------------------------------------------------------ processes
 class Process:
     def __init__(self, name, command, env=None, ready=None):
-        self.name, self.command, self.env, self.ready, self.p, self.stops = name, command, {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "LANG", "LD_LIBRARY_PATH")} | {"SSL_CERT_FILE": CERT["ca"], "PYTHONPATH": RC5, "PYTHONDONTWRITEBYTECODE": "1", **(env or {})}, ready, None, []
+        self.name, self.command, self.env, self.ready, self.p, self.stops = name, command, {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "LANG", "LD_LIBRARY_PATH")} | {"SSL_CERT_FILE": CERT["ca"], "PYTHONPATH": PYTHON, "PYTHONDONTWRITEBYTECODE": "1", **(env or {})}, ready, None, []
         self.log = TOP / f"{name}.log"
     async def start(self, wait=30):
         self.p = subprocess.Popen(self.command, env=self.env, cwd="/tmp", stdout=open(self.log, "ab"), stderr=subprocess.STDOUT, start_new_session=True); end = time.time() + wait

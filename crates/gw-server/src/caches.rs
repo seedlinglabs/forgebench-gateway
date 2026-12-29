@@ -10,7 +10,7 @@ use gw_types::{
 use std::sync::Arc;
 use tokio::time::Instant;
 
-/// The name of the reply check that every reply passes here. Python can choose others (ruling D8).
+/// The name of the reply check that every reply passes here. Python can choose others.
 const CONTRACT: &str = "enforce";
 
 /// The caches that the policy asks for. In memory, and only of this process.

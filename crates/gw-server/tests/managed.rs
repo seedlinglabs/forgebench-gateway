@@ -5,8 +5,9 @@
 //! After every cut the database must agree with what the provider can have seen: money and
 //! claims return only if no byte of that request was accepted.
 
+#[path = "../../gw-http-client/tests/common/mod.rs"]
 mod common;
-#[path = "../adapters/managed_http.rs"]
+#[path = "../src/managed_http.rs"]
 mod managed_http;
 
 use bytes::Bytes;

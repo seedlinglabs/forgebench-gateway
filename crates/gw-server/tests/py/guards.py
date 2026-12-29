@@ -1,6 +1,6 @@
-"""Second-reader checks of gw-server against the real binary, with objects.py's fake provider and worlds.
+"""Guards of money and access, checked on the real binary, with objects.py's fake provider and worlds.
 
-    ../../review.sh [CHECK...]      builds this tree, then runs the checks without a network. Exit 1 if one fails.
+    ../../system.sh guards      or `broken`. Exit 1 if a check fails.
 """
 import collections, json, os, random, shutil, signal, socket, sqlite3, subprocess, sys, threading, time
 from contextlib import closing
