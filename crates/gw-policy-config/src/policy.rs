@@ -2,10 +2,11 @@
 //! mistakes in one file give the same message as in Python.
 
 use crate::config::{
-    BatchKind, BudgetConfig, BudgetLocation, CacheBounds, CacheConfig, Caps, KeySource,
-    MinuteLocation, ReplayConfig, SearchBan, SlotLocation, TextPrice,
+    BatchKind, BudgetConfig, BudgetLocation, CacheBounds, CacheConfig, CachePrices, Caps,
+    KeySource, MinuteLocation, ReplayConfig, SearchBan, SlotLocation, TextPrice,
 };
 use crate::json::{self, Int, Json, Text};
+use crate::published::{Own, TokenPrices};
 use crate::url::{self, ValkeyConfig};
 use crate::whole::{is_nonnegative, is_positive, to_u64, to_units};
 use crate::{Env, files, refuse, routes, text};
@@ -450,6 +451,59 @@ fn prices(data: &Data, units_per_usd: Option<u64>) -> Result<Prices, ConfigError
     Ok(out)
 }
 
+/// The policy's own prices for cached input and long prompts. A price that can't be right is
+/// refused, because it would make every balance wrong without a sign.
+fn own_prices<'a>(
+    given: &dyn Fn(&str) -> Option<&'a Json>,
+    input: Units,
+    output: Units,
+) -> Result<Own, ConfigError> {
+    let price = |name: &str| match given(name) {
+        None => Ok(None),
+        Some(value) if is_nonnegative(value) => Ok(Some(to_units(value, name)?.0)),
+        Some(_) => refuse(format!("Expected a nonnegative integer for {name}")),
+    };
+    let read = price("cache_read_per_token")?;
+    let write_short = price("cache_write_short_per_token")?;
+    let write_long = price("cache_write_long_per_token")?;
+    if read.is_some_and(|read| read > input.0) {
+        return refuse(
+            "cache_read_per_token is above input_per_token. A cached token never costs more",
+        );
+    }
+    if [write_short, write_long].iter().flatten().any(|write| *write < input.0) {
+        return refuse(
+            "A cache write is below input_per_token. A written token never costs less. If the unit is \
+             too coarse for a price, leave the field out or use more units per dollar",
+        );
+    }
+    if write_short.zip(write_long).is_some_and(|(short, long)| long < short) {
+        return refuse("cache_write_long_per_token is below cache_write_short_per_token");
+    }
+    let above = match given("long_prompt_tokens") {
+        None => None,
+        Some(value) if is_positive(value) => Some(to_u64(value, "long_prompt_tokens")?),
+        Some(_) => return refuse("Expected a positive integer for long_prompt_tokens"),
+    };
+    let long = (price("long_prompt_input_per_token")?, price("long_prompt_output_per_token")?);
+    let long_prompt = match (above, long) {
+        (None, (None, None)) => None,
+        (Some(above), (Some(more), Some(output_more))) => {
+            if more < input.0 || output_more < output.0 {
+                return refuse("Prices for long prompts are below the normal ones");
+            }
+            Some((above, more, output_more))
+        }
+        _ => {
+            return refuse(
+                "Set long_prompt_tokens, long_prompt_input_per_token and \
+                 long_prompt_output_per_token together",
+            );
+        }
+    };
+    Ok(Own { read, write_short, write_long, long_prompt })
+}
+
 fn text_price(
     (provider, model): &(String, String),
     rate: &Json,
@@ -468,6 +522,12 @@ fn text_price(
             "limit_output_tokens",
             "web_search_per_call",
             "max_web_searches",
+            "cache_read_per_token",
+            "cache_write_short_per_token",
+            "cache_write_long_per_token",
+            "long_prompt_tokens",
+            "long_prompt_input_per_token",
+            "long_prompt_output_per_token",
         ],
     );
     let (Some(input), Some(output), true) =
@@ -475,7 +535,8 @@ fn text_price(
     else {
         return refuse(
             "Expected input_per_token, output_per_token and optional reserve_max_output, \
-             max_output_tokens, limit_output_tokens, web_search_per_call or max_web_searches",
+             max_output_tokens, limit_output_tokens, prices for cached input and long prompts, \
+             web_search_per_call or max_web_searches",
         );
     };
     if !is_nonnegative(input) || !is_nonnegative(output) {
@@ -511,9 +572,28 @@ fn text_price(
     let max_output_tokens = tokens("max_output_tokens").map_err(ConfigError)?;
     let limit_output_tokens = tokens("limit_output_tokens").map_err(ConfigError)?;
     let window = published.map_or(LARGEST_WINDOW, |(_, window)| window);
+    let (input, output) = (to_units(input, field)?, to_units(output, field)?);
+    let own = own_prices(&given, input, output)?;
+    let ratios = crate::published::ratios(provider, model);
+    let named = [own.read, own.write_short, own.write_long].iter().filter(|p| p.is_some()).count();
+    let cache_prices = match (named, ratios) {
+        (3, _) => CachePrices::Policy,
+        (0, None) => CachePrices::Full,
+        (0, Some(_)) => CachePrices::Published,
+        _ => CachePrices::Both,
+    };
+    // A price so large that its fractions don't fit is above every budget. The full price will do.
+    let (tokens, long_prompt) = crate::published::token_prices((input.0, output.0), ratios, own)
+        .unwrap_or((TokenPrices::flat(input.0, output.0), None));
+    let writes_cost_more = tokens.write_short > tokens.input || tokens.write_long > tokens.input;
     Ok(TextPrice {
-        input: to_units(input, field)?,
-        output: to_units(output, field)?,
+        input,
+        output,
+        tokens,
+        long_prompt,
+        // Anthropic writes only what a request marks.
+        writes_unasked: writes_cost_more && provider != "anthropic",
+        cache_prices,
         reserve_max_output,
         max_output_tokens: max_output_tokens.or(published.map(|(reply, _)| reply)),
         context_window: if provider == "anthropic" { window.max(LONG_CONTEXT) } else { window },

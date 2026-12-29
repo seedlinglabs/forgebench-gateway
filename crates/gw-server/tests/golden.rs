@@ -325,6 +325,12 @@ async fn run(case: &Case, replies: &[Reply], state: &Path) -> Result<Observed, S
         env.remove("FORGEBENCH_GATEWAY_TOKEN");
     }
     let mut config = gw_policy_config::load(&|name| env.get(name).cloned()).map_err(|e| e.0)?;
+    // Python charges every input token at the full price.
+    // The rules' own tests have the real ones.
+    for price in config.budget.iter_mut().flat_map(|budget| budget.text_prices.values_mut()) {
+        price.tokens = gw_policy_config::TokenPrices::flat(price.input.0, price.output.0);
+        (price.long_prompt, price.writes_unasked) = (None, false);
+    }
     let named =
         case.policy.as_ref().is_some_and(|p| policy_text(p, "").contains("reserve_max_output"));
     if !named

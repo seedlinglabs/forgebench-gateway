@@ -166,7 +166,9 @@ fn same_refusal(ours: &str, python: &str) -> bool {
     // Python goes through an unordered set here, so its choice between two fields is random.
     let teams = "Missing team entry in ";
     // Only this gateway can lower a request's output limit.
-    ours.replace(" limit_output_tokens,", "") == python
+    // The same for its prices of cached input and long prompts.
+    let ours_only = [" limit_output_tokens,", " prices for cached input and long prompts,"];
+    ours_only.iter().fold(ours.to_owned(), |text, part| text.replace(part, "")) == python
         || declared(ours)
         || from_a_store(python)
         || (ours.starts_with(teams) && python.starts_with(teams))

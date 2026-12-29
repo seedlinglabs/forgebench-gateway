@@ -1,7 +1,7 @@
 //! Prices of web searches: what is held, what is charged, and what a broken stream can have cost.
 #![allow(clippy::unwrap_used, clippy::panic)]
 
-use gw_policy_rules::{FOUND_TOKENS, PriceBook, SearchPrice, TextPrice, TextRates};
+use gw_policy_rules::{ExactRates, FOUND_TOKENS, PriceBook, SearchPrice, TextPrice, TextRates};
 use gw_types::{
     Call, Charge, Extent, Family, Operation, Outcome, Price, PromptBound, Proof, Searched,
     Searches, State, Surcharge, TokenUsage, Units,
@@ -15,17 +15,13 @@ const WINDOW: u64 = 200_000;
 fn book(block: u64, priced: bool) -> PriceBook {
     let key = ("openai".to_owned(), "m".to_owned());
     let rates = TextRates {
-        input_per_token: IN,
-        output_per_token: OUT,
-        reserve_max_output: false,
-        longest: None,
         window: WINDOW,
+        ..TextRates::flat(IN, OUT)
     };
     let mut book = PriceBook::default();
     book.text.insert(key.clone(), TextPrice::Flat(rates));
     let search = SearchPrice {
         per_search: SEARCH,
-        input_per_token: IN,
         block,
         window: WINDOW,
         most_found: None,
@@ -209,4 +205,92 @@ fn a_strict_budget_believes_one_window_for_each_search() {
         Charge::Pending
     );
     assert!(book.estimate(&call).unwrap() >= Units(u128::from(FOUND_TOKENS) * IN));
+}
+
+#[test]
+fn found_text_can_make_a_prompt_long_and_be_written_to_the_cache() {
+    let (mut book, mut call) = (book(0, true), call(Searches::AtMost(2)));
+    let key = ("openai".to_owned(), "m".to_owned());
+    let TextPrice::Flat(rates) = book.text.get_mut(&key).unwrap() else {
+        panic!("flat")
+    };
+    // Writes cost 5/4, a long prompt twice as much, and the provider writes unasked.
+    let priced = |times: u128| ExactRates {
+        scale: 4,
+        input: 4 * IN * times,
+        read: IN * times,
+        write_short: 5 * IN * times,
+        write_long: 5 * IN * times,
+        output: 4 * OUT * times,
+    };
+    let limit = FOUND_TOKENS / 2;
+    (rates.tokens, rates.long_prompt) = (priced(1), Some((limit, priced(2))));
+    (
+        rates.reserve_max_output,
+        rates.longest,
+        rates.writes_unasked,
+    ) = (true, Some(50), true);
+    let held = book.estimate(&call).unwrap().0;
+    let input = u128::from(100 + FOUND_TOKENS);
+    assert_eq!(
+        held,
+        (input * 5 * IN * 2).div_ceil(4) + 50 * OUT * 2 + 2 * SEARCH
+    );
+    // Whatever the provider reports up to the limit of found text, the hold covers it.
+    for prompt in [100, limit, limit + 1, 100 + FOUND_TOKENS] {
+        for (read, written) in [(0, 0), (0, prompt), (prompt, 0), (prompt / 2, prompt / 3)] {
+            let mut outcome = used(prompt, Some(2));
+            let Proof::Final(usage) = &mut outcome.proof else {
+                panic!("final")
+            };
+            (usage.cache_read, usage.cache_write) = (Some(read), Some(written));
+            let Charge::Exact(charge) = book.charge(&call, &outcome) else {
+                panic!("pending")
+            };
+            assert!(
+                charge.0 <= held,
+                "{prompt} {read} {written}: {charge} > {held}"
+            );
+        }
+    }
+    // Without a search the same prompt is a short one.
+    call.bound = PromptBound {
+        extent: Some(extent(None)),
+        ..PromptBound::default()
+    };
+    assert_eq!(
+        book.estimate(&call).unwrap().0,
+        (100 * 5 * IN).div_ceil(4) + 50 * OUT
+    );
+}
+
+#[test]
+fn a_missing_block_can_make_the_whole_prompt_long() {
+    let (mut book, mut call) = (book(8000, true), call(Searches::AtMost(4)));
+    let key = ("openai".to_owned(), "m".to_owned());
+    let TextPrice::Flat(rates) = book.text.get_mut(&key).unwrap() else {
+        panic!("flat")
+    };
+    let long = ExactRates::flat(2 * IN, 2 * OUT);
+    (rates.long_prompt, rates.reserve_max_output) = (Some((35_000, long)), true);
+    rates.longest = Some(50);
+    let fees = 4 * SEARCH;
+    for (prompt, times) in [(3000, 1), (3001, 2)] {
+        // 32,000 tokens of blocks that the report leaves out, but the provider bills.
+        let bill = u128::from(prompt + 32_000) * IN * times + 50 * OUT * times + fees;
+        let charge = book.charge(&call, &used(prompt, Some(4)));
+        assert_eq!(charge, Charge::Exact(Units(bill)), "{prompt}");
+        assert!(bill <= book.estimate(&call).unwrap().0);
+    }
+    // More searches than the limit are charged and, after a broken stream, held.
+    call.bound.searches = Searches::AtMost(1);
+    let seen = |searches| Searched {
+        searches,
+        read: Some(WINDOW),
+    };
+    let most = book.most_after(&call, seen(3)).unwrap().0;
+    assert_eq!(
+        most,
+        u128::from(4 * WINDOW + 3 * 8000) * 2 * IN + 100 * OUT + 3 * SEARCH
+    );
 }

@@ -93,7 +93,7 @@ const MESSAGES: [&str; 20] = [
     "top_k",
     "top_p",
 ];
-const RESPONSES: [&str; 25] = [
+const RESPONSES: [&str; 26] = [
     "background",
     "client_metadata",
     "include",
@@ -105,6 +105,7 @@ const RESPONSES: [&str; 25] = [
     "model",
     "parallel_tool_calls",
     "prompt_cache_key",
+    "prompt_cache_options",
     "reasoning",
     "safety_identifier",
     "service_tier",
@@ -242,7 +243,7 @@ impl Found {
                     self.charge(Surcharge::Option);
                 }
             }
-            "cache_control" => self.cache_control(value),
+            "cache_control" | "prompt_cache_options" => self.cache_control(value),
             _ => {}
         }
     }
@@ -253,7 +254,7 @@ impl Found {
         }
         let life = match value.get("ttl") {
             None | Some(Value::Null) => CacheLife::Short,
-            Some(ttl) if ttl.as_str() == Some("5m") => CacheLife::Short,
+            Some(ttl) if matches!(ttl.as_str(), Some("5m" | "30m")) => CacheLife::Short,
             // An unknown time may cost as much as the longest one that is known.
             Some(_) => CacheLife::Long,
         };
@@ -267,7 +268,8 @@ impl Found {
             Value::Array(items) => items.iter().for_each(|item| self.cache_marks(item)),
             Value::Object(members) => {
                 for (name, child) in members {
-                    if name == "cache_control" {
+                    // The second one is OpenAI's, on a part of the content.
+                    if name == "cache_control" || name == "prompt_cache_breakpoint" {
                         self.cache_control(child);
                     } else {
                         self.cache_marks(child);
@@ -515,7 +517,9 @@ pub fn measure(text: &JsonText, call: &Call) -> Option<Extent> {
     // Most requests name no time for their cache marks. Then a mark anywhere tells enough.
     let escaped = memmem::find(raw, b"\\u00").is_some();
     let marked = memmem::find(raw, b"\"cache_control\"").is_some();
-    let timed = escaped || (marked && memmem::find(raw, b"\"ttl\"").is_some());
+    let timed = escaped
+        || (marked && memmem::find(raw, b"\"ttl\"").is_some())
+        || memmem::find(raw, b"\"prompt_cache_breakpoint\"").is_some();
     found.cache = (marked && !timed).then_some(CacheLife::Short);
     for (name, span) in text.members() {
         let source = raw.get(span.clone()).unwrap_or_default();
@@ -663,6 +667,19 @@ mod tests {
         ] {
             assert_eq!(life(&body(long)), Some(CacheLife::Long));
         }
+        // OpenAI's marks, for the whole request or on one part.
+        let openai = |body: &str| seen(Operation::Responses, "openai", body);
+        for (ttl, wanted) in [("30m", CacheLife::Short), ("12h", CacheLife::Long)] {
+            let whole = format!(r#"{{"input":"é","prompt_cache_options":{{"ttl":"{ttl}"}}}}"#);
+            let part = format!(
+                r#"{{"input":[{{"role":"user","content":[{{"type":"input_text","text":"\\u00e9","prompt_cache_breakpoint":{{"mode":"explicit","ttl":"{ttl}"}}}}]}}]}}"#
+            );
+            for body in [whole, part] {
+                let extent = openai(&body);
+                assert_eq!((extent.cache, extent.surcharge), (Some(wanted), None), "{body}");
+            }
+        }
+        assert_eq!(openai(r#"{"input":"caf\u00e9 12h prompt_cache_options"}"#).cache, None);
         // Quoted in a text it is no mark.
         assert_eq!(life(&body(r#""y":"\"cache_control\"""#)), None);
     }

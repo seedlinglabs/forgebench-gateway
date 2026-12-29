@@ -47,6 +47,17 @@ impl Observed {
     pub fn proof(&self) -> Proof {
         let counts = match &self.usage {
             Some(Usage::Chat(usage)) => chat_counts(usage),
+            // Cache counts that contradict each other earn no lower price.
+            Some(Usage::Counts(counts))
+                if self.cache_split.or(self.details.map(|_| CacheSplit::Absent)).is_none() =>
+            {
+                Some(Counts {
+                    cache_read: None,
+                    cache_write: None,
+                    cache_write_1h: None,
+                    ..*counts
+                })
+            }
             Some(Usage::Counts(counts)) => Some(*counts),
             None => None,
         };
@@ -106,7 +117,17 @@ const COUNTS: Want = Want::Of(&[
             ("ephemeral_1h_input_tokens", Want::Leaf),
         ]),
     ),
-    ("input_tokens_details", Want::Of(&[("cached_tokens", Want::Leaf)])),
+    (
+        "input_tokens_details",
+        Want::Of(&[
+            ("cached_tokens", Want::Leaf),
+            ("cache_write_tokens", Want::Leaf),
+            (
+                "cache_write_tokens_details",
+                Want::Of(&[("ttl_30m_tokens", Want::Leaf), ("ttl_12h_tokens", Want::Leaf)]),
+            ),
+        ]),
+    ),
     (
         "output_tokens_details",
         Want::Of(&[("reasoning_tokens", Want::Leaf), ("thinking_tokens", Want::Leaf)]),
@@ -593,6 +614,68 @@ mod tests {
 
     /// What each Chat family's stream shows a client when the provider's connection breaks. The
     /// recorded `stream/cut` cases say the same.
+    #[test]
+    fn cache_counts_reach_the_charge_only_if_they_add_up() {
+        let none = [None; 3];
+        let details = |cached: &str, written: &str, split: &str| {
+            format!(r#"{{"cached_tokens":{cached}{written}{split}}}"#)
+        };
+        let split = |short: u64, long: u64| {
+            format!(
+                r#","cache_write_tokens_details":{{"ttl_30m_tokens":{short},"ttl_12h_tokens":{long}}}"#
+            )
+        };
+        let wrote = r#","cache_write_tokens":50"#;
+        for (details, wanted) in [
+            (details("40", wrote, &split(20, 30)), [Some(40), Some(50), Some(30)]),
+            (details("40", wrote, ""), [Some(40), Some(50), None]),
+            (details("40", "", ""), [Some(40), None, None]),
+            // More than the input, a split that isn't the sum, and numbers that are none.
+            (details("51", wrote, ""), none),
+            (details("101", "", ""), none),
+            (details("40", wrote, &split(20, 29)), none),
+            (details("40", "", &split(0, 1)), none),
+            (details("40", r#","cache_write_tokens":-1"#, ""), none),
+            (details("40", wrote, r#","cache_write_tokens_details":7"#), none),
+        ] {
+            let found = |seen: Observed| {
+                let Proof::Final(usage) = seen.proof() else { panic!("not charged: {details}") };
+                assert_eq!(usage.prompt, 100);
+                [usage.cache_read, usage.cache_write, usage.cache_write_long]
+            };
+            let usage = format!(
+                r#""usage":{{"input_tokens":100,"input_tokens_details":{details},"output_tokens":5,"total_tokens":105}}"#
+            );
+            let body = format!(r#"{{"status":"completed",{usage}}}"#);
+            let whole = usage_value(body.as_bytes()).unwrap();
+            let buffered = buffered(Operation::Responses, Family("openai"), &whole);
+            assert_eq!(found(buffered), wanted, "{details}");
+            let event = format!(r#"{{"type":"response.completed","response":{body}}}"#);
+            let stream = end(Operation::Responses, "openai", &[&event], clean());
+            assert_eq!(found(stream), wanted, "{details}");
+            // Chat has the same details under another name.
+            let chat = format!(
+                r#"{{"usage":{{"prompt_tokens":100,"prompt_tokens_details":{details},"completion_tokens":5}}}}"#
+            );
+            let chat = usage_value(chat.as_bytes()).unwrap();
+            let chat = super::buffered(Operation::Chat, Family("openai"), &chat);
+            assert_eq!(found(chat), wanted, "{details}");
+        }
+        // Two names for the same count, with different numbers.
+        for (more, wanted) in [
+            (r#""cached_tokens":101"#, none),
+            (r#""cached_tokens":10,"cache_write_tokens":0"#, [Some(10), Some(60), None]),
+        ] {
+            let chat = format!(
+                r#"{{"usage":{{"prompt_tokens":100,"prompt_tokens_details":{{{more}}},"cache_read_input_tokens":40,"cache_creation_input_tokens":60,"completion_tokens":5}}}}"#
+            );
+            let chat = usage_value(chat.as_bytes()).unwrap();
+            let seen = buffered(Operation::Chat, Family("openai"), &chat);
+            let Proof::Final(usage) = seen.proof() else { panic!("not charged") };
+            assert_eq!([usage.cache_read, usage.cache_write, usage.cache_write_long], wanted);
+        }
+    }
+
     #[test]
     fn a_broken_chat_stream_has_failed_only_if_the_client_is_told() {
         const TEXT: &str = r#"{"choices":[{"delta":{"content":"a"}}]}"#;

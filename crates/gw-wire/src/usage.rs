@@ -16,7 +16,7 @@ pub struct Counts {
     /// `Some(0)` means the provider reported zero, `None` that it reported nothing.
     pub cache_read: Option<u64>,
     pub cache_write: Option<u64>,
-    /// The part of `cache_write` that is kept for an hour.
+    /// The part of `cache_write` that is kept for an hour, or at OpenAI for 12 hours.
     pub cache_write_1h: Option<u64>,
     /// `None` also for zero.
     pub reasoning: Option<u64>,
@@ -29,6 +29,7 @@ impl From<Counts> for TokenUsage {
             completion: c.completion,
             cache_read: c.cache_read,
             cache_write: c.cache_write,
+            cache_write_long: c.cache_write_1h,
             reasoning: c.reasoning,
             searches: None,
         }
@@ -159,14 +160,39 @@ pub fn responses_usage(event: &Value) -> Option<Counts> {
     prompt.checked_add(completion).filter(|&total| total > 0)?;
     let detail = |side, key| object(usage.get(side)).and_then(|d| d.get(key));
     let cached = count(detail("input_tokens_details", "cached_tokens"));
+    let (cache_write, cache_write_1h) = openai_writes(usage.get("input_tokens_details"));
     let reasoning = loose(detail("output_tokens_details", "reasoning_tokens"));
     Some(Counts {
         prompt,
         completion,
         cache_read: cached.map(|n| n.min(prompt)),
+        cache_write,
+        cache_write_1h,
         reasoning: Some(reasoning).filter(|&n| n > 0),
-        ..Counts::default()
     })
+}
+
+/// Tokens that OpenAI wrote to its cache, and the part that it keeps for 12 hours.
+fn openai_writes(details: Option<&Value>) -> (Option<u64>, Option<u64>) {
+    let details = object(details);
+    let written = count(details.and_then(|d| d.get("cache_write_tokens")));
+    let split = object(details.and_then(|d| d.get("cache_write_tokens_details")));
+    (written, count(split.and_then(|s| s.get("ttl_12h_tokens"))))
+}
+
+/// Whether the cache counts fit into the input and each other.
+pub(crate) fn writes_add_up(details: Option<&Value>, prompt: Option<u64>) -> bool {
+    let Some(details) = object(details) else { return true };
+    let part = |name: &str| count_or_zero(details.get(name));
+    let (Some(read), Some(written)) = (part("cached_tokens"), part("cache_write_tokens")) else {
+        return false;
+    };
+    let split = details.get("cache_write_tokens_details").is_none_or(|split| {
+        let half = |name: &str| count_or_zero(split.get(name));
+        let both = half("ttl_30m_tokens").zip(half("ttl_12h_tokens"));
+        split.as_object().is_some() && both.and_then(|(a, b)| a.checked_add(b)) == Some(written)
+    });
+    split && read.checked_add(written) <= prompt.or(Some(0))
 }
 
 /// Whether a Responses snapshot is consistent enough to charge. `kind` is the event type.
@@ -201,6 +227,9 @@ pub(crate) fn responses_details(usage: &Value) -> Option<ResponsesDetails> {
         let Some(value) = object(Some(details))?.get(key) else { return Some(None) };
         count(Some(value)).filter(|&n| Some(n) <= count(usage.get(side))).map(Some)
     };
+    if !writes_add_up(usage.get("input_tokens_details"), count(usage.get("input_tokens"))) {
+        return None;
+    }
     Some(ResponsesDetails {
         cached: read("input_tokens", "input_tokens_details", "cached_tokens")?,
         reasoning: read("output_tokens", "output_tokens_details", "reasoning_tokens")?,
@@ -229,13 +258,19 @@ pub(crate) fn chat_counts(usage: &Value) -> Option<Counts> {
     let detail = |side, key, most| {
         count(object(usage.get(side)).and_then(|d| d.get(key))).filter(|&n| n <= most)
     };
+    let inputs = usage.get("prompt_tokens_details");
+    let fits = writes_add_up(inputs, Some(prompt));
+    let (written, long) = openai_writes(inputs.filter(|_| fits));
     Some(Counts {
         prompt,
         completion,
+        // Anthropic's names, beside or instead of OpenAI's. Of two write counts the higher one is
+        // believed, and numbers that contradict each other earn no lower price.
         cache_read: detail("prompt_tokens_details", "cached_tokens", prompt)
-            .or_else(|| count(usage.get(READ))),
-        cache_write: count(usage.get(WRITE)),
-        cache_write_1h: None,
+            .or_else(|| count(usage.get(READ)))
+            .filter(|_| fits),
+        cache_write: written.max(count(usage.get(WRITE))).filter(|_| fits),
+        cache_write_1h: long,
         reasoning: detail("completion_tokens_details", "reasoning_tokens", completion),
     })
 }

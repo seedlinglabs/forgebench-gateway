@@ -394,11 +394,9 @@ fn text_prices() {
         let price = match kind {
             "flat" | "reserve" | "capped" => {
                 let rates = TextRates {
-                    input_per_token: normal,
-                    output_per_token: output,
                     reserve_max_output: kind != "flat",
                     longest: (kind == "capped").then_some(1000),
-                    window: 1 << 21,
+                    ..TextRates::flat(normal, output)
                 };
                 TextPrice::Flat(rates)
             }
@@ -861,11 +859,8 @@ fn concurrent_leases() {
 fn money_never_wraps() {
     let flat = |input, output, reserve| {
         TextPrice::Flat(TextRates {
-            input_per_token: input,
-            output_per_token: output,
             reserve_max_output: reserve,
-            longest: None,
-            window: 1 << 21,
+            ..TextRates::flat(input, output)
         })
     };
     let mut call = call("/v1/chat/completions", "openai");
@@ -944,6 +939,7 @@ fn money_never_wraps() {
             cache_read,
             reasoning,
             cache_write: None,
+            cache_write_long: None,
             ..TokenUsage::default()
         });
         let outcome = Outcome { proof, ..outcome };
@@ -972,11 +968,10 @@ fn repeated_keys_in_replies() {
 #[test]
 fn strict_prices_fail_closed() {
     let strict = TextPrice::Flat(TextRates {
-        input_per_token: 1,
-        output_per_token: 1000,
         reserve_max_output: true,
         longest: Some(500),
         window: 200_000,
+        ..TextRates::flat(1, 1000)
     });
     let mut call = call("/v1/chat/completions", "azure");
     let refused = |call: &Call| strict.estimate(call).unwrap_err().status;
@@ -1044,4 +1039,283 @@ fn strict_prices_fail_closed() {
         let remark = strict.remark(&call, hold, &impossible, Charge::Pending);
         assert!(remark.unwrap().starts_with("stays pending"));
     }
+}
+
+/// Published prices of three models, in units of a millionth of a cent for each token where the
+/// input price is whole. The sums are worked out by hand from the providers' price lists.
+#[test]
+fn cached_tokens_cost_what_the_provider_bills() {
+    let thousandths = |input: u128, read: u128, short: u128, long: u128, output: u128| ExactRates {
+        scale: 1000,
+        input: input * 1000,
+        read: input * read,
+        write_short: input * short,
+        write_long: input * long,
+        output: output * 1000,
+    };
+    let sonnet = TextRates {
+        tokens: thousandths(2, 50, 1250, 2000, 10),
+        ..TextRates::flat(2, 10)
+    };
+    let mut call = call("/v1/messages", "anthropic");
+    let extent = Extent {
+        input: 1000,
+        images: Some(0),
+        images_estimated: 0,
+        choices: Some(1),
+        surcharge: None,
+        cache: Some(CacheLife::Long),
+        most_input: 1 << 24,
+        most_output: 1 << 24,
+    };
+    call.bound.extent = Some(extent);
+    let usage = |prompt, read, write, long| TokenUsage {
+        prompt,
+        completion: 100,
+        cache_read: read,
+        cache_write: write,
+        cache_write_long: long,
+        reasoning: None,
+        searches: None,
+    };
+    let charge = |rates: TextRates, call: &Call, usage| {
+        let proof = Proof::Final(usage);
+        let outcome = Outcome {
+            state: State::Complete,
+            status: Some(200),
+            proof,
+        };
+        match TextPrice::Flat(rates).charge(call, &outcome) {
+            Charge::Exact(Units(amount)) => amount,
+            Charge::Pending => panic!("pending"),
+        }
+    };
+    // 700 plain at 2, 1000 read at 0.1, 200 written at 2.5 and 100 at 4, 100 output at 10.
+    let full = usage(2000, Some(1000), Some(300), Some(100));
+    assert_eq!(charge(sonnet, &call, full), 1400 + 100 + 500 + 400 + 1000);
+    // One token read costs a tenth. The sum is rounded up once.
+    assert_eq!(
+        charge(sonnet, &call, usage(11, Some(11), Some(0), Some(0))),
+        2 + 1000
+    );
+    // Written for an unknown time: the longest that was asked for.
+    assert_eq!(
+        charge(sonnet, &call, usage(100, Some(0), Some(100), None)),
+        400 + 1000
+    );
+    call.bound.extent = Some(Extent {
+        cache: Some(CacheLife::Short),
+        ..extent
+    });
+    assert_eq!(
+        charge(sonnet, &call, usage(100, Some(0), Some(100), None)),
+        250 + 1000
+    );
+    // Parts that don't add up earn no lower price.
+    for wrong in [
+        usage(100, Some(101), Some(0), Some(0)),
+        usage(100, Some(60), Some(60), Some(0)),
+    ] {
+        assert_eq!(charge(sonnet, &call, wrong), 250 + 1000);
+    }
+    // This one shows writes for an hour, although the request asked for five minutes.
+    let wrong = usage(100, Some(0), Some(10), Some(11));
+    assert_eq!(charge(sonnet, &call, wrong), 400 + 1000);
+    // No mark in the request, and no word about a cache: the plain price.
+    call.bound.extent = Some(Extent {
+        cache: None,
+        ..extent
+    });
+    assert_eq!(
+        charge(sonnet, &call, usage(100, None, None, None)),
+        200 + 1000
+    );
+
+    // At OpenAI the 272,001st token changes the price of all of them.
+    let sol = TextRates {
+        long_prompt: Some((272_000, thousandths(4, 50, 1250, 2500, 15))),
+        tokens: thousandths(2, 50, 1250, 2500, 10),
+        writes_unasked: true,
+        ..TextRates::flat(2, 10)
+    };
+    let plain = |prompt| usage(prompt, Some(0), Some(0), Some(0));
+    assert_eq!(charge(sol, &call, plain(272_000)), 544_000 + 1000);
+    assert_eq!(charge(sol, &call, plain(272_001)), 1_088_004 + 1500);
+    // It writes unasked, so a reply that says nothing about writes may have made some.
+    assert_eq!(
+        charge(sol, &call, usage(1000, Some(0), None, None)),
+        2500 + 1000
+    );
+}
+
+/// Whatever the provider reports within the hold's own bounds, it never costs more than the hold.
+#[test]
+fn a_strict_hold_covers_every_split_of_the_input() {
+    let random = SplitMix(AtomicU64::new(7));
+    let next = |most: u64| random.next_u64() % (most + 1);
+    let mut above = 0;
+    for _ in 0..200_000 {
+        let input = u128::from(next(20)) + 1;
+        let long_input = input * u128::from(next(4) + 1);
+        let ratios = [25, 50, 100, 250, 500, 1000];
+        let read = ratios[next(5) as usize];
+        let class = |input: u128, output: u128| ExactRates {
+            scale: 1000,
+            input: input * 1000,
+            read: input * read,
+            write_short: input * 1250,
+            write_long: input * 2500,
+            output: output * 1000,
+        };
+        let limit = next(3000);
+        let rates = TextRates {
+            tokens: class(input, input * 5),
+            long_prompt: (next(1) == 0).then_some((limit, class(long_input, long_input * 5))),
+            writes_unasked: next(1) == 0,
+            reserve_max_output: true,
+            longest: Some(1000),
+            window: 1 << 21,
+        };
+        let price = TextPrice::Flat(rates);
+        let mut call = call("/v1/responses", "openai");
+        let cache = [None, Some(CacheLife::Short), Some(CacheLife::Long)][next(2) as usize];
+        let bound = next(4000);
+        call.requested_output = Some(next(999) + 1);
+        call.bound.extent = Some(Extent {
+            input: bound,
+            images: Some(0),
+            images_estimated: 0,
+            choices: Some(1),
+            surcharge: None,
+            cache,
+            most_input: 1 << 24,
+            most_output: 1 << 24,
+        });
+        let hold = price.estimate(&call).unwrap();
+        let prompt = next(bound);
+        let read = next(prompt);
+        // A provider writes only for as long as somebody asked.
+        let life = cache.max(rates.writes_unasked.then_some(CacheLife::Short));
+        let written = if life.is_some() {
+            next(prompt - read)
+        } else {
+            0
+        };
+        let long = if life == Some(CacheLife::Long) {
+            next(written)
+        } else {
+            0
+        };
+        let usage = TokenUsage {
+            prompt,
+            completion: next(call.requested_output.unwrap()),
+            cache_read: Some(read).filter(|_| next(9) > 0),
+            cache_write: Some(written).filter(|_| next(9) > 0),
+            cache_write_long: Some(long).filter(|_| next(3) > 0),
+            reasoning: None,
+            searches: None,
+        };
+        let outcome = Outcome {
+            state: State::Complete,
+            status: Some(200),
+            proof: Proof::Final(usage),
+        };
+        let Charge::Exact(charge) = price.charge(&call, &outcome) else {
+            panic!("pending: {usage:?}")
+        };
+        assert!(charge <= hold, "{charge} above {hold}: {usage:?} {rates:?}");
+        above += u64::from(rates.long_prompt.is_some_and(|(limit, _)| prompt > limit));
+    }
+    assert!(above > 1000);
+}
+
+/// The bill of a call is known, and the provider reports it in full or with counts missing. The
+/// charge is never below the bill. Two things can't be known and are left out: a write that neither
+/// the request nor the report shows, and a longer time than was asked for if the report has no time.
+#[test]
+fn no_report_makes_the_charge_lower_than_the_bill() {
+    let random = SplitMix(AtomicU64::new(11));
+    let next = |most: u64| random.next_u64() % (most + 1);
+    let (mut unasked, mut long_prompts, mut exact) = (0, 0, 0);
+    for _ in 0..200_000 {
+        let input = u128::from(next(20)) + 1;
+        let read = [25, 50, 100, 250, 500, 1000][next(5) as usize];
+        let class = |times: u128| ExactRates {
+            scale: 1000,
+            input: input * times * 1000,
+            read: input * times * read,
+            write_short: input * times * 1250,
+            write_long: input * times * 2500,
+            output: input * times * 5000,
+        };
+        let limit = next(3000);
+        let long_prompt = (next(1) == 0).then_some((limit, class(u128::from(next(4)) + 1)));
+        let rates = TextRates {
+            tokens: class(1),
+            long_prompt,
+            writes_unasked: next(1) == 0,
+            reserve_max_output: true,
+            ..TextRates::flat(input, input * 5)
+        };
+        let mut call = call("/v1/responses", "openai");
+        let cache = [None, Some(CacheLife::Short), Some(CacheLife::Long)][next(2) as usize];
+        call.requested_output = Some(1000);
+        call.bound.extent = Some(Extent {
+            input: 4000,
+            images: Some(0),
+            images_estimated: 0,
+            choices: Some(1),
+            surcharge: None,
+            cache,
+            most_input: 1 << 24,
+            most_output: 1 << 24,
+        });
+        let prompt = next(4000);
+        let read = next(prompt);
+        let written = next(prompt - read);
+        let long = next(written);
+        let completion = next(1000);
+        let life = cache.max(rates.writes_unasked.then_some(CacheLife::Short));
+        let told = |known: bool| known || next(3) > 0;
+        let usage = TokenUsage {
+            prompt,
+            completion,
+            cache_read: Some(read).filter(|_| told(false)),
+            cache_write: Some(written).filter(|_| {
+                told(written > 0 && life.is_none() || long > 0 && life != Some(CacheLife::Long))
+            }),
+            cache_write_long: Some(long)
+                .filter(|_| told(long > 0 && life == Some(CacheLife::Short))),
+            ..TokenUsage::default()
+        };
+        let p = match rates.long_prompt {
+            Some((limit, long)) if prompt > limit => long,
+            _ => rates.tokens,
+        };
+        let bill = u128::from(prompt - read - written) * p.input
+            + u128::from(read) * p.read
+            + u128::from(written - long) * p.write_short
+            + u128::from(long) * p.write_long
+            + u128::from(completion) * p.output;
+        let outcome = Outcome {
+            state: State::Complete,
+            status: Some(200),
+            proof: Proof::Final(usage),
+        };
+        let Charge::Exact(charge) = TextPrice::Flat(rates).charge(&call, &outcome) else {
+            panic!("pending: {usage:?}")
+        };
+        assert!(
+            charge.0 * 1000 >= bill,
+            "{charge} for {bill}: {usage:?} {rates:?}"
+        );
+        let full = [usage.cache_read, usage.cache_write, usage.cache_write_long];
+        if full.iter().all(Option::is_some) {
+            assert_eq!(charge.0, bill.div_ceil(1000), "{usage:?}");
+            exact += 1;
+        }
+        unasked += u64::from(written > 0 && life.is_none());
+        long_prompts += u64::from(p != rates.tokens);
+    }
+    assert!(unasked > 1000 && long_prompts > 1000 && exact > 1000);
 }

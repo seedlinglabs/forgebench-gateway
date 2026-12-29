@@ -121,10 +121,13 @@ fn counts(c: &Counts, op: Operation) -> Value {
             out["prompt_tokens_details"] = json!({"cached_tokens": n});
         }
     }
-    if let Some(n) = c.cache_write {
+    // Python doesn't read what OpenAI wrote to its cache, and charges the full price for it. The
+    // unit tests cover these counts.
+    let known = op == Operation::Messages;
+    if let Some(n) = c.cache_write.filter(|_| known) {
         out["cache_creation_input_tokens"] = json!(n);
     }
-    if let Some(n) = c.cache_write_1h {
+    if let Some(n) = c.cache_write_1h.filter(|_| known) {
         out["prompt_tokens_details"] =
             json!({"cache_creation_token_details": {"ephemeral_1h_input_tokens": n}});
     }

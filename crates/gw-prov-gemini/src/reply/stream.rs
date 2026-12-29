@@ -34,6 +34,8 @@ pub(super) struct Stream {
 }
 
 /// How reading one event can fail.
+// One for each stream, never moved around in numbers.
+#[allow(clippy::large_enum_variant)]
 enum Fault {
     /// Python raised while it took the event apart.
     Malformed,

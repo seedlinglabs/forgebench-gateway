@@ -634,16 +634,12 @@ fn searching(last: Last) -> (World, Job) {
     let mut book = gw_policy_rules::PriceBook::default();
     let key = ("anthropic".to_owned(), "claude-sonnet-5-6".to_owned());
     let rates = gw_policy_rules::TextRates {
-        input_per_token: IN,
-        output_per_token: OUT,
-        reserve_max_output: false,
-        longest: None,
         window: 1_000_000,
+        ..gw_policy_rules::TextRates::flat(IN, OUT)
     };
     book.text.insert(key.clone(), gw_policy_rules::TextPrice::Flat(rates));
     let search = gw_policy_rules::SearchPrice {
         per_search: 1000,
-        input_per_token: IN,
         block: 0,
         window: 1_000_000,
         most_found: None,

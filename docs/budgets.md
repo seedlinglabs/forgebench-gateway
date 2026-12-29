@@ -20,6 +20,28 @@ Claude Code asks for up to 32,000 tokens of output and more, and each call holds
 
 The provider enforces it, so the smaller hold is still the most that a call can cost. A request with a lower limit keeps it, one without any gets this one. A fixed thinking budget in Messages is lowered with it. **An answer that reaches the limit ends early**, with `max_tokens` or `length` as its reason. The setting is off unless you write it. It doesn't apply to batches, stored responses and compaction.
 
+## Cached input and long prompts
+
+A provider charges less for input that it reads from its cache, more for input that it writes there, and on some models more for a very long prompt. The gateway charges what the provider's usage report says about each part. Python charges the full input price for all of it, so its balances are higher than the invoice for clients like Claude Code and Codex.
+
+**For OpenAI and Anthropic you have to set nothing.** The gateway knows the published ratios to the input price, by exact model name or dated version. At the start, one line in the log names each model and where its prices come from. A model that isn't in the list, and every other provider, pays the full input price for cached input.
+
+**If such a model charges extra for cache writes or long prompts, set those prices.** Examples are Claude at Bedrock and OpenAI's special versions, such as `gpt-6.2-cyber`. Without them the balance is lower than the invoice, and a strict budget can be passed by the difference.
+
+To set your own, add these to a `text` price. All are units per token:
+
+| Setting | Meaning |
+| --- | --- |
+| `cache_read_per_token` | Input read from the cache. At most `input_per_token` |
+| `cache_write_short_per_token` | Input written for the shorter time: 5 minutes at Anthropic, 30 minutes at OpenAI |
+| `cache_write_long_per_token` | Input written for the longer time: an hour at Anthropic, 12 hours at OpenAI |
+| `long_prompt_tokens`, `long_prompt_input_per_token`, `long_prompt_output_per_token` | Above so many input tokens, cached ones included, the whole request has these prices. Set all three together. Cached input keeps its ratio to the input price |
+
+- **Units:** a cached token often costs a tenth of an input token. A setting takes whole units only, so leave the field out or use more units per dollar if the real price has a fraction. The published ratios are exact, and only the sum of a call is rounded up.
+- **The hold** uses the dearest price that the request can cause: that of a cache write if it asks for one or if the provider writes unasked, as OpenAI does from GPT-5.6 on, and the price of a long prompt as soon as the input can be that long. Text that a web search can find counts too.
+- **If the provider's numbers don't add up**, or parts of them are missing, that part has the dearest price that the request can cause. Writes that the report shows are charged even if the request asked for none.
+- With web search, OpenAI and Anthropic report the input of all steps as one sum. If the sum is above the limit for long prompts, the call has the higher price, although each step may have been shorter.
+
 ## When a client leaves a stream
 
 A user presses Esc, or a client times out. The gateway charges what the provider had sent by then and gives the rest of the hold back at once.

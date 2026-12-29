@@ -28,9 +28,9 @@ pub use pool::{
     validate_routing_tag,
 };
 pub use price::{
-    CachedRates, Counter, EmbeddingPrice, FOUND_TOKENS, MAX_SPEECH_CHARACTERS, MessagesRates,
-    PriceBook, Quantity, SearchPrice, SpeechPrice, TextOutcome, TextPrice, TextRates, UnitOutcome,
-    embedding_proof, speech_proof, text_proof,
+    CachedRates, Counter, EmbeddingPrice, ExactRates, FOUND_TOKENS, MAX_SPEECH_CHARACTERS,
+    MessagesRates, PriceBook, Quantity, SearchPrice, SpeechPrice, TextOutcome, TextPrice,
+    TextRates, UnitOutcome, embedding_proof, speech_proof, text_proof,
 };
 pub use state::requires_single_deployment;
 pub use tools::{

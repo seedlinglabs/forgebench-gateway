@@ -212,6 +212,7 @@ impl Usage {
                 completion,
                 cache_read: cached,
                 cache_write: None,
+                cache_write_long: None,
                 reasoning,
                 searches: None,
             })

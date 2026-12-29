@@ -197,17 +197,55 @@ fn holds_are_strict_and_a_mix_is_named() {
     assert_eq!(price.limit_output_tokens, None);
     assert_eq!(
         budget.describe_holds(),
-        ["Budget holds: strict: openai/gpt-5; web search refused, no price: openai/gpt-5"]
+        [
+            "Budget holds: strict: openai/gpt-5; web search refused, no price: openai/gpt-5",
+            "Cached input costs the full input price, because no ratio is published: openai/gpt-5",
+        ]
     );
     let more = r#", "own": {"text": {"input_per_token": 1, "output_per_token": 2,
         "reserve_max_output": false, "limit_output_tokens": 32000}}"#;
     let lines = load(&format!("{plain}{more}")).unwrap().describe_holds();
-    assert_eq!(lines[1], "Output limits of requests are lowered: openai/own (32000 tokens)");
-    assert!(lines[2].starts_with("Budgets can be passed") && lines[2].contains("openai/own"));
+    assert_eq!(lines[2], "Output limits of requests are lowered: openai/own (32000 tokens)");
+    assert!(lines[3].starts_with("Budgets can be passed") && lines[3].contains("openai/own"));
     for wrong in ["0", "-1", "true", "1.5", "9007199254740992"] {
         let more = more.replace("32000", wrong);
         let error = load(&format!("{plain}{more}")).unwrap_err();
         assert_eq!(error, "Expected a positive integer for limit_output_tokens");
+    }
+    let sol = r#""gpt-6.2-sol": {"text": {"input_per_token": 2, "output_per_token": 10 MORE}}"#;
+    let with = |more: &str| load(&sol.replace(" MORE", more));
+    let lines = with("").unwrap().describe_holds();
+    assert_eq!(lines[1], "Cached input costs the provider's published ratios: openai/gpt-6.2-sol");
+    let long = "Long prompts have higher prices: openai/gpt-6.2-sol (above 272000 tokens)";
+    assert_eq!(lines[2], long);
+    let key = ("openai".to_owned(), "gpt-6.2-sol".to_owned());
+    let own = r#", "cache_read_per_token": 1, "cache_write_short_per_token": 3,
+        "cache_write_long_per_token": 5, "long_prompt_tokens": 9,
+        "long_prompt_input_per_token": 4, "long_prompt_output_per_token": 15"#;
+    let budget = with(own).unwrap();
+    let price = &budget.text_prices[&key];
+    let per_token = |p: &TokenPrices| {
+        [p.read, p.input, p.write_short, p.write_long, p.output].map(|n| n / p.scale)
+    };
+    assert_eq!(per_token(&price.tokens), [1, 2, 3, 5, 10]);
+    let (above, more) = price.long_prompt.unwrap();
+    assert_eq!((above, per_token(&more)), (9, [2, 4, 6, 10, 15]));
+    assert!(price.writes_unasked && price.cache_prices == CachePrices::Policy);
+    let long = r#", "long_prompt_tokens": 5, "long_prompt_input_per_token": 1,
+        "long_prompt_output_per_token": 10"#;
+    for (wrong, why) in [
+        (r#", "cache_read_per_token": 3"#, "cache_read_per_token is above input_per_token"),
+        (r#", "cache_write_short_per_token": 1"#, "A cache write is below input_per_token"),
+        (
+            r#", "cache_write_short_per_token": 5, "cache_write_long_per_token": 4"#,
+            "cache_write_long_per_token is below",
+        ),
+        (r#", "cache_read_per_token": 0.2"#, "Expected a nonnegative integer for cache_read"),
+        (r#", "long_prompt_tokens": 5"#, "Set long_prompt_tokens, long_prompt_input_per_token"),
+        (long, "Prices for long prompts are below"),
+    ] {
+        let error = with(wrong).unwrap_err();
+        assert!(error.starts_with(why), "{error}");
     }
     std::fs::remove_dir_all(&root).unwrap();
 }

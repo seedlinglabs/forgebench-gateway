@@ -4,6 +4,7 @@
 //! shared stores use when they compare policies.
 
 use crate::access::AccessPolicy;
+use crate::published::TokenPrices;
 use crate::url::ValkeyConfig;
 use gw_types::{Bounds, Secret, Target, Units};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -301,6 +302,8 @@ impl BudgetConfig {
             ("relaxed", BTreeSet::new()),
         ];
         let mut lowered = BTreeSet::new();
+        let mut cached = BTreeMap::<&str, BTreeSet<String>>::new();
+        let mut long = BTreeSet::new();
         let mut searches = BTreeMap::<&str, BTreeSet<String>>::new();
         for ((provider, model), price) in &self.text_prices {
             let name = format!("{provider}/{model}");
@@ -312,6 +315,16 @@ impl BudgetConfig {
             };
             if let Some((_, names)) = modes.get_mut(mode) {
                 names.insert(name.clone());
+            }
+            let source = match price.cache_prices {
+                CachePrices::Policy => "the policy's prices",
+                CachePrices::Both => "the policy's prices and the provider's published ratios",
+                CachePrices::Published => "the provider's published ratios",
+                CachePrices::Full => "the full input price, because no ratio is published",
+            };
+            cached.entry(source).or_default().insert(name.clone());
+            if let Some((above, _)) = price.long_prompt {
+                long.insert(format!("{name} (above {above} tokens)"));
             }
             if let Some(limit) = price.limit_output_tokens {
                 lowered.insert(format!("{name} ({limit} tokens)"));
@@ -353,6 +366,14 @@ impl BudgetConfig {
             }
         }
         let mut lines = vec![format!("Budget holds: {}", parts.join("; "))];
+        if !cached.is_empty() {
+            let parts: Vec<_> =
+                cached.iter().map(|(source, names)| format!("{source}: {}", join(names))).collect();
+            lines.push(format!("Cached input costs {}", parts.join("; ")));
+        }
+        if !long.is_empty() {
+            lines.push(format!("Long prompts have higher prices: {}", join(&long)));
+        }
         if !lowered.is_empty() {
             lines.push(format!("Output limits of requests are lowered: {}", join(&lowered)));
         }
@@ -402,6 +423,14 @@ pub struct Caps {
 pub struct TextPrice {
     pub input: Units,
     pub output: Units,
+    /// Exact prices for cached and other tokens.
+    pub tokens: TokenPrices,
+    /// Above so many input tokens, a request has these prices for all its tokens.
+    pub long_prompt: Option<(u64, TokenPrices)>,
+    /// The provider writes to its cache although nobody asked.
+    pub writes_unasked: bool,
+    /// Where the prices for cached tokens and long prompts come from.
+    pub cache_prices: CachePrices,
     /// Hold the most that a call can cost, so that no burst can pass a budget. On unless the
     /// policy turns it off. Off, an estimate is held.
     pub reserve_max_output: bool,
@@ -434,6 +463,19 @@ impl SearchBan {
     pub fn covers(&self, client: Option<&str>, alias: &str) -> bool {
         self.aliases.contains(alias) || client.is_some_and(|client| self.clients.contains(client))
     }
+}
+
+/// Where the prices for cached input and long prompts come from.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CachePrices {
+    /// The policy gives them all.
+    Policy,
+    /// The policy gives some. The rest are the provider's published ratios.
+    Both,
+    /// The provider's published ratios to the input price.
+    Published,
+    /// The provider publishes none, so every input token has the full price.
+    Full,
 }
 
 /// Tool rules and bridges, by alias.

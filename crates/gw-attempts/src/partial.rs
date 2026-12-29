@@ -95,6 +95,8 @@ pub(crate) struct Partial {
     thought_of: bool,
     events: u64,
     input: Option<u64>,
+    /// What the provider said about its cache: read, written, and written for longer.
+    cache: [Option<u64>; 3],
     /// The provider's last count. All of the above came after it.
     output: Option<u64>,
     opening: u64,
@@ -119,6 +121,7 @@ impl Partial {
             thought_of: false,
             events: 0,
             input: None,
+            cache: [None; 3],
             output: None,
             opening: 0,
             failed: false,
@@ -139,7 +142,10 @@ impl Partial {
                 self.thinking = self.thinking.saturating_sub(1);
             }
             Seen::Output => self.events += 1,
-            Seen::Input(n) => (self.input, self.found) = (Some(n), 0),
+            Seen::Input(n) => {
+                (self.input, self.found, self.cache) = (Some(n), 0, [None; 3]);
+            }
+            Seen::Cache { read, written, long } => self.cache = [read, written, long],
             Seen::Total(n) => {
                 self.output = Some(n);
                 (self.text, self.thought) = Default::default();
@@ -179,8 +185,11 @@ impl Partial {
         TokenUsage {
             prompt: self.input.unwrap_or(call.prompt_tokens).saturating_add(found),
             completion: self.output.unwrap_or(0).saturating_add(since).max(self.opening),
+            cache_read: self.cache[0],
+            cache_write: self.cache[1],
+            cache_write_long: self.cache[2],
+            reasoning: None,
             searches: u32::try_from(self.searches).ok(),
-            ..TokenUsage::default()
         }
     }
 

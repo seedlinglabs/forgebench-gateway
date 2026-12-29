@@ -351,7 +351,6 @@ fn search_prices(budget: &BudgetConfig) -> HashMap<(String, String), rules::Sear
     let one = |((family, model), price): (&(String, String), &gw_policy_config::TextPrice)| {
         let search = rules::SearchPrice {
             per_search: price.web_search_per_call?.0,
-            input_per_token: price.input.0,
             block: search_block(model),
             window: price.context_window,
             // The guide of OpenAI's web search has this limit. Anthropic's has none.
@@ -364,9 +363,18 @@ fn search_prices(budget: &BudgetConfig) -> HashMap<(String, String), rules::Sear
 
 fn book(budget: &BudgetConfig) -> rules::PriceBook {
     let text = budget.text_prices.iter().map(|(key, price)| {
+        let exact = |p: &gw_policy_config::TokenPrices| rules::ExactRates {
+            scale: p.scale,
+            input: p.input,
+            read: p.read,
+            write_short: p.write_short,
+            write_long: p.write_long,
+            output: p.output,
+        };
         let rates = rules::TextRates {
-            input_per_token: price.input.0,
-            output_per_token: price.output.0,
+            tokens: exact(&price.tokens),
+            long_prompt: price.long_prompt.as_ref().map(|(above, p)| (*above, exact(p))),
+            writes_unasked: price.writes_unasked,
             reserve_max_output: price.reserve_max_output,
             longest: price.max_output_tokens,
             window: price.context_window,

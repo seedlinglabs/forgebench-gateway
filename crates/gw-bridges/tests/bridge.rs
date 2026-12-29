@@ -18,6 +18,7 @@ const OUTCOME: Outcome = Outcome {
         completion: 1,
         cache_read: None,
         cache_write: None,
+        cache_write_long: None,
         reasoning: None,
         searches: None,
     }),

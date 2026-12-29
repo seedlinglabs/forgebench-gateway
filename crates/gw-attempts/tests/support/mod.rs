@@ -522,13 +522,7 @@ pub fn prices(models: &[(&str, &str)]) -> Arc<dyn Price> {
     let mut book = PriceBook::default();
     for (family, model) in models {
         let key = ((*family).to_owned(), (*model).to_owned());
-        let rates = TextRates {
-            input_per_token: 3,
-            output_per_token: 15,
-            reserve_max_output: false,
-            longest: None,
-            window: 1 << 21,
-        };
+        let rates = TextRates::flat(3, 15);
         book.text.insert(key.clone(), TextPrice::Flat(rates));
         book.embeddings.insert(key.clone(), EmbeddingPrice { per_token: 2, strict: false });
         book.speech.insert(key, SpeechPrice(7));

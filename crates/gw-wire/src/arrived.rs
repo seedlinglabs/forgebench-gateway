@@ -9,6 +9,7 @@
 use crate::aws::{Header, Messages};
 use crate::scan::{Want, project, some};
 use crate::sse::SseEvents;
+use crate::usage::{cache_split, writes_add_up};
 use gw_types::{Family, Operation, Value};
 
 /// One thing that a provider's event says.
@@ -27,6 +28,16 @@ pub enum Seen<'a> {
     Output,
     /// All input tokens, cached ones included, as the provider counted them.
     Input(u64),
+    /// The parts of the input that were read from a cache and written to one, and the written part
+    /// that is kept longer. After [`Input`](Self::Input).
+    Cache {
+        /// `None` if the provider said nothing about it. The same for the others.
+        read: Option<u64>,
+        /// All that was written.
+        written: Option<u64>,
+        /// Kept for an hour or 12 hours.
+        long: Option<u64>,
+    },
     /// Output tokens so far. The provider counts from the start each time.
     Total(u64),
     /// An output count that was sent before the output, so it can't cover it.
@@ -326,6 +337,25 @@ fn usage(event: &Value, kind: &str, each: &mut impl FnMut(Seen<'_>)) {
     // A zero says that nothing was counted yet.
     if let Some(input) = input.filter(|n| *n > 0) {
         each(Seen::Input(input));
+        let within = |name: &str, key: &str| {
+            usage.get(name).and_then(|details| details.get(key)).and_then(Value::as_u64)
+        };
+        let openai = ["input_tokens_details", "prompt_tokens_details"];
+        let details = |key: &str| openai.iter().find_map(|name| within(name, key));
+        let read = count("cache_read_input_tokens").or_else(|| details("cached_tokens"));
+        let written = count("cache_creation_input_tokens").max(details("cache_write_tokens"));
+        let long = within("cache_creation", "ephemeral_1h_input_tokens").or_else(|| {
+            openai.iter().find_map(|name| {
+                let split = usage.get(name)?.get("cache_write_tokens_details")?;
+                split.get("ttl_12h_tokens")?.as_u64()
+            })
+        });
+        // As in a complete reply: counts that contradict each other earn no lower price.
+        let fits = cache_split(usage).is_some()
+            && openai.iter().all(|name| writes_add_up(usage.get(name), Some(input)));
+        if fits && read.or(written).is_some() {
+            each(Seen::Cache { read, written, long });
+        }
     }
     if let Some(output) = output.filter(|n| *n > 0) {
         each(if start { Seen::Opening(output) } else { Seen::Total(output) });
@@ -377,6 +407,7 @@ mod tests {
             rest,
             [
                 "Input(125)",
+                "Cache { read: Some(100), written: Some(20), long: None }",
                 "Opening(1)",
                 "Thinks",
                 output,
@@ -472,6 +503,33 @@ mod tests {
         .concat();
         let (_, rest) = seen("openai", Operation::Responses, &stream);
         assert_eq!(rest, [began, began, "Search(false)"]);
+    }
+
+    #[test]
+    fn cache_counts_that_contradict_each_other_are_left_out() {
+        let split = |hour: u64| {
+            format!(
+                r#"{{"input_tokens":5,"cache_read_input_tokens":9,"cache_creation_input_tokens":20,"cache_creation":{{"ephemeral_5m_input_tokens":15,"ephemeral_1h_input_tokens":{hour}}}}}"#
+            )
+        };
+        let details = |cached: u64, hours: u64| {
+            format!(
+                r#"{{"input_tokens":34,"input_tokens_details":{{"cached_tokens":{cached},"cache_write_tokens":20,"cache_write_tokens_details":{{"ttl_30m_tokens":15,"ttl_12h_tokens":{hours}}}}}}}"#
+            )
+        };
+        for (usage, fits) in [
+            (split(5), true),
+            (split(4), false),
+            (details(9, 5), true),
+            (details(9, 6), false),
+            (details(15, 5), false),
+        ] {
+            let stream = format!("data: {{\"type\":\"x\",\"usage\":{usage}}}\n\n");
+            let (_, rest) = seen("anthropic", Operation::Messages, &stream);
+            let cache = "Cache { read: Some(9), written: Some(20), long: Some(5) }";
+            let wanted = if fits { vec!["Input(34)", cache] } else { vec!["Input(34)"] };
+            assert_eq!(rest, wanted, "{usage}");
+        }
     }
 
     #[test]

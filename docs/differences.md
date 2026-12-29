@@ -26,6 +26,7 @@ The full reasons are in [PORT_MAP.md](../PORT_MAP.md), section 5. The owner stil
 | `gpt-4o-mini` and `gpt-4.1-mini` with web search | The fixed 8,000 tokens a search are always added to the charge | Only if the reported input can't contain them. The hold has them beside the found text |
 | `web_search_forbidden` in the policy | Doesn't start | Takes web search out of requests. **Check first** |
 | A budgeted request with an option or a kind of content that nobody knows | Passed on, without a price | 400. See [budgets.md](budgets.md) |
+| Cached input, cache writes and long prompts under a budget | All input at `input_per_token` | At their own prices. See [budgets.md](budgets.md). New settings for them stop a Python gateway that reads the same policy |
 | Images with `"detail": "low"` through another provider than OpenAI | Holds 2,833 tokens for OpenAI models | Holds the largest size |
 | A field that only the gateway reads, such as `trace_id` | Counts toward the strict hold | Isn't sent and doesn't count |
 

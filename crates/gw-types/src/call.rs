@@ -100,12 +100,13 @@ pub struct Extent {
     pub most_output: u64,
 }
 
-/// How long a provider keeps what it writes to its cache. Longer costs more.
+/// How long a provider keeps what it writes to its cache. Longer costs more. The times are those
+/// of Anthropic and OpenAI.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum CacheLife {
-    /// Five minutes, which is what a request gets that names no time.
+    /// 5 or 30 minutes, which is what a request gets that names no time.
     Short,
-    /// An hour.
+    /// An hour, or 12 hours.
     Long,
 }
 
@@ -176,6 +177,9 @@ pub struct TokenUsage {
     pub cache_read: Option<u64>,
     /// Input tokens written to a provider cache.
     pub cache_write: Option<u64>,
+    /// The part of `cache_write` that is kept for the longer time, see [`CacheLife`]. `None` if
+    /// the provider doesn't tell the two apart.
+    pub cache_write_long: Option<u64>,
     /// Output tokens spent on reasoning.
     pub reasoning: Option<u64>,
     /// Web searches that the provider charges for. `None` if it doesn't tell, or if the number

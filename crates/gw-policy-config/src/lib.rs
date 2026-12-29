@@ -17,6 +17,7 @@ mod feed;
 mod files;
 mod json;
 mod policy;
+mod published;
 mod routes;
 mod tables;
 mod text;
@@ -26,6 +27,7 @@ mod whole;
 pub use access::AccessPolicy;
 pub use config::*;
 pub use feed::{FeedConfig, FeedListen};
+pub use published::TokenPrices;
 pub use tables::{CATALOG_JSON, Catalog, catalog};
 pub use url::{ValkeyAddress, ValkeyConfig};
 
