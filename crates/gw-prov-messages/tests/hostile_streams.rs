@@ -430,7 +430,7 @@ fn cache_counters_and_the_alias_are_right_at_every_cut() {
     assert!(matches!(reply.outcome.proof, Proof::Final(u) if u.prompt == 8 && u.completion == 1));
 }
 
-/// Resident memory in KiB. Linux only, as the build image is.
+/// Resident memory in KiB. Linux only.
 fn resident() -> usize {
     let status = std::fs::read_to_string("/proc/self/status").unwrap();
     let line = status.lines().find(|l| l.starts_with("VmRSS:")).unwrap();

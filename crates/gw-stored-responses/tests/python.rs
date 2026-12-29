@@ -10,7 +10,7 @@ fn python(arguments: &[&str]) -> String {
     let this = std::env::current_exe().unwrap();
     let drive = this.parent().unwrap().parent().unwrap().join("examples/drive");
     assert!(drive.exists(), "`cargo test` builds the driver. With --test, add --example drive");
-    // The build image has no `cryptography` package, so its stand-in comes first. A real one is
+    // Not every machine has the `cryptography` package, so its stand-in comes first. A real one is
     // used if CRYPTOGRAPHY names its folder. The gateway is found by PYTHONPATH.
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let fernet = std::env::var_os("CRYPTOGRAPHY").map(Into::into);

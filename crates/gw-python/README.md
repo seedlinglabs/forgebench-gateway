@@ -1,10 +1,8 @@
 # gw-python
 
-The native gateway's senders as a Python extension, `forgebench_gateway_native`. The hosted control plane uses it to send
+The native gateway's senders as a Python extension, `forgebench_gateway_native`. A control plane in Python can use it to send
 requests that it prepared itself: Anthropic Messages, token counts, and OpenAI Chat to `openai`, `openrouter` and `vultr`.
 It runs the same crates as the standalone gateway. It decides nothing about access, money, audit or credentials.
-
-The Python side is `app/providers/native_sender.py` in the hosted repository.
 
 ## How it works
 
@@ -31,7 +29,7 @@ maturin build --release        # one wheel per CPU type for CPython 3.11 and lat
 cargo test                     # links libpython, so it needs a shared one
 ```
 
-The main tests are in the hosted repository: `tests/test_native_sender_contract.py` runs every case against both senders.
+The tests here cover starting and waking. Test the sending itself from Python, against the sender it replaces.
 
 ## Dependencies
 

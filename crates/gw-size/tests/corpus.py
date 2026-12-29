@@ -1,6 +1,6 @@
 """Size every recorded fixture of gw-golden and compare with its Call.
 
-    ./run.sh corpus python3 tests/corpus.py PART PARTS
+    python3 tests/corpus.py PART PARTS
 
 Runs each fixture through the Python gateway again, hands Rust exactly what Python sized, and holds
 Rust's numbers against the recorded `call`. Reads ../gw-golden, writes nothing.

@@ -326,8 +326,8 @@ impl Attempts {
     }
 
     /// Stop. Requests get `grace` to end by themselves. Then waiting for providers stops, what is
-    /// known is settled, and late settlements get `limit`,
-    /// for which [`Attempts::DRAIN`] is the approved value. What is left is named in the log with its spend. False if there was any.
+    /// known is settled, and late settlements get `limit`, normally [`Attempts::DRAIN`]. What is left
+    /// is named in the log with its spend. False if there was any.
     ///
     /// Stop accepting connections first, and close the budget store afterwards.
     pub async fn shutdown(&self, grace: Duration, limit: Duration) -> bool {

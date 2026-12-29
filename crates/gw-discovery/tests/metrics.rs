@@ -1,4 +1,4 @@
-//! Compares the whole metrics output with prometheus_client for the same events. run.sh mounts it.
+//! Compares the whole metrics output with prometheus_client for the same events. Python needs that package.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 
 mod common;

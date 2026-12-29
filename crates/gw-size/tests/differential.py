@@ -1,6 +1,6 @@
 """Ask the Python gateway and the Rust crate the same questions and compare every number.
 
-    ./run.sh diff python3 tests/differential.py SEED SECONDS [GROUP...]
+    python3 tests/differential.py SEED SECONDS [GROUP...]
 
 Groups: text scan sizes caps routes audio media count. `count` needs tiktoken and GW_VOCABS. The binary comes from `cargo build --release --examples`.
 """

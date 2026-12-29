@@ -251,6 +251,7 @@ fn nothing_looks_like_a_key() {
 }
 
 /// `python/sources.txt` names each Python package that cases were recorded from, by its digest.
+/// `PYTHON_GATEWAY=DIR` checks that this one is among them.
 #[test]
 fn every_case_names_its_python_source() {
     let list = std::fs::read_to_string(root().join("python/sources.txt")).unwrap();
@@ -261,13 +262,12 @@ fn every_case_names_its_python_source() {
     let known = |case: &&Case| sources.iter().any(|(digest, _)| *digest == case.python);
     let unknown = CASES.iter().find(|case| !known(case)).map(|case| &case.id);
     assert_eq!(unknown, None, "Add its source to python/sources.txt");
-    let package = root().join("../../../src/forgebench_gateway");
-    if !package.exists() {
-        eprintln!("no Python source here, so its digest was not checked");
+    let Some(gateway) = std::env::var_os("PYTHON_GATEWAY") else {
+        eprintln!("PYTHON_GATEWAY is not set, so no source was checked against its digest");
         return;
-    }
-    let digest = source::digest(&package).unwrap();
-    assert!(sources.contains(&(&*digest, "../src")), "Python changed. Record again");
+    };
+    let digest = source::digest(&Path::new(&gateway).join("forgebench_gateway")).unwrap();
+    assert!(sources.iter().any(|(known, _)| *known == digest), "Python changed. Record again");
 }
 
 /// Older recordings of our own 400 on Messages lack Anthropic's envelope. The gateway may add

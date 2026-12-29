@@ -80,7 +80,7 @@ def revoke(language="native"):
     with closing(sqlite3.connect(w.site.keys_path)) as db, db: db.execute("UPDATE client_keys SET blocked=1 WHERE key_id=?", (w.ids["ka"],)) if "blocked" in cols else print(cols)
     before = len(w.up.log); r = g.request("POST", CHAT, bearer("ka"), body()); check("a revoked key gets no cached reply", r[0] == 401, r[0], r[2][:80])
     time.sleep(1.2); s.sendall(raw[5:]); r = g.read(s); good = r[0] in (401, 403) and len(w.up.log) == before
-    # Python with a key database doesn't ask again either. native-review/gw-server/03-*.patch would change that and isn't applied.
+    # Python with a key database doesn't ask again either.
     print("ok  " if good else "known", "a key revoked during its upload sends nothing", r[0]); w.close()
 
 def revoke_python(): revoke("python")

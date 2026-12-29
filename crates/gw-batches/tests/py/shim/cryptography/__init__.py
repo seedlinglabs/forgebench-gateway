@@ -1,1 +1,1 @@
-"""Test stand-in for the build image, which lacks the real package. See fernet.py."""
+"""Test stand-in, so that no test needs the real package. See fernet.py."""

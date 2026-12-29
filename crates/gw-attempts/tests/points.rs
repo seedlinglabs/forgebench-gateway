@@ -626,7 +626,7 @@ fn compare(all: &[Scenario], python: &[Result_], native: &[Result_]) {
     let (mut wrong, mut ruled) = (0, 0);
     for ((scenario, python), native) in all.iter().zip(python).zip(native) {
         let mut expected = python.clone();
-        // The approved difference: a connection that never opened costs nothing.
+        // On purpose: a connection that never opened costs nothing.
         // And so does an answer that the provider is too busy, without usage.
         let busy = matches!(scenario.status, 429 | 529)
             && scenario.fail.is_none()
@@ -706,7 +706,7 @@ fn compare(all: &[Scenario], python: &[Result_], native: &[Result_]) {
         }
     }
 
-    // The coordinator's three rules, by name. `python` was compared above, so both agree.
+    // Three rules, by name. `python` was compared above, so both agree.
     let charged = |name: &str| {
         let at = all.iter().position(|s| s.name == name).unwrap_or_else(|| panic!("{name}"));
         assert_eq!(python[at].rows, native[at].rows);

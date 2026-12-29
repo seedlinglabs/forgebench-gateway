@@ -56,7 +56,7 @@ fn prices_outside_the_ledger_range_are_refused() {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let attempt = |provider: &str, price: &str, value: &str| {
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("rev-p12-{}-{n}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("gw-ranges-{}-{n}", std::process::id()));
         std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
             .create(&dir)
             .unwrap();

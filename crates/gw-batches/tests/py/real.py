@@ -1,4 +1,4 @@
-"""The same envelopes with the real `cryptography` package, which the build image lacks.
+"""The same envelopes with the real `cryptography` package, which the image of the tests may lack.
 
 1. In the image:  real.py make DIR      native fills a database
 2. On the host:   real.py read DIR      Python reads it with the real package and adds to it
