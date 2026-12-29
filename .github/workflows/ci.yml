@@ -19,6 +19,8 @@ jobs:
       - run: rustup toolchain install 1.93 --profile minimal --component clippy,rustfmt && rustup default 1.93
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # Only tests and examples may panic.
+      - run: cargo clippy --workspace --lib --bins --locked -- -D warnings -D clippy::unwrap_used -D clippy::expect_used -D clippy::panic
       - run: scripts/check-config-docs.sh
 
   test:

@@ -10,6 +10,7 @@ You need Rust 1.93, a C compiler and CMake.
 cargo run -- demo
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --workspace --lib --bins -- -D clippy::unwrap_used -D clippy::expect_used -D clippy::panic
 cargo test --workspace
 scripts/check-config-docs.sh
 ```
