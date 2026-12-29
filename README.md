@@ -44,6 +44,20 @@ curl http://127.0.0.1:8000/v1/chat/completions -H "Authorization: Bearer $FORGEB
 With one shared token there are no limits per client. For client keys, teams and budgets, write a
 [policy file](docs/configuration.md#policy-file).
 
+## Safe by default, faster if you choose
+
+The defaults keep money and records exact. A few settings in the [policy file](docs/configuration.md#policy-file) trade
+some of that for speed or for fewer refused calls. All of them are for the operator. No client can set them.
+
+| Setting | Default | If you change it | What you give up |
+| --- | --- | --- | --- |
+| `reserve_max_output` | `true`: holds the most a call can cost | `false` holds an estimate, so small budgets refuse fewer calls | Many calls at once can pass a budget |
+| `limit_output_tokens` | Not set | Lowers the output limit of requests, so each call holds less | A long answer ends at that limit |
+| `valkey_budget_allowances` | `false`: every call goes to Valkey | `true` takes budget in portions. Busy clients save trips to Valkey, about 0.3 ms for a short reply in our tests | The ledger is up to about 6 seconds behind, and single calls have no entry of their own |
+| `budget_db` or `valkey_budget_namespace` | Neither: no budgets, nothing to ask | SQLite for one host, Valkey for several | Without a store, nothing limits spending |
+
+[Budgets](docs/budgets.md) explains each of them.
+
 ## How fast it is
 
 Measured on 29 December 2026 on one AWS machine (c8g.xlarge, 3 CPUs for the gateway), with a stand-in for the provider,

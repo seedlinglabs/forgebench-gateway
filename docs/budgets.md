@@ -1,6 +1,6 @@
 # Budgets
 
-What this gateway does with a budget that the Python gateway doesn't do in the same way. The rest is in Python's `docs/budgets.md`.
+How the gateway holds and charges money, and the settings that change it.
 
 ## What is held before a call
 
@@ -19,6 +19,20 @@ Claude Code asks for up to 32,000 tokens of output and more, and each call holds
 ```
 
 The provider enforces it, so the smaller hold is still the most that a call can cost. A request with a lower limit keeps it, one without any gets this one. A fixed thinking budget in Messages is lowered with it. **An answer that reaches the limit ends early**, with `max_tokens` or `length` as its reason. The setting is off unless you write it. It doesn't apply to batches, stored responses and compaction.
+
+### Fewer trips to Valkey
+
+`"valkey_budget_allowances": true` in a policy with `valkey_budget_namespace`. The default is `false`. The gateway then
+takes a small portion of budget for each busy client and admits whole text and embeddings calls from it, without
+asking Valkey each time. Streams, speech and clients with only a few calls a second still ask for each call.
+
+- A portion is an ordinary hold of at most 1% of the smallest remaining limit, so all gateways together still keep to every limit.
+- The ledger's spent amount is up to about six seconds behind, longer if Valkey is away. Close to a limit, a call can be
+  refused while an unused portion is on its way back.
+- Calls from a portion have no entry of their own in the ledger, except those whose cost stays unknown.
+- Keep the clocks of gateways and Valkey within 30 seconds of each other.
+
+You can turn it on and off with a rolling restart. Gateways with and without it can share a ledger.
 
 ## Cached input and long prompts
 
