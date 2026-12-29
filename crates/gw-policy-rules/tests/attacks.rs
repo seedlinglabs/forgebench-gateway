@@ -1,4 +1,4 @@
-//! Review of P12: attacks that the comparison with Python does not name.
+//! Attacks on tool rules, pools and prices that the comparison with Python does not name.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use gw_policy_rules::{types::*, *};

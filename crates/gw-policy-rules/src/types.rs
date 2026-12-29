@@ -1,4 +1,4 @@
-//! The shared types this crate uses, under the path that existed before `gw-types` did.
+//! The shared types this crate uses.
 
 pub use gw_types::{
     CacheLife, Call, Clock, ConfigError, ErrorKind, Extent, Family, GatewayError, Number,

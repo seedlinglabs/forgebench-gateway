@@ -1,7 +1,8 @@
 //! Per-request USD quotes for token counts. Sums are exact decimals. Only the
 //! final amounts are rounded, once, to the nearest `f64`.
 
-use crate::{json::get, types::Value, unprintable::printable};
+use crate::{json::get, types::Value};
+use gw_types::text::is_printable;
 
 /// Every count stays exact for clients that decode JSON numbers as binary64.
 pub const MAX_COUNT: u64 = (1 << 53) - 1;
@@ -52,7 +53,7 @@ pub fn parse_estimate(body: &Value) -> Result<EstimateRequest, EstimateError> {
         Some(Value::String(model))
             if model.chars().any(|c| c != ' ')
                 && model.chars().count() <= 512
-                && model.chars().all(printable) =>
+                && is_printable(model) =>
         {
             model.clone()
         }

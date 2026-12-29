@@ -2,7 +2,7 @@
 //! request may name, what a call costs, and which provider request ID belongs
 //! to a pending hold. Nothing here does I/O or reads the environment.
 //!
-//! Every rule is a port of a Python module and is tested against it.
+//! The Python gateway has the same rules. The tests compare both.
 
 mod estimate;
 mod evidence;
@@ -13,7 +13,6 @@ mod price;
 mod state;
 mod tools;
 pub mod types;
-mod unprintable;
 
 pub use gw_types::{Charge, Price, SystemClock};
 

@@ -5,8 +5,9 @@ use std::{
     sync::Arc,
 };
 
+use gw_types::text::is_blank;
+
 use crate::{
-    json::blank,
     pool::{Pool, PoolConfig, RandomSource, validate_routing_tag},
     types::{Clock, ConfigError},
 };
@@ -173,7 +174,7 @@ fn check_grants(
             "Expected team_deployment_tags for exactly the teams in client_teams".into(),
         ));
     }
-    let exact = |name: &str| !blank(name) && !name.contains(['\0', '*']);
+    let exact = |name: &str| !is_blank(name) && !name.contains(['\0', '*']);
     for (team, tags) in grants {
         if !exact(team) {
             return Err(ConfigError(

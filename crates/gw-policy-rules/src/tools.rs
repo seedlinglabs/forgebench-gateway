@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{
-    json::{array, blank, get, object, present, string},
+    json::{array, get, object, present, string},
     types::{ConfigError, Value},
 };
 
@@ -98,7 +98,7 @@ fn checked_calls<'a>(
         let (function, name) = function(Some(call))?;
         let id = string(get(object(Some(call))?, "id"))?;
         string(get(function, "arguments"))?;
-        if blank(id) || !allowed.contains(name) || names.insert(id, name).is_some() {
+        if is_blank(id) || !allowed.contains(name) || names.insert(id, name).is_some() {
             return None;
         }
     }

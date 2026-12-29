@@ -56,9 +56,3 @@ pub(crate) fn objects(value: Option<&Value>) -> impl Iterator<Item = &[(String, 
         .iter()
         .filter_map(|item| object(Some(item)))
 }
-
-/// `not text.strip()`. Python also strips the four ASCII separators.
-pub(crate) fn blank(text: &str) -> bool {
-    text.chars()
-        .all(|c| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c))
-}
