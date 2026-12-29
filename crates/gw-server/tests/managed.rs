@@ -7,6 +7,7 @@
 
 #[path = "../../gw-http-client/tests/common/mod.rs"]
 mod common;
+#[allow(dead_code)]
 #[path = "../src/managed_http.rs"]
 mod managed_http;
 
@@ -192,8 +193,8 @@ impl Front {
         let client =
             client_with(&self.ca, |options| options.proxies = Proxies::from_env(vars).unwrap());
         let client = Arc::new(client);
-        let stored = ManagedHttp::stored(client.clone()).with_proxies(true);
-        (Arc::new(stored), Arc::new(ManagedHttp::batches(client)))
+        // The provider is behind a proxy here, so stored responses have to use it too.
+        (Arc::new(ManagedHttp::batches(client.clone())), Arc::new(ManagedHttp::batches(client)))
     }
 
     fn seen(&self) -> Vec<String> {

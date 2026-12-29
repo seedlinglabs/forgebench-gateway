@@ -2,6 +2,7 @@
 
 use crate::text;
 use gw_types::Secret;
+use gw_types::text::is_space;
 use std::net::Ipv6Addr;
 use std::path::PathBuf;
 

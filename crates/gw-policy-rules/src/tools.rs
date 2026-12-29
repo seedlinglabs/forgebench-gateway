@@ -1,5 +1,6 @@
 //! Exact function-name permissions for Chat requests and replies.
 
+use gw_types::text::is_blank;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{

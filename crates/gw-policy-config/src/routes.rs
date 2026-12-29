@@ -4,6 +4,7 @@ use crate::config::{Deployment, PoolConfig, Route, Strategy};
 use crate::json::{self, Int, Json, JsonError, Text};
 use crate::tables::{self, tables};
 use crate::{Env, refuse, text, whole};
+use gw_types::text::{is_blank, strip};
 use gw_types::{Bounds, ConfigError, Destination, Family, Secret, Target};
 use std::collections::HashSet;
 use std::time::Duration;

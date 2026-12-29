@@ -27,12 +27,6 @@ impl ManagedHttp {
         Self { client, direct: false }
     }
 
-    /// The same with or without the configured proxies.
-    #[must_use]
-    pub fn with_proxies(self, proxies: bool) -> Self {
-        Self { direct: !proxies, ..self }
-    }
-
     fn object<'a>(
         &'a self,
         method: Method,
