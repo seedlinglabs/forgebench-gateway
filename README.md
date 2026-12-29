@@ -25,12 +25,15 @@ needs no account and no network.
 
 ## Run it
 
+Take a binary from the [releases](https://github.com/seedlinglabs/forgebench-gateway/releases) (Linux, arm64 or
+x86-64), or build it with `cargo build --release`. [Install](docs/install.md) has the details, also for containers.
+
 ```sh
 export FORGEBENCH_GATEWAY_MODELS='{"chat":"openai/gpt-4o-mini"}'
 export FORGEBENCH_GATEWAY_TOKEN="$(openssl rand -hex 32)"
 export OPENAI_API_KEY=...
-cargo run --release -- check
-cargo run --release -- serve
+forgebench-gateway check
+forgebench-gateway serve
 ```
 
 ```sh
@@ -41,10 +44,28 @@ curl http://127.0.0.1:8000/v1/chat/completions -H "Authorization: Bearer $FORGEB
 With one shared token there are no limits per client. For client keys, teams and budgets, write a
 [policy file](docs/configuration.md#policy-file).
 
+## How fast it is
+
+Measured on 29 December 2026 on one AWS machine (c8g.xlarge, 3 CPUs for the gateway), with a stand-in for the provider,
+one client key and one monthly budget for every gateway. Time to the first content, typical request:
+
+| Request | No gateway | This gateway | Bifrost 2.9.2 |
+| --- | --- | --- | --- |
+| Chat, 4 kB | 0.9 ms | 1.3 ms | 1.7 ms |
+| Messages, 66 kB with 18 tools | 1.0 ms | 1.6 ms | 3.3 ms |
+| Messages, 1 MB | 3.4 ms | 4.5 ms | 15.0 ms |
+| Highest load, Messages with 66 kB | | 2,078/s or more | 511/s |
+
+[Benchmarks](docs/benchmarks.md) has the setup, the settings and more results.
+
 ## Read more
 
 - [Configuration](docs/configuration.md): every variable and policy field
 - [Install](docs/install.md), [operate](docs/operations.md), [limits](docs/limits.md) and [what is in the binary](docs/supply-chain.md)
 - [Coming from the Python gateway](docs/switch.md)
 - [Architecture](docs/architecture.md): the way of a request, the crates and the rules for money
-- [Contributing](CONTRIBUTING.md) and [reporting a vulnerability](SECURITY.md)
+- [Contributing](CONTRIBUTING.md), [reporting a vulnerability](SECURITY.md) and the [changelog](CHANGELOG.md)
+
+## Licence
+
+[Apache License 2.0](LICENSE). Parts that come from other projects are named in the `NOTICE` files of their crates.

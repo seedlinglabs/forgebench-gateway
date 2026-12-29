@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 description = "Native Anthropic Messages, operator-run compatible servers and tool checks on replies"
-license = "LicenseRef-Proprietary"
+license.workspace = true
 publish.workspace = true
 
 [dependencies]

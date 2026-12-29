@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 description = "Chat for Anthropic models, and for Claude and partner models on Vertex AI"
-license = "LicenseRef-Proprietary"
+license.workspace = true
 publish.workspace = true
 
 [dependencies]

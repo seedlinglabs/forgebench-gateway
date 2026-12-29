@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 description = "Stream framing, usage observers, sizing views, uploads and the reply contract"
-license = "LicenseRef-Proprietary"
+license.workspace = true
 publish.workspace = true
 
 [dependencies]

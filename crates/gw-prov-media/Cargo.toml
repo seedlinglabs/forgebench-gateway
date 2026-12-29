@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 description = "Images, speech, transcription and audio translation for the native ForgeBench gateway"
-license = "LicenseRef-Proprietary"
+license.workspace = true
 publish.workspace = true
 
 [dependencies]

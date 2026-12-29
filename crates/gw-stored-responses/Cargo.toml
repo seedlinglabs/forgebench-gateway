@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 description = "Stored OpenAI Responses with per-key ownership, encrypted records and settlement"
-license = "LicenseRef-Proprietary"
+license.workspace = true
 publish.workspace = true
 
 [dependencies]

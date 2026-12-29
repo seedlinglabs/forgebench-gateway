@@ -3,7 +3,7 @@ name = "gw-batches"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license = "LicenseRef-Proprietary"
+license.workspace = true
 description = "Files and batches that belong to one client key, on the Python gateway's database"
 publish.workspace = true
 

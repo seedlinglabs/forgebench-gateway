@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 description = "Shared minute limits, concurrency slots and idempotent replay on one Valkey primary"
+license.workspace = true
 publish.workspace = true
 
 [dependencies]

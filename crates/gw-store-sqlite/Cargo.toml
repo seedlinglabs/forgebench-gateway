@@ -3,7 +3,7 @@ name = "gw-store-sqlite"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license = "LicenseRef-Proprietary"
+license.workspace = true
 description = "Client keys and budgets in SQLite, on the same files as the Python gateway"
 publish.workspace = true
 
