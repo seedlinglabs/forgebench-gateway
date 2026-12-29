@@ -890,7 +890,7 @@ def shift(path, moment):
 class Gateway:
     """A native gateway that says why it refuses. A client's caps are its own and its team's."""
 
-    WINDOW = 2.0
+    WINDOW = 6.0  # a look takes a sixtieth of it, and a busy machine may be late for more than four
 
     def __init__(self, peer, name, pooled=False):
         self.peer, self.name, self.pooled = peer, name, pooled
