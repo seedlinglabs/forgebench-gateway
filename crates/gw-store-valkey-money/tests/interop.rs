@@ -1,5 +1,5 @@
 //! Runs tests/interop.py: Python and Rust against one real valkey-server. Skipped where the
-//! reference gateway or valkey-server is missing, unless `INTEROP_REQUIRED` is set.
+//! Python gateway or valkey-server is missing, unless `INTEROP_REQUIRED` is set.
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Mutex, OnceLock};
@@ -21,10 +21,11 @@ fn driver() -> &'static PathBuf {
 }
 
 fn run(case: &str) {
-    let reference = std::env::var("PYTHONPATH").unwrap_or_default();
-    let ready = Path::new(&reference).exists() && Command::new("valkey-server").arg("--version").output().is_ok();
+    let paths = std::env::var_os("PYTHONPATH").unwrap_or_default();
+    let gateway = std::env::split_paths(&paths).any(|path| path.join("forgebench_gateway").is_dir());
+    let ready = gateway && Command::new("valkey-server").arg("--version").output().is_ok();
     if !ready {
-        assert!(std::env::var_os("INTEROP_REQUIRED").is_none(), "Needs valkey-server and {reference}");
+        assert!(std::env::var_os("INTEROP_REQUIRED").is_none(), "Needs valkey-server, and the Python gateway on PYTHONPATH");
         eprintln!("Skipped {case}");
         return;
     }
@@ -34,7 +35,7 @@ fn run(case: &str) {
     let drive = driver();
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/interop.py");
     let mut command = Command::new("python3");
-    command.arg("-B").arg(script).arg(drive).arg(case).env("PYTHONPATH", reference);
+    command.arg("-B").arg(script).arg(drive).arg(case);
     if let Ok(seed) = std::env::var("INTEROP_SEED") {
         command.arg(seed);
     }

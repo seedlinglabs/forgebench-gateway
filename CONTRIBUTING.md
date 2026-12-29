@@ -15,11 +15,12 @@ cargo test --workspace
 scripts/check-config-docs.sh
 ```
 
-Tests marked `ignored` compare this gateway with the Python one: same answers, same rows, same keys in Valkey. They
+More tests compare this gateway with the Python one: same answers, same rows, same keys in Valkey. They
 need Python 3.12, `valkey-server` and the Python gateway:
 
 ```sh
-PYTHONPATH=/path/to/python-gateway cargo test --workspace -- --include-ignored
+export PYTHONPATH=/path/to/python-gateway INTEROP_REQUIRED=1
+cargo test --workspace --features gw-batches/oracle -- --include-ignored
 ```
 
 Run them when you change money, access, stored data or a translator. CI runs them for every pull request.

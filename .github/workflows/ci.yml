@@ -49,8 +49,9 @@ jobs:
       - run: pip install './python-gateway[bedrock,metrics,stored,tokenizer,transport,valkey]'
       - run: sudo apt-get update && sudo apt-get install -y valkey-server
       - run: rustup toolchain install 1.93 --profile minimal && rustup default 1.93
-      - run: cargo test --workspace --locked -- --include-ignored
+      - run: cargo test --workspace --locked --features gw-batches/oracle -- --include-ignored
         env:
+          INTEROP_REQUIRED: 1
           PYTHONPATH: ${{ github.workspace }}/python-gateway
 
   licences:
