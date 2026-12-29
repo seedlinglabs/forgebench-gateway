@@ -1,5 +1,4 @@
-//! Compacted windows: the request, the reply and the turn that continues from one. Ports
-//! `response_compaction.py`.
+//! Compacted windows: the request, the reply and the turn that continues from one.
 
 use crate::json::{
     absent_or, absent_or_empty, absent_or_text, exactly, is_count, nonblank, only, some, text,

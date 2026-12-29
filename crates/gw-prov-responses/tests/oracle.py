@@ -1,6 +1,6 @@
 """Ask the Python gateway what it does with random Responses requests and replies.
 
-    PYTHONPATH=/p/src python3 tests/oracle.py OUT SEED COUNT
+    python3 tests/oracle.py OUT SEED COUNT
 
 Writes one JSON object per case: the request, the provider's reply, and everything Python made of
 them. tests/python.rs gives the same input to the Rust crate. All text is synthetic.

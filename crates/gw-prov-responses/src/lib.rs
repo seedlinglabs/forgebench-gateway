@@ -18,7 +18,6 @@ mod compaction;
 mod customer;
 mod json;
 mod mask;
-mod printable;
 mod reply;
 mod request;
 mod rules;

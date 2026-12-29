@@ -1,18 +1,17 @@
-//! Responses from an endpoint the operator's customer runs. Ports the Responses part of
-//! `customer_gateway.py`.
+//! Responses from an endpoint that the operator runs.
 //!
 //! Nobody vouches for such a server. Every event is checked and written anew, and the terminal
 //! event waits until the stream has ended cleanly, because it carries the usage that is charged.
 
 use crate::json::{
     absent_or, absent_or_empty, absent_or_false, absent_or_text, encode, is_count, only, some,
-    strip, text, truthy,
+    text, truthy,
 };
 use crate::mask::rewrite;
-use crate::printable::is_printable;
 use crate::reply::Reader;
 use crate::rules;
 use crate::stream::{Watch, frames, is_terminal};
+use gw_types::text::{is_blank, is_printable, strip};
 use gw_types::{
     Destination, GatewayError, JsonText, Outcome, ReplyHead, Secret, StreamStage, Target, Value,
 };
@@ -61,7 +60,7 @@ pub(crate) fn limit(body: &Value) -> Option<u64> {
 }
 
 fn inline_text(input: Option<&Value>) -> bool {
-    let nonblank = |text: Option<&str>| text.is_some_and(|text| !strip(text).is_empty());
+    let nonblank = |text: Option<&str>| text.is_some_and(|text| !is_blank(text));
     rules::strict_input(input, false)
         && match input {
             Some(Value::Array(items)) => items.iter().all(|item| match item.get("content") {

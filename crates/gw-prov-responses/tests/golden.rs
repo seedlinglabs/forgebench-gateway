@@ -260,8 +260,7 @@ fn recorded_cases() {
         }
         !skip
     });
-    // Rulings 3.3 and 3.5 of PORT_MAP.md: repeated keys and deep nesting are refused before a
-    // translator runs. Python accepts them.
+    // Repeated keys and deep nesting are refused before a translator runs. Python accepts them.
     let mut ruled = Vec::new();
     cases.retain(|case| {
         let reads = JsonText::client(case.request.body.clone().into()).is_ok();

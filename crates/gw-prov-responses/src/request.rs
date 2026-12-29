@@ -2,14 +2,14 @@
 
 use crate::compaction::{self, COULD_NOT_CONTINUE};
 use crate::customer;
-use crate::json::{self, encode, quoted, strip, text};
+use crate::json::{self, encode, quoted, text};
 use crate::mask::Encrypted;
-use crate::printable::is_printable;
 use crate::reply::{Kind, Reader};
 use crate::rules;
 use crate::size::{self, Sized, View};
 use crate::tools;
 use bytes::Bytes;
+use gw_types::text::{is_printable, strip};
 use gw_types::{
     ApiRequest, AuthStyle, Body, Destination, Family, GatewayError, JsonText, Operation, Outbound,
     Prepared, Secret, Splice, Target, Translator, Value,

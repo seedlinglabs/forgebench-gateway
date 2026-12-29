@@ -1,5 +1,4 @@
-//! What a stateless text request may contain. Ports `responses.py` and the parts of
-//! `openai_response_contract.py` that Azure and customer endpoints use.
+//! What a stateless text request may contain.
 
 use crate::json::{
     absent_or, absent_or_empty, absent_or_false, absent_or_text, exactly, nonblank, only, text,
@@ -371,7 +370,7 @@ pub(crate) fn input_tokens(body: &Value) -> Result<(), GatewayError> {
     }
 }
 
-/// The function name pattern of `openai_response_contract.py`.
+/// `[a-zA-Z0-9_-]{1,64}`, OpenAI's pattern for function names.
 fn is_name(value: Option<&Value>) -> bool {
     value.and_then(Value::as_str).is_some_and(|name| {
         (1..=64).contains(&name.len())
