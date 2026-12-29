@@ -1,4 +1,4 @@
-//! Exact reuse of buffered OpenAI text Chat (`chat_cache.py`).
+//! Exact reuse of buffered OpenAI text Chat.
 
 use super::headers::{Mode, Sent, reusable};
 use super::store::{Key, Store, Turn};

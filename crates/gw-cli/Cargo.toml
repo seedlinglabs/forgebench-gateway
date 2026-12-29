@@ -3,7 +3,7 @@ name = "gw-cli"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.93"
-description = "Operator commands of the native ForgeBench gateway"
+description = "Operator commands of the ForgeBench gateway"
 license = "LicenseRef-Proprietary"
 publish = false
 

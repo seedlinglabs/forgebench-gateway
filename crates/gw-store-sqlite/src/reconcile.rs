@@ -1,6 +1,5 @@
-//! Finding and settling holds that a crash left behind. Stop all workers and back up the
-//! ledger first. Ported from `policy_attempts.py`, `reconcile_policy.py` and
-//! `reconcile_budget.py`. The commands and their JSON belong to `gw-cli`.
+//! Finding and settling holds that a crash left behind. Stop all workers and back up the ledger
+//! first. The commands and their JSON belong to `gw-cli`.
 
 use crate::calendar::{Period, ScopeParts, parse_scope};
 use crate::files::{open, read_identity, with_suffix};

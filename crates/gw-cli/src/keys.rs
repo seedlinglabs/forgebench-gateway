@@ -1,4 +1,4 @@
-//! `keys`: client keys in a local SQLite registry. Replaces `manage_keys.py`.
+//! `keys`: client keys in a local SQLite registry.
 
 use crate::args::{Line, Need, Opt, Stop, Word, any, parse};
 use crate::keyfile::{Failure, KeyFile, check_output};

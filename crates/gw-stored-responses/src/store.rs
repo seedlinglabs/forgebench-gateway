@@ -1,5 +1,4 @@
-//! Encrypted records of stored responses, in the ledger's own database. Ports
-//! `response_store.py` and `resource_ledger.py`: same tables, same ciphertext.
+//! Encrypted records of stored responses, in the ledger's own database.
 //!
 //! Every change that goes with money is an [`OperationWrite`] and commits with it.
 

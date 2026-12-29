@@ -1,5 +1,4 @@
-//! Send a request with an idempotency key at most once. Port of `valkey_idempotency.py` and
-//! the shared rules of `idempotency.py`.
+//! Send a request with an idempotency key at most once.
 //!
 //! A claim is permission to send. A crash or a lost reply leaves the claim active for good,
 //! because nobody can know whether the request went out. Nothing here reclaims it.

@@ -86,7 +86,6 @@ of it, use abandon. A claim younger than ten minutes is refused, because its req
 on the way. For a claim made by Python that time begins with the first abandon.
 Run deletes only while no gateway deletes a file. No command submits or cancels a batch."#;
 
-/// Python: `reconcile_batches.py`. `abandon` and `deletes` are new.
 fn batches(args: &[OsString], io: &mut Io<'_>, tool: Option<Batches>) -> u8 {
     const ACTIONS: [&str; 6] = ["inspect", "release", "bind", "refresh", "abandon", "deletes"];
     let action = match args {

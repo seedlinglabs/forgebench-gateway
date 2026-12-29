@@ -1,5 +1,4 @@
-//! Rolling minutes in one SQLite file. Port of `sqlite_rate_limit.py`. Python and native
-//! may use the file at the same time.
+//! Rolling minutes in one SQLite file. The Python gateway may use the file at the same time.
 //!
 //! A row with no deadline is a hold. After a crash, holds stay until an operator removes
 //! them.

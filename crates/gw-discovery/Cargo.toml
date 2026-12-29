@@ -3,7 +3,7 @@ name = "gw-discovery"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.93"
-description = "Model lists, estimates, metrics and reply caches of the native ForgeBench gateway"
+description = "Model lists, estimates, metrics and reply caches of the ForgeBench gateway"
 license = "LicenseRef-Proprietary"
 publish = false
 

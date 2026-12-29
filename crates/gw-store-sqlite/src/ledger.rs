@@ -1,5 +1,5 @@
-//! The ledger's rules, ported from `sqlite_budget.py`. Everything here runs inside a
-//! transaction that the caller opened with `BEGIN IMMEDIATE`, or `BEGIN` for reads.
+//! The ledger's rules. Everything here runs inside a transaction that the caller opened with `BEGIN
+//! IMMEDIATE`, or `BEGIN` for reads.
 
 use crate::files::{ensure_attempt_kind, has_attempt_kind, has_group_schema};
 use crate::text::{dump_list, is_blank, py_int, valid_request_id};

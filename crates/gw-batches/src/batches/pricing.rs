@@ -1,5 +1,4 @@
-//! What a batch may cost and what it did cost. Ported from `batch_pricing.py` and the counting
-//! half of `batch_contract.py`.
+//! What a batch may cost and what it did cost.
 //!
 //! The quote is made once, when the batch is submitted. It is stored with the job, and settlement
 //! uses its prices, even if the policy has others by then.

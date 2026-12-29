@@ -1,5 +1,4 @@
-//! Checks a result file and rewrites it for the client. Ported from `batch_output.py` and `usage`
-//! in `batch_contract.py`.
+//! Checks a result file and rewrites it for the client.
 //!
 //! One pass both writes the public rows and counts the tokens, so the file that is charged and
 //! the file that is shown are the same. One bad row refuses the whole file: a missing or repeated

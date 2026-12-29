@@ -1,5 +1,4 @@
-//! `ledger stored`: spend of stored responses that a crash left open. Replaces
-//! `reconcile_stored.py`.
+//! `ledger stored`: spend of stored responses that a crash left open.
 
 use crate::request::{Answer, Fields, Refused, count, is_hex, object, units};
 use crate::{Env, paths};

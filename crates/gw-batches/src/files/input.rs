@@ -1,5 +1,4 @@
-//! Checks and rewrites a batch input. Ported from `batch_input.py` and `prepare` in
-//! `batch_contract.py`.
+//! Checks and rewrites a batch input.
 //!
 //! The upload is checked once when it arrives and again when a batch is made from it, from the
 //! bytes that the provider then has. One line is parsed at a time.

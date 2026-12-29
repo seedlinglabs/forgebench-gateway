@@ -1,4 +1,4 @@
-//! Errors that are safe to show. Ports `providers/errors.py` and parts of `gateway_core/errors.py`.
+//! Errors that are safe to show.
 
 use bytes::Bytes;
 use gw_types::{

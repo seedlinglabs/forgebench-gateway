@@ -1,5 +1,4 @@
-//! The provider's own request ID, for reconciling a charge later. Ports the transport half of
-//! `gateway_core/budget_evidence.py`.
+//! The provider's own request ID, for reconciling a charge later.
 
 use gw_types::Family;
 

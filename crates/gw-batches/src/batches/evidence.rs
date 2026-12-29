@@ -1,5 +1,4 @@
-//! What the provider says about a job, and what of that is believed. Ported from `_snapshot` and
-//! `public` in `standalone_batch_jobs.py`.
+//! What the provider says about a job, and what of that is believed.
 
 use crate::batches::pricing::{TERMINAL, completed, count};
 use crate::batches::{Job, Phase};

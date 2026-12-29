@@ -1,4 +1,4 @@
-//! The routes. Ported from `Serving` in `standalone_batches.py`.
+//! The routes.
 //!
 //! The order of the steps is the point of this file. A client key is looked up again right before
 //! anything is sent and right before anything is shown, so a revoked key gets nothing that began

@@ -1,5 +1,4 @@
-//! Concurrency tickets that never expire. Port of `valkey_slots.py` and the shared half of
-//! `standalone_concurrency.py`.
+//! Concurrency tickets that never expire.
 //!
 //! A crash or a lost reply can leave a ticket held. Only an operator may return it, after
 //! confirming that its owner has stopped.

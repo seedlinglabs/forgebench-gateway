@@ -1,5 +1,5 @@
-//! One finished text turn, kept encrypted so that a follow-up can repeat it. Ports
-//! `stored_history.py`. Nothing here looks up a record or sends a request.
+//! One finished text turn, kept encrypted so that a follow-up can repeat it. Nothing here looks up
+//! a record or sends a request.
 
 use crate::contract::{self, TEXT_MODELS};
 use crate::json::{

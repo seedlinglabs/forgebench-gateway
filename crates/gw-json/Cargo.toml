@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.93"
 publish = false
-description = "Strict JSON for the native gateway: spans, splicing, ordered values and json.dumps output"
+description = "Strict JSON for the gateway: spans, splicing, ordered values and json.dumps output"
 
 [dependencies]
 bytes = "1"

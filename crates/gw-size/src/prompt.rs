@@ -1,4 +1,4 @@
-//! What a request may cost before it is sent (`prompt_sizing.py`).
+//! What a request may cost before it is sent.
 
 use crate::json_size::{json_tokens_and_ascii_size, str_len, truthy};
 use crate::media::{self, AUDIO_TOKENS_PER_SECOND, CLAUDE_IMAGE_TOKENS, Dims, FilePart};

@@ -3,7 +3,7 @@ name = "gw-types"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.93"
-description = "Shared types and traits of the native ForgeBench gateway"
+description = "Shared types and traits of the ForgeBench gateway"
 publish = false
 
 [dependencies]

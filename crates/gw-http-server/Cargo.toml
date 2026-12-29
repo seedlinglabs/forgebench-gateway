@@ -3,7 +3,7 @@ name = "gw-http-server"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.93"
-description = "HTTP/1.1 server half of gw-http: strict framing, TLS, limits, graceful stop and the bridge to Python"
+description = "HTTP/1.1 server: strict framing, TLS, limits, graceful stop and the bridge to the Python gateway"
 license = "LicenseRef-Proprietary"
 publish = false
 

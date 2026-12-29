@@ -1,5 +1,4 @@
-//! The encrypted tables inside the spend database, ported from `resource_ledger.py` and the
-//! constructor of `batch_store.py`.
+//! The encrypted tables inside the spend database.
 //!
 //! Every call opens its own connection, and commits before it returns. Files and
 //! batches change rarely, so this costs nothing and needs no thread of its own.

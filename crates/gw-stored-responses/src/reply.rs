@@ -1,4 +1,4 @@
-//! What the provider may answer. Ports the reading half of `stored_responses.py`.
+//! What the provider may answer.
 //!
 //! The client never gets the provider's reply. It gets a new one, built from the fields that
 //! were understood, without any ID of the provider.

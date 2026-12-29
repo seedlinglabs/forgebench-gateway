@@ -1,4 +1,4 @@
-//! Who may do what with a stored response, and what it costs. Ports `standalone_stored.py`.
+//! Who may do what with a stored response, and what it costs.
 //!
 //! The order of a create never changes, and each step leaves the ledger so that the money of an
 //! interrupted call can be found:

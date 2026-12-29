@@ -1,4 +1,4 @@
-//! `ledger slots`: concurrency tickets in Valkey. Replaces `reconcile_valkey_slots.py`.
+//! `ledger slots`: concurrency tickets in Valkey.
 
 use crate::Env;
 use crate::request::{Answer, Fields, Refused, amount, is_blank, is_hex, object};
