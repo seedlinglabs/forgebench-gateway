@@ -34,7 +34,7 @@ impl MemorySlots {
     fn take(&self, client: &str) -> Result<Option<SlotTicket>, StoreError> {
         let mut state = lock(&self.state);
         let mut scopes = Vec::with_capacity(2);
-        // A full client cap answers before an unknown team does, as in Python.
+        // A full client cap answers before an unknown team does.
         for team in [false, true] {
             let cap = if team { self.config.team(client)? } else { self.config.client(client)? };
             let Some((name, cap)) = cap else { continue };

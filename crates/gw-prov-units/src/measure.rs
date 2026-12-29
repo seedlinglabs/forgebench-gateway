@@ -80,7 +80,7 @@ fn pages(body: Node<'_>) -> Option<u64> {
     if inline.mime.eq_ignore_ascii_case("application/pdf") { pdf_pages(&inline.data) } else { None }
 }
 
-/// What a reply says it used: Python's `UnitOutcome`.
+/// What a reply says it used.
 ///
 /// Most of these calls have no price a policy can express, so their [`Proof`] stays unknown.
 /// Minute limits still replace their estimate with `actual`.

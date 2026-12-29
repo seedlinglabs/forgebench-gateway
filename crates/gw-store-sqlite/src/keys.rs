@@ -1,4 +1,4 @@
-//! Client keys in SQLite. Ported from `sqlite_client_keys.py`.
+//! Client keys in SQLite.
 //!
 //! [`KeyRegistry`] changes keys and blocks its thread. [`SqliteKeys`] looks them up for
 //! requests. Its own thread proves with `PRAGMA data_version` that grants in memory still

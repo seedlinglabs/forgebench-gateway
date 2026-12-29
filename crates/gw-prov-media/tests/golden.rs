@@ -152,7 +152,7 @@ fn run(case: &Case, replies: &[Reply], counts: &mut Counts) -> Result<Observed, 
         Err(error) => {
             let mut seen = refused(&error);
             if let [attempt] = &case.attempts[..] {
-                // Python had admitted the call already. The ruling is to refuse before that.
+                // Python had admitted the call already. We refuse before that.
                 let size = size.map_err(|e| e.to_string())?;
                 if attempt.call != call(&size)
                     || attempt.outcome.as_ref().is_none_or(|o| o.state != "failed")

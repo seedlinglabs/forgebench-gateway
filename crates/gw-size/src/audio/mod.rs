@@ -172,7 +172,6 @@ pub fn looks_like_audio(data: &[u8]) -> bool {
 
 /// The length to hold for an upload. `filename` only helps to tell formats apart.
 ///
-/// Python's `probe_seconds`.
 ///
 /// # Errors
 /// When the upload isn't audio, contradicts itself or is longer than `limit` seconds.

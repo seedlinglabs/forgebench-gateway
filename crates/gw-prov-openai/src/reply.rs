@@ -124,7 +124,7 @@ pub(crate) fn quoted(text: &str) -> Vec<u8> {
     py_dumps(&text.into(), PyStyle::CompactUnicode).unwrap_or_default().into_bytes()
 }
 
-/// The status and text of an `error` that came with a 2xx status. Python's `_provider_error`.
+/// The status and text of an `error` that came with a 2xx status.
 pub(crate) fn provider_error(text: &str, span: Range<usize>) -> (u16, String) {
     let raw = text.get(span).unwrap_or_default();
     // Text that only Python reads, such as NaN, stays as it is.

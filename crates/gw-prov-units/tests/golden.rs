@@ -83,7 +83,7 @@ fn run(case: &Case, replies: &[Reply], seen: &mut &'static str) -> Result<Observ
     };
     let (Ok(body), true, false) = (body, known, outer) else {
         *seen = "pipeline";
-        // Python takes the last of two equal keys. The approved ruling refuses the request.
+        // Python takes the last of two equal keys. This gateway refuses the request.
         return if refused || repeated {
             Ok(nothing)
         } else {

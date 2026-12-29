@@ -2,7 +2,7 @@
 
 use sha2::{Digest, Sha256};
 
-/// Where one client's identical request is stored: Python's `BoundedResponseCache.key`.
+/// Where one client's identical request is stored.
 ///
 /// `scope` is random per process, `credential` is the SHA-256 of the client's key, and `raw` is
 /// the request body exactly as received. The client ID varies in length, so it is hashed first.

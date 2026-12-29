@@ -430,7 +430,7 @@ fn choices(c: &mut Check<'_>, facts: &mut Facts<'_>) -> Read<bool> {
 }
 
 /// Write an event with new data, keeping its other fields, such as `id` and `event`. Data over
-/// several lines becomes one line. Python's `_replace_event_data`.
+/// several lines becomes one line.
 fn replace_data(raw: &[u8], out: &mut Vec<u8>, data: impl FnOnce(&mut Vec<u8>)) {
     let body = raw.strip_suffix(b"\n\n");
     if raw.starts_with(b"data:") && body.is_some_and(|b| memchr::memchr(b'\n', b).is_none()) {

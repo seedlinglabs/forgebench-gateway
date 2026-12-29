@@ -1,4 +1,4 @@
-//! Stand-ins for `gw-types`, with the names and shapes of INTERFACES.md section 8.
+//! What the stores answer.
 use bytes::Bytes;
 use std::{fmt, future::Future, pin::Pin, time::Duration};
 

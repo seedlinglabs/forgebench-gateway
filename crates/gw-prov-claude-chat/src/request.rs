@@ -603,7 +603,6 @@ pub(crate) fn normalize(body: &mut Node<'_>) -> bool {
     unset || replayed
 }
 
-/// Python's `replay_message`.
 fn replay(message: &mut Node<'_>) -> bool {
     if !message.get("role").is_some_and(|role| role.is("assistant")) {
         return false;

@@ -201,7 +201,6 @@ Create a new standalone ledger offline and print the policy's budget_ledger_id.
     }
 }
 
-/// Python: `reconcile_policy.py`.
 fn sqlite(action: &str, mut fields: Fields, _: Env<'_>) -> Answer<Value> {
     let path = fields.path()?;
     if action == "pending" {
@@ -248,7 +247,6 @@ fn settlement(fields: &mut Fields) -> Answer<reconcile::Settlement> {
     Ok(reconcile::Settlement::new(actual, evidence, "checked")?)
 }
 
-/// Python: `reconcile_budget.py`.
 fn scope(action: &str, mut fields: Fields, _: Env<'_>) -> Answer<Value> {
     let path = fields.path()?;
     let scope = ScopeCap { scope: fields.text("scope")?, cap: fields.amount("limit")? };

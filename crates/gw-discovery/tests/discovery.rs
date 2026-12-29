@@ -1,6 +1,6 @@
 //! Compares every discovery and estimate route with the Python gateway on generated setups.
 //!
-//! Needs Python with the gateway on PYTHONPATH, as in the build image. GW_CASES and GW_SEED change
+//! Needs Python with the gateway on PYTHONPATH. GW_CASES and GW_SEED change
 //! the sample.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 
@@ -31,7 +31,7 @@ fn charge(config: &Config, caller: &Caller) -> Result<(), Refusal> {
     if known { Ok(()) } else { Err(Refusal { error: refusal, headers: Vec::new() }) }
 }
 
-/// What P14 does around this crate: the operation grant, and routes that are turned off.
+/// What the server does around this crate: the operation grant, and routes that are turned off.
 fn answer(
     config: &Config,
     discovery: &Discovery,
@@ -111,7 +111,7 @@ fn answer(
 
 #[test]
 fn answers_match_python() {
-    let folder = std::env::temp_dir().join(format!("P25-discovery-{}", std::process::id()));
+    let folder = std::env::temp_dir().join(format!("gw-discovery-{}", std::process::id()));
     std::fs::create_dir(&folder).unwrap();
     std::fs::set_permissions(&folder, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
     let (count, seed) = (number("GW_CASES", 300), number("GW_SEED", 1));

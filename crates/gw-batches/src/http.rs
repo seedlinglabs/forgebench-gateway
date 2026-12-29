@@ -1,4 +1,4 @@
-//! One bounded exchange with the provider. Ported from `batch_transport.py`.
+//! One bounded exchange with the provider.
 
 use crate::error::{Error, Result};
 use bytes::{Bytes, BytesMut};

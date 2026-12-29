@@ -1,4 +1,4 @@
-//! Second reader's tests. Each one failed before the fix it names.
+//! Failed reads, a locked or full disk, and callers that give up.
 
 use gw_store_sqlite::{
     ClientAccess, KeyRegistry, SettleError, SqliteBudget, SqliteKeys, digest, prepare_budget_db,
@@ -18,7 +18,7 @@ impl Dir {
     fn new() -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("gw-review-{}-{n}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("gw-failures-{}-{n}", std::process::id()));
         std::fs::create_dir(&path).unwrap();
         std::fs::set_permissions(&path, PermissionsExt::from_mode(0o700)).unwrap();
         Self(path)

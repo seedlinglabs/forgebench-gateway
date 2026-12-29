@@ -16,7 +16,7 @@ def main():
     action, root = sys.argv[1], Path(sys.argv[2]).resolve()
     sys.path.insert(0, str(HERE))
     if action == "read":
-        sys.path = [p for p in sys.path if "shim" not in p] + [str(HERE.parents[4] / "wt-rc5")]
+        sys.path = [p for p in sys.path if "shim" not in p]
         import cryptography
         from cryptography.fernet import Fernet
         from forgebench_gateway.gateway_core.batch_store import BatchStore

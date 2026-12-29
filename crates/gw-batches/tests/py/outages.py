@@ -1,4 +1,4 @@
-"""Second reader's cases for P28. usage: rev_p26.py [NAME...]"""
+"""Batches that were abandoned, damaged or polled twice. usage: outages.py [NAME...]"""
 import json
 import random
 import sys

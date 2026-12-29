@@ -3,7 +3,7 @@
 //! Empty content, unusual finish reasons and refusals are all valid. A stream is held back
 //! only until its first meaningful delta, because the first event may just name the speaker.
 //! Until then nothing was sent, so the caller can still answer with an error or try another
-//! provider. This is Python's enforce mode; `off` and `observe` were dropped (D8).
+//! provider.
 
 use crate::markers::{MARKERS, found};
 use crate::scan::{Want, project, truthy};
@@ -85,7 +85,7 @@ pub enum Verdict {
 /// Checks one Chat stream.
 ///
 /// A whole chunk is judged before any of it is sent. A tool call that shares a chunk with the
-/// first content is therefore still rejected, as in Python.
+/// first content is therefore still rejected.
 #[derive(Debug)]
 pub struct ReplyContract {
     tools: bool,

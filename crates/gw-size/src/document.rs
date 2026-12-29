@@ -61,7 +61,6 @@ pub(crate) fn split_data_uri(uri: &str) -> Option<(&str, &str)> {
 /// Pages of a PDF by its `/Type /Page` objects. `None` if there is none, or if some may be hidden
 /// in object streams.
 ///
-/// Python's `pdf_pages`.
 #[must_use]
 pub fn pdf_pages(raw: &[u8]) -> Option<u64> {
     if memmem::find(raw, b"/ObjStm").is_some() {

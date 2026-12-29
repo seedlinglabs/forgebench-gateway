@@ -1,4 +1,4 @@
-//! UTC-aligned request and token limits. Port of `valkey_rate_limit.py`.
+//! UTC-aligned request and token limits.
 //!
 //! The server's clock defines the minute. A committed charge ends with its minute. A hold
 //! survives until it is committed or released, so a crash can leave one for an operator.

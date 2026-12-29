@@ -1,5 +1,5 @@
-//! Short runs of the tests against the Python gateway. README.md has the long ones.
-//! They need the `fb-rust` image, `run.sh` and `--features oracle`.
+//! Short runs of the comparisons with the Python gateway. They need it on PYTHONPATH, and
+//! `--features oracle`.
 #![cfg(feature = "oracle")]
 #![allow(clippy::unwrap_used)]
 
@@ -41,6 +41,6 @@ fn single_cases() {
     python("cases.py", &[]);
 }
 #[test]
-fn second_reader() {
-    python("rev_p26.py", &[]);
+fn outages() {
+    python("outages.py", &[]);
 }

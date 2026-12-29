@@ -1,7 +1,7 @@
 //! The encrypted tables inside the spend database, ported from `resource_ledger.py` and the
 //! constructor of `batch_store.py`.
 //!
-//! Every call opens its own connection, as Python does, and commits before it returns. Files and
+//! Every call opens its own connection, and commits before it returns. Files and
 //! batches change rarely, so this costs nothing and needs no thread of its own.
 
 use crate::error::{Error, Result};

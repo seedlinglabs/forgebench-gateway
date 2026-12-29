@@ -1,4 +1,4 @@
-//! Second reader's attacks on the tool checks, the retry and the splice.
+//! Attacks on the tool checks, the retry and the splice.
 #![allow(clippy::unwrap_used, clippy::panic)]
 
 mod common;

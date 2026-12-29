@@ -1,5 +1,5 @@
 //! Runs tests/differential.py, one test per section. It needs Python with the gateway's
-//! dependencies and `valkey-server`, as in the `fb-rust` image.
+//! dependencies and `valkey-server`.
 use std::{env, path::PathBuf, process::Command, sync::Mutex};
 
 /// One at a time: each section runs its own server and several processes.

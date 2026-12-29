@@ -3,7 +3,7 @@
     python oracle.py OUT SEED STREAMS OTHERS [CORPUS]
 
 tests/python.rs runs this and compares. Every stream is fed to Python whole, byte by byte, cut at
-every single position and at 20 random sets of positions. Needs PYTHONPATH=/p/src and, for AWS
+every single position and at 20 random sets of positions. Needs the gateway on PYTHONPATH and, for AWS
 streams, botocore (GW_WIRE_BOTOCORE names a directory that holds it). Recorded streams are always cut
 in 22 ways, and at every position if they are in the shard GW_WIRE_SHARD=i/n, by default 0/20.
 """

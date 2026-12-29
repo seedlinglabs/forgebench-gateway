@@ -1,4 +1,4 @@
-//! Second reader's tests for P26.
+//! Large requests and a busy ledger hold nobody else up.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod support;
 

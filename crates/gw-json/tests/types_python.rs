@@ -1,7 +1,7 @@
-//! The differential test of `gw-types`: 200,000 texts against the Python gateway.
+//! 200,000 texts against the Python gateway.
 //!
 //! Needs `python3` with the gateway's dependencies and its source on `PYTHONPATH`:
-//! `PYTHONPATH=/p/src cargo test --test types_python -- --ignored`
+//! `cargo test --test types_python -- --ignored`
 
 use bytes::Bytes;
 use gw_json::{JsonText, PyStyle, py_dumps};

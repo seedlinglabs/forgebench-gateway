@@ -11,7 +11,7 @@
 //! | `azureai` | [`FoundryChat`] | OpenAI Chat, text only |
 //! | `cohere` | [`CohereChat`] | Cohere v2, text only |
 //!
-//! Use [`register`] to add them all. README.md lists the differences from Python.
+//! Use [`register`] to add them all.
 
 mod azure;
 mod bedrock;

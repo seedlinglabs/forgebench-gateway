@@ -3,7 +3,7 @@
 It wraps the shared adapters and httpx.MockTransport while those tests run offline, and
 writes one JSON line per call: what the adapter was asked, and what the mock answered.
 Nothing here records behaviour. merge_harvest.py turns the lines into inputs, and the
-recorder runs those through ../src. Usage is in README.md.
+recorder runs those through the gateway. Usage is in README.md.
 """
 
 import base64

@@ -62,7 +62,7 @@ fn write_value(out: &mut String, value: &Value, sort: bool) -> Result<(), NotFin
         Value::Object(members) => {
             let mut members: Vec<_> = members.iter().collect();
             if sort {
-                // UTF-8 order is code point order, as in Python.
+                // UTF-8 order is code point order.
                 members.sort_by(|a, b| a.0.cmp(&b.0));
             }
             out.push('{');

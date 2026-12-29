@@ -24,7 +24,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::oneshot;
 
-/// How long a call waits for other processes, as in Python.
+/// How long a call waits for other processes.
 const BUSY: Duration = Duration::from_secs(5);
 /// How long a write goes on when nobody waits for it any more. Giving up on a refund or a
 /// settlement leaves a hold that a person must reconcile.

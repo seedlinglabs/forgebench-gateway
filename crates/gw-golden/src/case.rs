@@ -96,7 +96,7 @@ pub struct Response {
     pub clean: bool,
 }
 
-/// `Call` of INTERFACES.md section 5, with plain types.
+/// `gw_types::Call` with plain types.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Call {
     pub op: String,

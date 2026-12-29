@@ -1,7 +1,7 @@
 //! Golden cases recorded from the Python gateway.
 //!
 //! Load cases, let a [`Subject`] handle each request, and get a [`Report`] of every place
-//! where it disagrees with Python and no ruling allows it.
+//! where it disagrees with the recording and no ruling allows it.
 //!
 //! ```no_run
 //! use gw_golden::{Case, Observed, Options, Reply, Rulings, load_all, replay};

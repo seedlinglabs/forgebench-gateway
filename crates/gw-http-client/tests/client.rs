@@ -407,7 +407,7 @@ async fn provider_errors_are_masked_and_bounded() {
         assert_eq!((e.sent, e.proof), (Sent::Maybe, Proof::Unknown));
         assert!(!format!("{e:?}").contains(KEY));
     }
-    // The explanation is cut off. A stream still reports the status, as in Python.
+    // The explanation is cut off. A stream still reports the status.
     let server = Server::start(None, |mut s, _| async move {
         read_request(&mut s).await;
         write(&mut s, "HTTP/1.1 503 X\r\nretry-after: 9\r\ncontent-length: 100\r\n\r\nhalf a key")

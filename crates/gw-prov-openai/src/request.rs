@@ -214,7 +214,7 @@ impl Messages {
         self.each(|message| Ok(strip_key(message, CACHE)))
     }
 
-    /// What every translated request needs: Python's `_message`.
+    /// What every translated request needs.
     fn normalize(&mut self) -> Checked<()> {
         if let Self::Plain { facts, edits, bound, .. } = self {
             for role in &facts.developer {
@@ -525,7 +525,6 @@ impl<'p> Builder<'p, '_> {
         }
     }
 
-    /// Python's `_Request.build`.
     fn shared(&mut self) -> Checked<Fields<'p>> {
         let (payload, model, rules) = (self.payload, self.model, self.provider.rules);
         let extra: &[&str] = if rules == Rules::OpenRouter { &OPENROUTER_EXTRA } else { &[] };
@@ -710,7 +709,7 @@ impl<'p> Builder<'p, '_> {
             && is(schema.and_then(|s| s.get("type")), "object")
     }
 
-    /// The options and shapes that text providers take. Python's `_validate`.
+    /// The options and shapes that text providers take.
     fn validate(&self, allowed: &[&[&str]]) -> Checked<()> {
         need(self.payload.only(allowed))?;
         if let Some(options) = self.payload.member("stream_options") {
@@ -728,7 +727,6 @@ impl<'p> Builder<'p, '_> {
         self.tools.validate()
     }
 
-    /// Python's `direct_chat.build_request`.
     fn direct(&mut self) -> Checked<Fields<'p>> {
         let (payload, model) = (self.payload, self.model);
         let name = self.provider.name;
@@ -847,7 +845,6 @@ impl<'p> Builder<'p, '_> {
         }
     }
 
-    /// Python's `openai_reasoning_request`.
     fn reasoning(&mut self) -> Checked<Fields<'p>> {
         self.validate(&[&DIRECT])?;
         let mut out = Fields::from(self.payload, |_| true);
@@ -903,7 +900,6 @@ impl<'p> Builder<'p, '_> {
         self.finish_openai(out)
     }
 
-    /// Python's `openai_search_request`.
     fn search(&mut self) -> Checked<Fields<'p>> {
         self.validate(&[&SEARCH])?;
         if let Messages::Tree { list, .. } = &self.messages {

@@ -7,8 +7,7 @@
 //! - [`SlotDirectory`]: what a Python slot directory was set up for. Read only.
 //! - [`RateHeaders`]: the `x-ratelimit-*` response headers.
 //!
-//! Every answer, stored row and header equals the Python gateway's. The README lists
-//! the few intended differences.
+//! The Python gateway can use the same files at the same time.
 
 mod database;
 mod headers;

@@ -1,4 +1,4 @@
-//! Second reader's tests for P04.
+//! Providers and proxies that misbehave, and callers that give up.
 
 mod common;
 
@@ -96,7 +96,7 @@ async fn hexadecimal_addresses_are_refused_in_any_case() {
     assert_eq!(server.accepted(), 0);
 }
 
-/// PORT_MAP: `user-agent: forgebench-gateway/VERSION`.
+/// `user-agent: forgebench-gateway/VERSION`.
 #[tokio::test]
 async fn the_user_agent_has_a_version() {
     let heads = Arc::new(Mutex::new(String::new()));
@@ -128,7 +128,7 @@ async fn the_user_agent_has_a_version() {
 /// request.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn closing_races() {
-    let ca = Ca::new("review");
+    let ca = Ca::new("races");
     for tls in [None, Some(ca.server(&["localhost"])), Some(ca.tls12(&["localhost"]))] {
         let scheme = if tls.is_some() { "https" } else { "http" };
         let seen = Arc::new(Mutex::new(Vec::new()));

@@ -2,7 +2,7 @@
 //! may use the file at the same time.
 //!
 //! A row with no deadline is a hold. After a crash, holds stay until an operator removes
-//! them, as in Python.
+//! them.
 
 use crate::Report;
 use crate::database::{Database, Fault, UNAVAILABLE, hex, random};

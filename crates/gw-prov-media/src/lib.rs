@@ -1,12 +1,12 @@
 //! Images, speech, transcription and audio translation.
 //!
-//! | Module | Replaces in Python |
+//! | Module | Holds |
 //! | --- | --- |
-//! | [`upload`] | `providers/uploads.py`, `audio_upload.py`, `image_upload.py` |
-//! | `images` | `providers/images.py`, `image_edits.py` |
-//! | `speech` | `providers/speech.py` (OpenAI and ElevenLabs) |
-//! | `audio` | `providers/transcription.py`, `mistral_transcription.py`, `deepgram.py`, `audio_translation.py` |
-//! | `quantity` | the media part of `providers/unit_execution.py` |
+//! | [`upload`] | Reads multipart uploads of audio and images |
+//! | `images` | Image generation and edits |
+//! | `speech` | Text to speech, for OpenAI and ElevenLabs |
+//! | `audio` | Transcription and translation, for OpenAI, Mistral and Deepgram |
+//! | `quantity` | The amount that each call is priced by |
 //!
 //! The pipeline reads an upload with [`upload::audio`] or [`upload::images`], looks up the alias
 //! with [`upload::alias`], and then calls the [`Translator`] that [`register`] put in the table.

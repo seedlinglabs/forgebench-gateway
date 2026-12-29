@@ -98,7 +98,7 @@ pub enum Owner {
     },
 }
 
-/// The bridge to Python. No bridge keeps everything native. Removed in the last wave.
+/// The bridge to Python. No bridge keeps everything native.
 pub trait Fallback: Send + Sync {
     /// Decide after authentication and before anything is held.
     fn owner(&self, op: Operation, alias: &str, stream: bool, req: &JsonText) -> Owner;

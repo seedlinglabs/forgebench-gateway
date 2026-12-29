@@ -1,7 +1,7 @@
 //! Compares the parser and `py_dumps` with the Python gateway.
 //!
 //! Needs `python3` with the gateway's dependencies and its source on `PYTHONPATH`:
-//! `PYTHONPATH=/p/src cargo test --test python -- --ignored`
+//! `cargo test --test python -- --ignored`
 
 use bytes::Bytes;
 use gw_types::{JsonText, PyStyle, py_dumps};

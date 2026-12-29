@@ -21,7 +21,7 @@ fn driver() -> &'static PathBuf {
 }
 
 fn run(case: &str) {
-    let reference = std::env::var("GATEWAY_PYTHON").unwrap_or("/p/wt-allowance".into());
+    let reference = std::env::var("PYTHONPATH").unwrap_or_default();
     let ready = Path::new(&reference).exists() && Command::new("valkey-server").arg("--version").output().is_ok();
     if !ready {
         assert!(std::env::var_os("INTEROP_REQUIRED").is_none(), "Needs valkey-server and {reference}");

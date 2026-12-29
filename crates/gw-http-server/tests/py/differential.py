@@ -1,4 +1,4 @@
-"""Paths, aliases, health routes and response IDs against the Python code. Run in the image with PYTHONPATH=/p/src."""
+"""Paths, aliases, health routes and response IDs against the Python code. The gateway has to be on PYTHONPATH."""
 import asyncio, http.client, json, os, random, re, subprocess, sys, time
 from pathlib import Path
 from urllib.parse import unquote

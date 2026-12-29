@@ -1,4 +1,4 @@
-//! Serve a `Handler` from INTERFACES.md, which gets the whole body with the request.
+//! Serve a [`gw_types::Handler`], which gets the whole body with the request.
 use crate::routes;
 use crate::types::{Exchange, Service};
 use gw_types::{BoxFuture, Handler, HttpRequest};

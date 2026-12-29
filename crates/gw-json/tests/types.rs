@@ -1,4 +1,4 @@
-//! The JSON unit tests of `gw-types`, ported so that this crate can replace its module.
+//! What the parser refuses, keeps and prints.
 use bytes::Bytes;
 use gw_json::{Body, JsonError, JsonText, MAX_JSON_DEPTH, Number, PyStyle, Splice, Value, py_dumps};
 

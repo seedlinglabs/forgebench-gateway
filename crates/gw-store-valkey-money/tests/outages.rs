@@ -1,5 +1,4 @@
-//! Second reader's tests for P08. The first six tests need the patches in the crate's root. The
-//! others passed without them.
+//! Lost connections, late replies, broken logs and shutdown never lose or repeat a charge.
 use std::io::Write;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::SeqCst};
@@ -245,7 +244,7 @@ struct Valkey {
 
 impl Valkey {
     fn start(name: &str) -> Self {
-        let folder = std::env::temp_dir().join(format!("p08-review-{name}-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("gw-valkey-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let socket = folder.join("v.sock");
         let child = Command::new("valkey-server")

@@ -119,7 +119,7 @@ impl Rule {
 ///
 /// `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY`, in either case. The lowercase name
 /// wins. A `NO_PROXY` name also covers its subdomains, and `*` turns proxies off. Address
-/// ranges such as `10.0.0.0/8` are not understood, as in Python: they match one address.
+/// ranges such as `10.0.0.0/8` are not understood: they match one address.
 #[derive(Default)]
 pub struct Proxies(Vec<Rule>);
 

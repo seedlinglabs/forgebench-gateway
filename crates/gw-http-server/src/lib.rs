@@ -1,4 +1,5 @@
-//! The HTTP/1.1 server of the native gateway. README.md explains the choices.
+//! The HTTP/1.1 server: strict framing, TLS, limits, a graceful stop, and the bridge to the Python
+//! gateway.
 
 #![forbid(unsafe_code)]
 

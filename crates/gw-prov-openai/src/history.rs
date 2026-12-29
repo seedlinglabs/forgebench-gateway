@@ -1,4 +1,4 @@
-//! Makes signed Gemini turns fit for another provider. Python's `gemini/replay.py`.
+//! Makes signed Gemini turns fit for another provider.
 //!
 //! The gateway's own Gemini replies carry signatures in extra fields and in tool call IDs. When a
 //! client continues such a conversation with another provider, they have to go.

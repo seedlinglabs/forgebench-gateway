@@ -28,7 +28,7 @@ use std::time::Duration;
 type Headers = Vec<(String, String)>;
 
 /// Counters whose sum passes 64 bits are no proof in `gw-wire`, so the hold stays pending where
-/// Python charges. The README lists it.
+/// Python charges.
 const HUGE: &str = "anthropic/messages/reply/usage-huge-count";
 
 /// Python drops the good events that share a read with a bad one, and then answers 502. Cut into

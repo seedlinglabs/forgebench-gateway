@@ -1,4 +1,4 @@
-//! The tables of files and batches, shared with the Python gateway. Ported from `batch_store.py`.
+//! The tables of files and batches, shared with the Python gateway.
 //!
 //! Every method blocks its thread. [`files`](crate::files) and [`batches`](crate::batches) add
 //! what belongs to each kind of object.

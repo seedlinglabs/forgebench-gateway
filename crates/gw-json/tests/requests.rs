@@ -1,5 +1,4 @@
-//! The tests of the prototype's `json.rs`, only reformatted, over its two entry points rebuilt on this
-//! crate's public interface.
+//! Finds, edits and counts in whole requests and replies, through the public interface.
 use bytes::Bytes;
 use gw_json::{JsonText, Number, Value};
 use std::ops::Range;

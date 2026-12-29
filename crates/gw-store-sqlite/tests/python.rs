@@ -1,5 +1,4 @@
-//! Short runs of the tests against the Python gateway. README.md has the long ones.
-//! They need the `fb-rust` image with `PYTHONPATH=/p/src`.
+//! Short runs of the comparisons with the Python gateway. They need it on PYTHONPATH.
 
 use std::path::Path;
 use std::process::Command;

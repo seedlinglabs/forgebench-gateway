@@ -1,15 +1,16 @@
-//! Wire formats of the native gateway: bytes in, facts out. No I/O.
+//! Reads what clients and providers send: bytes in, facts out. No I/O.
 //!
-//! | Module | Replaces in Python |
+//! | Module | Holds |
 //! | --- | --- |
-//! | [`sse`] | `sse_frame.py`, `SseEvents` and `drain_usage_tail` in `providers/streams.py` |
-//! | [`aws`] | `EventStreamDecoder` in `providers/streams.py`, `botocore.eventstream` |
-//! | [`usage`] | `providers/usage.py`, usage part of `harness_wire.py` |
-//! | [`observe`] | `_ObservedStream` and the buffered half of `execute` in `providers/execution.py` |
-//! | [`contract`] | `response_contract.py`, `gateway_core/contracts.py` in enforce mode |
-//! | [`views`] | sizing views of `harness_wire.py` |
-//! | [`text`] | nothing: string ends in JSON that was checked before |
-//! | [`multipart`] | `providers/uploads.py`, Starlette's parser |
+//! | [`sse`] | Splits an event stream, cut anywhere, into whole events |
+//! | [`aws`] | AWS binary event streams |
+//! | [`observe`] | How a reply ended, and whether its usage may be charged |
+//! | [`usage`] | Counters of Messages, Responses and Gemini |
+//! | [`contract`] | Holds a Chat stream back until it has content the client asked for |
+//! | [`views`] | The text of a Messages or Responses request, for sizing |
+//! | [`multipart`] | Uploads. Files are slices of the body |
+//! | [`regex`] | Whether a pattern in a tool schema is valid |
+//! | [`text`] | String ends in JSON that was checked before |
 
 pub mod arrived;
 pub mod aws;

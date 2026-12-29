@@ -113,7 +113,7 @@ fn user_part(part: &mut Value) -> Checked<bool> {
     })
 }
 
-/// The checks and changes that every provider here needs. Python's `_message`.
+/// The checks and changes that every provider here needs.
 pub(crate) fn message(message: &mut Value) -> Checked<bool> {
     let role = message.get("role").and_then(Value::as_str).ok_or(Refusal::Unsupported)?;
     if !ROLES.contains(&role) {
@@ -315,7 +315,7 @@ fn clean_schema(schema: &mut Value, depth: usize) -> Checked<bool> {
     Ok(changed)
 }
 
-/// Clean every function's parameters. Python's `_clean_tools`.
+/// Clean every function's parameters.
 pub(crate) fn clean_tools(tools: &mut Value, openai_host: bool) -> Checked<bool> {
     let mut changed = false;
     for tool in items(tools).ok_or(Refusal::Unsupported)? {

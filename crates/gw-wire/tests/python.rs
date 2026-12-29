@@ -137,7 +137,7 @@ fn counts(c: &Counts, op: Operation) -> Value {
     out
 }
 
-/// The fields of Python's `Outcome`.
+/// What the observer reports.
 fn outcome(seen: &Observed, op: Operation, stream: bool) -> Value {
     let unverified = !stream && seen.usage.is_some() && !seen.verified;
     json!({
@@ -410,7 +410,7 @@ fn stream(case: &Case, report: &mut Report) {
         }
     }
     // The recorder saw the whole gateway. Compare where the observer gets the provider's events
-    // as they are. Azure's adapters (P20, P21) filter and refuse events before it.
+    // as they are. The Azure translators filter and refuse events before it.
     let native = matches!(
         (case["op"].as_str().unwrap(), case["family"].as_str().unwrap()),
         ("chat" | "responses", "openai") | ("messages", "anthropic")

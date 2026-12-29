@@ -1,7 +1,7 @@
 //! Client grants that a trusted control plane keeps current, so that no request has to ask for them.
 //!
 //! [`Grants`] is the [`gw_types::KeyStore`] that requests use. [`Feed`] is the private listener that
-//! changes it. README.md has the wire format and the reasons.
+//! changes it. README.md has the wire format.
 
 #![forbid(unsafe_code)]
 

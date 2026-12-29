@@ -1,5 +1,5 @@
-//! Compares with the Python gateway on generated input. It needs the `fb-rust` image, botocore
-//! and the Python sources: see README.md.
+//! Compares with the Python gateway on generated input. It needs botocore and
+//! the Python gateway on PYTHONPATH.
 //!
 //! `P20_COUNT` is the number of cases of each kind, `P20_SEED` the first seed.
 

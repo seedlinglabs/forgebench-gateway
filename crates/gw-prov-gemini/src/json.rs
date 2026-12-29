@@ -129,7 +129,6 @@ impl<'a> Str<'a> {
         Chars { rest: &self.raw }
     }
 
-    /// Python's `len`.
     pub(crate) fn len(&self) -> usize {
         if self.esc { self.chars().count() } else { self.raw.chars().count() }
     }

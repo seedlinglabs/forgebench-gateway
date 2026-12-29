@@ -220,7 +220,7 @@ fn unrelated(case: &Case) -> Option<&'static str> {
         return Some("reply blocked by the pipeline");
     }
     let parsed = t::JsonText::client(case.request.body.clone().into());
-    parsed.is_err().then_some("body that the native JSON parser refuses, ruling 3.3 or 3.5")
+    parsed.is_err().then_some("a body with a repeated name or too much nesting")
 }
 
 fn run(case: &Case, replies: &[Reply]) -> Result<Observed, String> {

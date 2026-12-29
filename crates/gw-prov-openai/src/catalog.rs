@@ -193,7 +193,7 @@ pub(crate) fn is_openai_chat(model: &str) -> bool {
     OPENAI_CHAT.binary_search_by(|name| name.as_str().cmp(model)).is_ok()
 }
 
-/// An ordinary text model that is newer than the catalog, by its name. Python's `new_model`:
+/// An ordinary text model that is newer than the catalog, by its name. The rule:
 /// `gpt-[5-9](\.[0-9]+)?(-[a-z0-9]+)*`, and none of the words below.
 ///
 /// Models with these words charge for more than tokens or take other parameters.
@@ -216,7 +216,7 @@ pub(crate) fn is_new_model(model: &str) -> bool {
         && !is_openai_chat(model)
 }
 
-/// GPT-5 and GPT-6, which reason. Python's `_gpt5`.
+/// GPT-5 and GPT-6, which reason.
 pub(crate) fn is_gpt5(model: &str) -> bool {
     let last = model.rsplit('/').next().unwrap_or(model);
     (model.contains("gpt-5") || model.contains("gpt-6")) && !last.contains("gpt-5-chat")

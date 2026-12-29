@@ -319,7 +319,7 @@ fn like_python() {
     let env = |name: &str, default: &str| {
         std::env::var(name).ok().filter(|v| !v.is_empty()).unwrap_or_else(|| default.to_owned())
     };
-    let file = std::env::temp_dir().join(format!("P24-{}.jsonl", std::process::id()));
+    let file = std::env::temp_dir().join(format!("gw-media-{}.jsonl", std::process::id()));
     let status = Command::new("python3")
         .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/oracle.py"))
         .arg(&file)

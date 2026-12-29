@@ -1,7 +1,7 @@
 """Compare this crate with the Python gateway's own functions over random requests and replies.
 
     cargo build --release --example oracle
-    PYTHONPATH=/p/wt-tool-holes python3 tests/py/differential.py /target/release/examples/oracle SEED COUNT
+    python3 tests/py/differential.py /target/release/examples/oracle SEED COUNT
 
 The members that a checked reply may keep are those of `reply_members.py`, which only that tree has.
 With an older one, `checked_only` stands in for it.
@@ -752,7 +752,7 @@ def shows_less(ours, theirs):
 
 
 def accepted(part, ours, theirs):
-    """Differences that stay. README.md gives the reasons."""
+    """Differences that stay."""
     if part in ("events", "body") and shows_less(ours, theirs):
         return "key in an error inside a success, which only Python shows"
     if part == "events" and not ours["clean"] and theirs["stream"].startswith(ours["stream"]) and "\n" not in theirs["stream"][len(ours["stream"]):]:

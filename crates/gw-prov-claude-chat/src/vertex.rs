@@ -213,7 +213,7 @@ impl VertexChat {
 }
 
 impl Translator for VertexChat {
-    /// Any name that isn't blank or padded, as in Python.
+    /// Any name that isn't blank or padded.
     fn supports(&self, model: &str) -> bool {
         !model.is_empty() && model == model.trim()
     }

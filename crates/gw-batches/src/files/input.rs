@@ -285,7 +285,7 @@ impl Chat {
     }
 }
 
-/// `_embeddings` for OpenAI. Wider than what a batch supports, as in Python.
+/// `_embeddings` for OpenAI. Wider than what a batch supports.
 fn embeddings(body: &Value, upstream: &str) -> Result<Value> {
     valid(only(body, &["input", "encoding_format", "user", "model", "dimensions"]))?;
     let index = |v: &Value| v.as_number().is_some_and(|n| n.is_int() && !negative(n.as_str()));

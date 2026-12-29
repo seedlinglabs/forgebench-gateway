@@ -1,4 +1,4 @@
-//! The differential test against the Python gateway.
+//! Compares with the Python gateway.
 use std::process::Command;
 
 #[test]

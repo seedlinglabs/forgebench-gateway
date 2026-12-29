@@ -279,7 +279,7 @@ pub fn retry_delay(value: &str, now: f64) -> Option<u64> {
     http_date(value).map(|date| (date as f64 - now).ceil().max(0.0) as u64)
 }
 
-/// Unix seconds of the three date forms in RFC 9110. The weekday is not checked, as in Python.
+/// Unix seconds of the three date forms in RFC 9110. The weekday is not checked.
 fn http_date(text: &str) -> Option<i64> {
     const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
     const LONG: [&str; 7] =

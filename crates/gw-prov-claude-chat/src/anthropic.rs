@@ -67,7 +67,7 @@ impl AnthropicChat {
 }
 
 impl Translator for AnthropicChat {
-    /// Any name that isn't blank or padded, as in Python. A request for a model that isn't a
+    /// Any name that isn't blank or padded. A request for a model that isn't a
     /// Claude model is refused.
     fn supports(&self, model: &str) -> bool {
         !model.is_empty() && model == model.trim()

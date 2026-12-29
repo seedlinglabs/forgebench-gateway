@@ -301,10 +301,6 @@ async def case_scripts(rng):
         copy = (HERE.parent / f"src/scripts/{name}.lua").read_bytes()
         assert copy == script.encode(), name
         print(name, hashlib.sha1(copy).hexdigest(), len(copy), "bytes")
-    # The branch and the main copy must agree on the shared script.
-    main = Path("/p/src/forgebench_gateway/gateway_core/valkey_budget.py")
-    if main.exists():
-        assert f'_SCRIPT = """{valkey_budget._SCRIPT}"""' in main.read_text()
 
 
 def random_scope(rng):

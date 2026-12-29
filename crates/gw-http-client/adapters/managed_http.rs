@@ -1,5 +1,4 @@
-//! Connects stored responses (P26) and batches (P27, P28) to the real provider client.
-//! Proposed as `gw-server/src/managed_http.rs`. `tests/managed.rs` tests this very file.
+//! Connects stored responses and batches to the provider client.
 
 use gw_batches::Http;
 use gw_http_client::{Client, Method, ObjectRequest};

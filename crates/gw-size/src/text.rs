@@ -244,7 +244,6 @@ impl PieceCount {
 
 /// Estimate the tokens of a text. Not a ceiling: that is the UTF-8 length. 0 only for "".
 ///
-/// Python's `estimate_tokens`.
 #[must_use]
 pub fn estimate_tokens(text: &str) -> u64 {
     let (length, wide) = count(text);

@@ -67,7 +67,7 @@ impl Io<'_> {
     }
 }
 
-/// Exit codes, as in Python.
+/// Exit codes.
 const DONE: u8 = 0;
 const FAILED: u8 = 1;
 const MISUSED: u8 = 2;

@@ -1,6 +1,6 @@
 //! The commands against the Python gateway, and the few things Python doesn't have.
 //!
-//! Needs the build image: Python with the gateway on PYTHONPATH, and `valkey-server`. GW_CASES
+//! Needs Python with the gateway on PYTHONPATH, and `valkey-server`. GW_CASES
 //! sets the cases per section and GW_SEED the sample. GW_SKIP_DIFFERENTIAL=1 skips those tests.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 

@@ -445,7 +445,7 @@ async def python_reply(family, tools, alias, raw):
 
 def python_proof(outcome, *, buffered=False):
     usage = outcome.usage
-    # gw-wire takes no counter beyond 64 bits, see its README.
+    # gw-wire takes no counter beyond 64 bits.
     count = lambda v: type(v) is int and 0 <= v < 2**64  # noqa: E731
     if (
         not isinstance(usage, dict) or outcome.usage_unverified
@@ -529,7 +529,7 @@ def frames(data):
 
 
 def without_keys(value):
-    """Python passes on some errors as they are. We hide keys in them, see INTERFACE_NOTES.md."""
+    """Python passes on some errors as they are. We hide keys in them."""
     if isinstance(value, dict):
         return {without_keys(k): without_keys(v) for k, v in value.items()}
     if isinstance(value, list | tuple):

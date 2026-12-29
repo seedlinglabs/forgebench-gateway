@@ -1,5 +1,4 @@
 //! What a client key allows, and the registries that keep grants only in memory.
-//! Ported from `client_keys.py`.
 
 use crate::KeyError;
 use crate::text::is_blank;
@@ -17,7 +16,7 @@ pub struct ClientAccess {
     pub models: BTreeSet<String>,
     /// Exact paths. None leaves endpoints unrestricted. Empty denies all of them.
     pub operations: Option<BTreeSet<String>>,
-    /// Unix seconds. The registry reports it and the caller enforces it, as in Python.
+    /// Unix seconds. The registry reports it and the caller enforces it.
     pub expires_at: Option<i64>,
 }
 impl ClientAccess {
@@ -199,7 +198,7 @@ impl LeasedKeys {
             return Err(KeyError::Invalid("Grant issue time is in the future"));
         }
         let expires_at = issued.checked_add(self.max_age).ok_or(TIME)?;
-        // An old snapshot is accepted and is expired from the start, as in Python.
+        // An old snapshot is accepted and is expired from the start.
         let left = expires_at.saturating_sub(now);
         let deadline = started.checked_add(left).ok_or(TIME)?;
         *current = Some(Arc::new(Snapshot { revision, expires_at, deadline, grants }));
