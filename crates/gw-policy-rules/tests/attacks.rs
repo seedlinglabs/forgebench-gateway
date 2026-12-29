@@ -53,9 +53,7 @@ fn lookalike_tools_never_pass() {
     let offer = r#"{"type":"function","function":{"name":"read"}}"#;
     let ok = |body: &str| request_tools(&json(body), &allowed).is_ok();
     // An escaped spelling is the same name, once decoded.
-    assert!(ok(
-        r#"{"tools":[{"type":"function","function":{"name":"\u0072ead"}}]}"#
-    ));
+    assert!(ok(r#"{"tools":[{"type":"function","function":{"name":"\u0072ead"}}]}"#));
     for bad in LOOKALIKES.into_iter().chain(["shell"]) {
         let bodies = [
             format!(r#"{{"tools":[{offer},{{"type":"function","function":{{"name":"{bad}"}}}}]}}"#),
@@ -81,16 +79,10 @@ fn lookalike_tools_never_pass() {
             r#"{{"choices":[{{"message":{{"role":"assistant"}}}},{{"finish_reason":"stop","message":{{"role":"assistant","tool_calls":[{}]}}}}]}}"#,
             call(bad)
         );
-        assert!(
-            check_response_tools(&json(&reply), &allowed).is_err(),
-            "{reply}"
-        );
+        assert!(check_response_tools(&json(&reply), &allowed).is_err(), "{reply}");
         let rule = format!(r#"{{"m":["{bad}"]}}"#);
         if bad != "shell" && bad != "Read" && bad != "READ" {
-            assert!(
-                compile_tool_allowlists(Some(&json(&rule)), ["m"]).is_err(),
-                "{rule}"
-            );
+            assert!(compile_tool_allowlists(Some(&json(&rule)), ["m"]).is_err(), "{rule}");
         }
     }
     for body in [
@@ -132,10 +124,8 @@ fn a_missing_or_foreign_price_is_never_free() {
         reserve_max_output: false,
     });
     book.text.insert(("openai".into(), "m".into()), flat);
-    book.embeddings
-        .insert(("openai".into(), "e".into()), EmbeddingPrice(2));
-    book.speech
-        .insert(("openai".into(), "s".into()), SpeechPrice(2));
+    book.embeddings.insert(("openai".into(), "e".into()), EmbeddingPrice(2));
+    book.speech.insert(("openai".into(), "s".into()), SpeechPrice(2));
     use Operation::*;
     let all = [
         Chat,
@@ -171,45 +161,19 @@ fn a_missing_or_foreign_price_is_never_free() {
                 (Chat | Messages | Responses | Compact, "openai", "m")
                     | (Embeddings, "openai", "e")
             );
-            assert_eq!(
-                book.estimate(&call).is_ok(),
-                priced,
-                "{op:?} {family} {model}"
-            );
-            let proof = Proof::Final(TokenUsage {
-                prompt: 7,
-                ..TokenUsage::default()
-            });
-            let paid = book.charge(
-                &call,
-                &Outcome {
-                    state: State::Complete,
-                    status: Some(200),
-                    proof,
-                },
-            );
-            assert!(
-                paid != Charge::Exact(Units::ZERO),
-                "{op:?} {family} {model}"
-            );
+            assert_eq!(book.estimate(&call).is_ok(), priced, "{op:?} {family} {model}");
+            let proof = Proof::Final(TokenUsage { prompt: 7, ..TokenUsage::default() });
+            let paid =
+                book.charge(&call, &Outcome { state: State::Complete, status: Some(200), proof });
+            assert!(paid != Charge::Exact(Units::ZERO), "{op:?} {family} {model}");
         }
     }
 }
 
 #[test]
 fn every_small_usage_charges_like_a_token_by_token_bill() {
-    let rates = MessagesRates {
-        normal: 100,
-        read: 10,
-        short: 125,
-        long: 200,
-        output: 500,
-    };
-    let cached = CachedRates {
-        normal: 100,
-        read: 10,
-        output: 500,
-    };
+    let rates = MessagesRates { normal: 100, read: 10, short: 125, long: 200, output: 500 };
+    let cached = CachedRates { normal: 100, read: 10, output: 500 };
     let messages = call(Operation::Messages, "anthropic", "m");
     let chat = call(Operation::Chat, "openai", "m");
     let mut exact = 0;
@@ -250,14 +214,8 @@ fn every_small_usage_charges_like_a_token_by_token_bill() {
         assert_eq!(TextPrice::OpenAiChat(cached).settle(&chat, &seen), want);
         let proof = text_proof(&chat, &seen);
         assert_eq!(
-            TextPrice::OpenAiChat(cached).charge(
-                &chat,
-                &Outcome {
-                    state: State::Complete,
-                    status: Some(200),
-                    proof
-                }
-            ),
+            TextPrice::OpenAiChat(cached)
+                .charge(&chat, &Outcome { state: State::Complete, status: Some(200), proof }),
             want
         );
     }
@@ -294,13 +252,8 @@ fn clock_jumps_leave_the_pool_usable() {
                 retry_on_429: false,
                 replicas: vec![replica; 3],
             };
-            let pool = Pool::new(
-                &config,
-                false,
-                clock.clone(),
-                Arc::new(SystemRandom::default()),
-            )
-            .unwrap();
+            let pool = Pool::new(&config, false, clock.clone(), Arc::new(SystemRandom::default()))
+                .unwrap();
             let (mut live, mut x) = (Vec::new(), seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
             for _ in 0..500 {
                 x ^= x << 13;
@@ -328,10 +281,7 @@ fn clock_jumps_leave_the_pool_usable() {
             }
             live.clear();
             clock.0.store(u64::MAX, SeqCst); // Whatever was set can only expire by now, or within an hour.
-            let later = pool
-                .acquire(Some(10), None, None)
-                .err()
-                .and_then(PoolRefusal::retry_after);
+            let later = pool.acquire(Some(10), None, None).err().and_then(PoolRefusal::retry_after);
             assert!(later.is_none_or(|s| s <= 3600), "{later:?}");
         }
     }
@@ -339,11 +289,7 @@ fn clock_jumps_leave_the_pool_usable() {
 
 #[test]
 fn a_panic_or_cancelled_task_returns_the_place() {
-    let replica = Replica {
-        weight: Some(1),
-        max_parallel_requests: Some(1),
-        ..Replica::default()
-    };
+    let replica = Replica { weight: Some(1), max_parallel_requests: Some(1), ..Replica::default() };
     let config = PoolConfig {
         strategy: Strategy::LatencyBased,
         cooldown_seconds: 0,
@@ -375,10 +321,7 @@ fn a_panic_or_cancelled_task_returns_the_place() {
             .is_err()
         );
     }
-    let both = [
-        pool.acquire(None, None, None),
-        pool.acquire(None, None, None),
-    ];
+    let both = [pool.acquire(None, None, None), pool.acquire(None, None, None)];
     assert!(both.iter().all(Result::is_ok));
 }
 
@@ -400,9 +343,7 @@ fn a_team_only_gets_its_own_tag() {
     let random: Arc<dyn RandomSource> = Arc::new(SystemRandom::default());
     let pools = BTreeMap::from([("m".to_string(), config.bind(&clock, &random).unwrap())]);
     let grant = |tag: Option<&str>| {
-        tag.map(|t| ("m".to_string(), t.to_string()))
-            .into_iter()
-            .collect::<BTreeMap<_, _>>()
+        tag.map(|t| ("m".to_string(), t.to_string())).into_iter().collect::<BTreeMap<_, _>>()
     };
     let grants = BTreeMap::from([
         ("t1".to_string(), grant(Some("a"))),
@@ -422,10 +363,7 @@ fn a_team_only_gets_its_own_tag() {
         assert!(group.pool.acquire(None, None, None).is_ok());
     }
     for client in ["c3", "C1", "c1 ", "t1", ""] {
-        assert_eq!(
-            groups.select(Some(client), "m").err(),
-            Some(GroupError::NotGranted)
-        );
+        assert_eq!(groups.select(Some(client), "m").err(), Some(GroupError::NotGranted));
     }
     assert_eq!(groups.select(None, "m").err(), Some(GroupError::NoClient));
 }

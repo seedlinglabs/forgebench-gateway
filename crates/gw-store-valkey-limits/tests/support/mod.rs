@@ -44,7 +44,11 @@ impl TestClient {
             self.idle.lock().unwrap().push(connection);
             Some(reply)
         };
-        timeout(Duration::from_secs(2), exchange).await.ok().flatten().unwrap_or(Err(ScriptError::Lost))
+        timeout(Duration::from_secs(2), exchange)
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or(Err(ScriptError::Lost))
     }
 }
 

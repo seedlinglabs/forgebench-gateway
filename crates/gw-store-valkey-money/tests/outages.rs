@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gw_store_valkey_money::{
-    Client, Endpoint, Level, Lost, Options, Reply, Transport, UtcDay, ValkeyBudgets, provision_month,
-    read_calendar_report, system_clock,
+    Client, Endpoint, Level, Lost, Options, Reply, Transport, UtcDay, ValkeyBudgets,
+    provision_month, read_calendar_report, system_clock,
 };
 use gw_types::{BoxFuture, BudgetStore, Cap, Hold, StoreError, Units};
 use tokio::io::AsyncReadExt;
@@ -25,7 +25,10 @@ struct Primary {
 impl Transport for Primary {
     fn send<'a>(&'a self, payload: &'a [u8], _: usize) -> BoxFuture<'a, Result<Reply, Lost>> {
         let text = String::from_utf8_lossy(payload);
-        let op = ["reserve", "settle", "snapshots"].into_iter().find(|op| text.contains(op)).unwrap_or("split");
+        let op = ["reserve", "settle", "snapshots"]
+            .into_iter()
+            .find(|op| text.contains(op))
+            .unwrap_or("split");
         // Only an allowance's own hold carries the tag here.
         let op = if op == "reserve" && text.contains(":a110ca7e") { "allowance" } else { op };
         self.ops.lock().unwrap().push(op);
@@ -161,7 +164,9 @@ fn a_connection_attempt_that_vanished_is_not_awaited_again() {
     // Never answers AUTH, so the attempt is still open when its runtime ends.
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
-    let silent = std::thread::spawn(move || listener.accept().map(|(stream, _)| (stream, listener)).unwrap());
+    let silent = std::thread::spawn(move || {
+        listener.accept().map(|(stream, _)| (stream, listener)).unwrap()
+    });
     let endpoint = Endpoint::parse(&format!("redis://:x@127.0.0.1:{port}")).unwrap();
     let client = Arc::new(Client::new(endpoint).unwrap());
     let first = runtime();
@@ -263,14 +268,16 @@ impl Valkey {
     }
 
     fn client(&self) -> Client {
-        Client::new(Endpoint::parse(&format!("unix://{}/v.sock", self.folder.display())).unwrap()).unwrap()
+        Client::new(Endpoint::parse(&format!("unix://{}/v.sock", self.folder.display())).unwrap())
+            .unwrap()
     }
 
     /// Cut every client, in the middle of whatever it is doing.
     fn cut(&self) {
         let command =
             b"*6\r\n$6\r\nCLIENT\r\n$4\r\nKILL\r\n$4\r\nTYPE\r\n$6\r\nnormal\r\n$6\r\nSKIPME\r\n$3\r\nyes\r\n";
-        let mut stream = std::os::unix::net::UnixStream::connect(self.folder.join("v.sock")).unwrap();
+        let mut stream =
+            std::os::unix::net::UnixStream::connect(self.folder.join("v.sock")).unwrap();
         stream.write_all(command).unwrap();
         let mut reply = [0; 64];
         let _ = std::io::Read::read(&mut stream, &mut reply);
@@ -308,7 +315,11 @@ async fn every_unit_is_accounted_for() {
     let limit = 1 << 40;
     let all: Vec<Arc<[Cap]>> = (0..3)
         .map(|i| {
-            let cap = |scope: String| Cap { scope, daily: Some(Units(limit)), monthly: Some(Units(limit)) };
+            let cap = |scope: String| Cap {
+                scope,
+                daily: Some(Units(limit)),
+                monthly: Some(Units(limit)),
+            };
             [cap(format!("client:{i}")), cap("team:t".into())].into()
         })
         .collect();
@@ -323,9 +334,15 @@ async fn every_unit_is_accounted_for() {
                 let give_up = || Duration::from_micros(rand::random_range(0..400));
                 while Instant::now() < end {
                     let estimate = rand::random_range(0..1000);
-                    let hold = Hold { attempt: store.new_attempt(), estimate: Units(estimate), caps: caps.clone() };
+                    let hold = Hold {
+                        attempt: store.new_attempt(),
+                        estimate: Units(estimate),
+                        caps: caps.clone(),
+                    };
                     let admitted = if rand::random_bool(0.1) {
-                        timeout(give_up(), store.reserve(&hold)).await.unwrap_or(Err(StoreError::Unavailable))
+                        timeout(give_up(), store.reserve(&hold))
+                            .await
+                            .unwrap_or(Err(StoreError::Unavailable))
                     } else {
                         store.reserve(&hold).await
                     };
@@ -333,8 +350,14 @@ async fn every_unit_is_accounted_for() {
                     match admitted {
                         Ok(true) => {
                             counts[0].fetch_add(1, SeqCst);
-                            actual = rand::random_range(0..=if rand::random_bool(0.05) { 3000 } else { estimate });
-                            let slow = if rand::random_bool(0.001) { 6000 } else { rand::random_range(0..5) };
+                            actual = rand::random_range(
+                                0..=if rand::random_bool(0.05) { 3000 } else { estimate },
+                            );
+                            let slow = if rand::random_bool(0.001) {
+                                6000
+                            } else {
+                                rand::random_range(0..5)
+                            };
                             sleep(Duration::from_millis(slow)).await;
                             if rand::random_bool(0.03) {
                                 let _ = store.leave_pending(&hold).await;
@@ -345,7 +368,8 @@ async fn every_unit_is_accounted_for() {
                     }
                     let mut settled = false;
                     if rand::random_bool(0.1) {
-                        settled = timeout(give_up(), store.settle(&hold, Units(actual))).await == Ok(Ok(()));
+                        settled = timeout(give_up(), store.settle(&hold, Units(actual))).await
+                            == Ok(Ok(()));
                     }
                     while !settled {
                         settled = match store.settle(&hold, Units(actual)).await {
@@ -386,7 +410,10 @@ async fn every_unit_is_accounted_for() {
         counts[1].load(SeqCst),
         counts[2].load(SeqCst)
     );
-    assert_eq!((balance.committed, balance.held, report.pending_attempts), (spent.load(SeqCst), 0, 0));
+    assert_eq!(
+        (balance.committed, balance.held, report.pending_attempts),
+        (spent.load(SeqCst), 0, 0)
+    );
     assert!(errors.lock().unwrap().is_empty(), "{:?}", errors.lock().unwrap());
 }
 

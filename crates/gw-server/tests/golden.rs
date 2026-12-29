@@ -5,7 +5,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use gw_golden::case::{Accounting, End, header};
-use gw_golden::{Case, Observed, Options, Reply, Report, Response, Exceptions, load_all, replay};
+use gw_golden::{Case, Exceptions, Observed, Options, Reply, Report, Response, load_all, replay};
 use gw_http_client::{Client, Options as ClientOptions, Trust};
 use gw_http_server::{Config as Http, Server, Stop};
 use gw_server::{App, Extras, Reroute, build};
@@ -875,8 +875,12 @@ fn replay_all(corpus: &str) {
                 let mut subject =
                     |case: &Case, replies: &[Reply]| runtime.block_on(run(case, replies, &state));
                 while let Some(case) = cases.get(next.fetch_add(1, SeqCst)) {
-                    let mut one =
-                        replay(std::slice::from_ref(case), &mut subject, exceptions, &options(case));
+                    let mut one = replay(
+                        std::slice::from_ref(case),
+                        &mut subject,
+                        exceptions,
+                        &options(case),
+                    );
                     let before = one.findings.len();
                     one.findings.retain(|f| !only_wording(&f.difference));
                     let why = if before == 0 {

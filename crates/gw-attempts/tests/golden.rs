@@ -10,7 +10,7 @@ mod support;
 use bytes::Bytes;
 use gw_attempts::*;
 use gw_golden::case::{Accounting, End, header};
-use gw_golden::{Case, Observed, Options, Reply, Response, Exceptions, load_all, replay};
+use gw_golden::{Case, Exceptions, Observed, Options, Reply, Response, load_all, replay};
 use gw_policy_rules::{PoolConfig, Replica, Strategy, SystemClock as PoolClock, SystemRandom};
 use gw_types::*;
 use std::collections::BTreeMap;

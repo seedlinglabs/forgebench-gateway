@@ -12,8 +12,8 @@ use common::drive;
 use gw_golden::case::{Accounting, End};
 use gw_golden::replay::Finding;
 use gw_golden::{
-    Attempt, Call as GoldenCall, Case, Observed, Options, Outcome as GoldenOutcome,
-    Proof as GoldenProof, Reply, Response, Exceptions, Sent, TokenCall, load_all, replay,
+    Attempt, Call as GoldenCall, Case, Exceptions, Observed, Options, Outcome as GoldenOutcome,
+    Proof as GoldenProof, Reply, Response, Sent, TokenCall, load_all, replay,
 };
 use gw_http_client::provider_error;
 use gw_prov_messages as p16;
@@ -379,7 +379,8 @@ fn recorded_cases_replay() {
             println!("  {}", ids.join("\n  "));
         }
     }
-    let exceptions = Exceptions::load(&root.join("exceptions.toml")).unwrap_or_default().without_runner();
+    let exceptions =
+        Exceptions::load(&root.join("exceptions.toml")).unwrap_or_default().without_runner();
     let report = replay(&cases, &mut run, &exceptions, &Options::default());
     println!("{total} recorded\n{}", report.text(200));
     let count = cases.iter().filter(|case| unscripted(case)).count();

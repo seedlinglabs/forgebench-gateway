@@ -4,11 +4,7 @@ use crate::types::Value;
 
 /// The last duplicate wins, as in `json.loads`.
 pub(crate) fn get<'a>(object: &'a [(String, Value)], name: &str) -> Option<&'a Value> {
-    object
-        .iter()
-        .rev()
-        .find(|(key, _)| key == name)
-        .map(|(_, value)| value)
+    object.iter().rev().find(|(key, _)| key == name).map(|(_, value)| value)
 }
 
 pub(crate) fn object(value: Option<&Value>) -> Option<&[(String, Value)]> {
@@ -51,8 +47,5 @@ pub(crate) fn truthy(value: Option<&Value>) -> bool {
 
 /// The objects of a list. Anything else yields nothing.
 pub(crate) fn objects(value: Option<&Value>) -> impl Iterator<Item = &[(String, Value)]> {
-    array(value)
-        .unwrap_or_default()
-        .iter()
-        .filter_map(|item| object(Some(item)))
+    array(value).unwrap_or_default().iter().filter_map(|item| object(Some(item)))
 }

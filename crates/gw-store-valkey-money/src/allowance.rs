@@ -139,14 +139,21 @@ impl AllowanceBudget {
             let mut guard = pool.lock();
             let state = &mut *guard;
             if let Some(&(_, estimate)) = state.local.get(&attempt.id) {
-                return if estimate == attempt.estimate { Ok(false) } else { Err(MoneyError::Conflict) };
+                return if estimate == attempt.estimate {
+                    Ok(false)
+                } else {
+                    Err(MoneyError::Conflict)
+                };
             }
             if let Some(key) = state.current
                 && let Some(allowance) = state.allowances.get_mut(&key)
                 && i128::from(attempt.estimate) <= allowance.free
                 && allowance.count < OPEN
                 && Instant::now() < allowance.until
-                && attempt.id.strip_prefix(&*allowance.label).is_some_and(|rest| !gw_types::text::is_blank(rest))
+                && attempt
+                    .id
+                    .strip_prefix(&*allowance.label)
+                    .is_some_and(|rest| !gw_types::text::is_blank(rest))
             {
                 allowance.free -= i128::from(attempt.estimate);
                 allowance.count += 1;
@@ -185,20 +192,41 @@ impl AllowanceBudget {
             let state = &mut *guard;
             match state.local.get(&attempt.id).copied() {
                 None => false,
-                Some((_, estimate)) if estimate != attempt.estimate => return Err(MoneyError::Conflict),
+                Some((_, estimate)) if estimate != attempt.estimate => {
+                    return Err(MoneyError::Conflict);
+                }
                 Some((key, _)) => {
                     if let Some(actual) = actual {
-                        if state.allowances.get(&key).is_some_and(|a| a.spent.saturating_add(actual) > MAX) {
+                        if state
+                            .allowances
+                            .get(&key)
+                            .is_some_and(|a| a.spent.saturating_add(actual) > MAX)
+                        {
                             pool.split(state, key);
                         }
-                        match state.allowances.get(&key).and_then(|allowance| allowance.split.clone()) {
+                        match state
+                            .allowances
+                            .get(&key)
+                            .and_then(|allowance| allowance.split.clone())
+                        {
                             None => pool.settle_local(state, attempt, key, actual),
                             Some(_) if actual > MAX => {
-                                return Err(MoneyError::Invalid("Valkey budget amount exceeds exact integer range"));
+                                return Err(MoneyError::Invalid(
+                                    "Valkey budget amount exceeds exact integer range",
+                                ));
                             }
                             Some(outcome) => {
-                                let name = state.allowances.get(&key).map(|a| a.hold.id.clone()).unwrap_or_default();
-                                let work = pool.clone().settle_split(outcome, name, attempt.clone(), actual);
+                                let name = state
+                                    .allowances
+                                    .get(&key)
+                                    .map(|a| a.hold.id.clone())
+                                    .unwrap_or_default();
+                                let work = pool.clone().settle_split(
+                                    outcome,
+                                    name,
+                                    attempt.clone(),
+                                    actual,
+                                );
                                 pool.spawn(work);
                             }
                         }
@@ -208,11 +236,19 @@ impl AllowanceBudget {
                 }
             }
         };
-        if local { pool.separate(attempt, None).await } else { pool.exact.settle(attempt, actual).await }
+        if local {
+            pool.separate(attempt, None).await
+        } else {
+            pool.exact.settle(attempt, actual).await
+        }
     }
 
     /// Like [`CalendarBudget::correlate`]. The request gets a hold of its own first.
-    pub async fn correlate(&self, attempt: &Attempt, request: &RequestId) -> Result<(), MoneyError> {
+    pub async fn correlate(
+        &self,
+        attempt: &Attempt,
+        request: &RequestId,
+    ) -> Result<(), MoneyError> {
         if self.0.lock().local.contains_key(&attempt.id) {
             return self.0.separate(attempt, Some(request.clone())).await;
         }
@@ -257,7 +293,10 @@ impl AllowanceBudget {
             }
         }
         if stopped || !state.local.is_empty() {
-            (pool.log)(Level::Warning, "Budget allowances left pending at shutdown. Reconcile the ledger.");
+            (pool.log)(
+                Level::Warning,
+                "Budget allowances left pending at shutdown. Reconcile the ledger.",
+            );
         }
     }
 
@@ -429,7 +468,8 @@ impl Pool {
             self.close(state, key);
             return false;
         }
-        let timer = self.after(start + (until - start).mul_f64(RENEW), move |own, state| own.renew(state, key));
+        let timer = self
+            .after(start + (until - start).mul_f64(RENEW), move |own, state| own.renew(state, key));
         if let Some(allowance) = state.allowances.get_mut(&key) {
             allowance.timer = timer;
         }
@@ -458,7 +498,10 @@ impl Pool {
     }
 
     fn renew(self: &Arc<Self>, state: &mut State, key: u64) {
-        let Some(allowance) = state.allowances.get_mut(&key).filter(|allowance| !allowance.closed) else { return };
+        let Some(allowance) = state.allowances.get_mut(&key).filter(|allowance| !allowance.closed)
+        else {
+            return;
+        };
         allowance.timer = self.after(allowance.until, move |own, state| own.close(state, key));
         self.refill(state);
     }
@@ -471,7 +514,8 @@ impl Pool {
         state.retire(key);
         let Some(allowance) = state.allowances.get_mut(&key) else { return };
         if allowance.count > 0 {
-            allowance.timer = self.after(Instant::now() + GRACE, move |own, state| own.split(state, key));
+            allowance.timer =
+                self.after(Instant::now() + GRACE, move |own, state| own.split(state, key));
         } else {
             self.settle_allowance(state, key);
         }
@@ -538,7 +582,10 @@ impl Pool {
     fn unsettled(&self, hold: &Attempt, spent: u64) -> OnDrop<impl FnOnce() + Send + use<>> {
         let (log, id) = (self.log.clone(), hold.id.clone());
         OnDrop(Some(move || {
-            log(Level::Error, &format!("Budget hold {id} may still be pending. Known spend: {spent}"));
+            log(
+                Level::Error,
+                &format!("Budget hold {id} may still be pending. Known spend: {spent}"),
+            );
         }))
     }
 
@@ -562,7 +609,9 @@ impl Pool {
                 Err(MoneyError::Unavailable) => {}
                 // A reservation without an answer can still arrive. Make it now and end it, so that
                 // the ledger answers the late one with "replay" and holds nothing for it.
-                Err(MoneyError::Missing) if spent == 0 && requests.is_empty() && marks < LATECOMER => {
+                Err(MoneyError::Missing)
+                    if spent == 0 && requests.is_empty() && marks < LATECOMER =>
+                {
                     marks += 1;
                     if self.exact.reserve(hold).await.is_ok() {
                         continue;
@@ -574,7 +623,10 @@ impl Pool {
                 slow = true;
                 (self.log)(
                     Level::Warning,
-                    &format!("Budget hold {} is still waiting to settle. Known spend: {spent}", hold.id),
+                    &format!(
+                        "Budget hold {} is still waiting to settle. Known spend: {spent}",
+                        hold.id
+                    ),
                 );
             }
             // Shutdown skips the longer wait for good, so keep a floor between attempts.
@@ -586,19 +638,31 @@ impl Pool {
         if error != MoneyError::Missing {
             (self.log)(
                 Level::Error,
-                &format!("Budget hold {} needs reconciliation ({error}). Known spend: {spent}", hold.id),
+                &format!(
+                    "Budget hold {} needs reconciliation ({error}). Known spend: {spent}",
+                    hold.id
+                ),
             );
         } else if spent > 0 || !requests.is_empty() {
             (self.log)(
                 Level::Error,
-                &format!("Budget hold {} is missing from the ledger. Known spend: {spent}", hold.id),
+                &format!(
+                    "Budget hold {} is missing from the ledger. Known spend: {spent}",
+                    hold.id
+                ),
             );
         }
         false
     }
 
     /// Usage arrived while the request was moving to a hold of its own.
-    async fn settle_split(self: Arc<Self>, outcome: Outcome, allowance: String, attempt: Attempt, actual: u64) {
+    async fn settle_split(
+        self: Arc<Self>,
+        outcome: Outcome,
+        allowance: String,
+        attempt: Attempt,
+        actual: u64,
+    ) {
         let (own, id) = (self.clone(), attempt.id.clone());
         let mut cut = OnDrop(Some(move || {
             let mut state = own.lock();
@@ -625,11 +689,17 @@ impl Pool {
         }
     }
 
-    async fn separate(self: &Arc<Self>, attempt: &Attempt, request: Option<RequestId>) -> Result<(), MoneyError> {
+    async fn separate(
+        self: &Arc<Self>,
+        attempt: &Attempt,
+        request: Option<RequestId>,
+    ) -> Result<(), MoneyError> {
         let split = {
             let mut state = self.lock();
             match state.local.get(&attempt.id).copied() {
-                Some((_, estimate)) if estimate != attempt.estimate => return Err(MoneyError::Conflict),
+                Some((_, estimate)) if estimate != attempt.estimate => {
+                    return Err(MoneyError::Conflict);
+                }
                 Some((key, _)) => {
                     self.split(&mut state, key);
                     state.allowances.get(&key).and_then(|allowance| allowance.split.clone())

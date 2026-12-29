@@ -32,7 +32,12 @@ fn value(v: &Json) -> pyjson::Value {
         Json::Object(tag) => match tag.get("n") {
             Some(n) => pyjson::Value::Number(text(n).to_owned()),
             None => pyjson::Value::Object(
-                tag["o"].as_array().unwrap().iter().map(|p| (text(&p[0]).to_owned(), value(&p[1]))).collect(),
+                tag["o"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|p| (text(&p[0]).to_owned(), value(&p[1])))
+                    .collect(),
             ),
         },
         Json::Number(_) => panic!("untagged number"),
@@ -113,7 +118,9 @@ fn claim_answer(r: Result<ClaimAnswer, StoreError>) -> Json {
             json!({ "claim": [hex(&c.key), hex(&c.fingerprint), hex(&c.owner)] })
         }
         Ok(ClaimAnswer::Replay(r)) => json!({ "replay": [r.status, hex(&r.body), r.mime] }),
-        Ok(ClaimAnswer::Refused { status, code, message }) => json!({ "refused": [status, code, message] }),
+        Ok(ClaimAnswer::Refused { status, code, message }) => {
+            json!({ "refused": [status, code, message] })
+        }
     }
 }
 
@@ -188,10 +195,14 @@ async fn main() {
                 }
             },
             "admit" => minute_answer(
-                minute[&ns].admit(text(&c["client"]), text(&c["alias"]), c["tokens"].as_u64().unwrap()).await,
+                minute[&ns]
+                    .admit(text(&c["client"]), text(&c["alias"]), c["tokens"].as_u64().unwrap())
+                    .await,
             ),
             "hold" => minute_answer(
-                minute[&ns].hold(text(&c["client"]), text(&c["alias"]), c["tokens"].as_u64().unwrap()).await,
+                minute[&ns]
+                    .hold(text(&c["client"]), text(&c["alias"]), c["tokens"].as_u64().unwrap())
+                    .await,
             ),
             "commit" => unit(minute[&ns].commit(&receipt()).await),
             "release" => unit(minute[&ns].release(&receipt()).await),
@@ -258,7 +269,9 @@ async fn main() {
                 json!("ok")
             }
             "claim" => claim_answer(
-                replay[&ns].claim(text(&c["scope"]), text(&c["key"]), text(&c["fingerprint"])).await,
+                replay[&ns]
+                    .claim(text(&c["scope"]), text(&c["key"]), text(&c["fingerprint"]))
+                    .await,
             ),
             "end" => unit(replay[&ns].end(claim_of(&c["claim"]), end_of(&c["end"])).await),
             "inspect" => match shared[&ns].inspect_offline().await {
@@ -295,19 +308,23 @@ async fn number(client: &TestClient, parts: &[&str]) -> i64 {
 async fn load(client: Arc<TestClient>, c: Json) {
     let minute = Arc::new(minutes(client.clone(), &c["minutes"]).unwrap());
     let slot = Arc::new(
-        ValkeySlots::new(client.clone(), text(&c["slots"]["ns"]), slot_config(&c["slots"])).unwrap(),
+        ValkeySlots::new(client.clone(), text(&c["slots"]["ns"]), slot_config(&c["slots"]))
+            .unwrap(),
     );
-    let replay = Arc::new(ValkeyReplay::new(client.clone(), text(&c["replay"]), 100_000, 1 << 20).unwrap());
+    let replay =
+        Arc::new(ValkeyReplay::new(client.clone(), text(&c["replay"]), 100_000, 1 << 20).unwrap());
     let totals: Arc<Mutex<BTreeMap<String, [u64; 2]>>> = Arc::default();
     let faults: Arc<Mutex<Vec<String>>> = Arc::default();
     let counts: Arc<[AtomicU64; 4]> = Arc::default();
-    let until = tokio::time::Instant::now() + Duration::from_secs_f64(c["seconds"].as_f64().unwrap());
+    let until =
+        tokio::time::Instant::now() + Duration::from_secs_f64(c["seconds"].as_f64().unwrap());
     let caps = map(&c["slots"]["clients"], owned, |n| n.as_i64().unwrap());
     let names: Vec<String> = caps.keys().cloned().collect();
     let mut tasks = Vec::new();
     for task in 0..c["tasks"].as_u64().unwrap() {
         let mut dice = Dice(c["seed"].as_u64().unwrap() * 1000 + task + 1);
-        let (minute, slot, replay, client) = (minute.clone(), slot.clone(), replay.clone(), client.clone());
+        let (minute, slot, replay, client) =
+            (minute.clone(), slot.clone(), replay.clone(), client.clone());
         let (totals, faults, counts, caps, names) =
             (totals.clone(), faults.clone(), counts.clone(), caps.clone(), names.clone());
         tasks.push(tokio::spawn(async move {
@@ -394,7 +411,10 @@ async fn load(client: Arc<TestClient>, c: Json) {
     let mut faults = faults.lock().unwrap().clone();
     faults.extend(client.refusals.lock().unwrap().iter().cloned());
     let counts: Vec<u64> = counts.iter().map(|n| n.load(Ordering::Relaxed)).collect();
-    println!("{}", json!({ "totals": *totals.lock().unwrap(), "faults": faults, "counts": counts }));
+    println!(
+        "{}",
+        json!({ "totals": *totals.lock().unwrap(), "faults": faults, "counts": counts })
+    );
 }
 
 /// Claims keys until it kills itself at a random point. A line in the log is a send.

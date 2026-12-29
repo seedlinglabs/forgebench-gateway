@@ -12,8 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
 /// The bundled model catalog, byte for byte.
-pub const CATALOG_JSON: &str = 
-    include_str!("../../gw-prov-openai/src/provider_catalog.json");
+pub const CATALOG_JSON: &str = include_str!("../../gw-prov-openai/src/provider_catalog.json");
 /// The longest reply and the context window of each model whose provider publishes them.
 const LIMITS_JSON: &str = include_str!("../data/max_output_tokens.json");
 const TABLES_JSON: &str = include_str!("../data/tables.json");

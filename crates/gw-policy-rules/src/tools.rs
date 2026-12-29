@@ -33,9 +33,7 @@ impl std::error::Error for ToolPermissionError {}
 
 fn valid_name(name: &str) -> bool {
     (1..=64).contains(&name.len())
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
 /// Compile alias-to-list configuration. An explicit empty list denies all tools.

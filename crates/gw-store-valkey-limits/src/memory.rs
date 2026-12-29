@@ -64,7 +64,10 @@ impl MemorySlots {
 }
 
 impl SlotStore for MemorySlots {
-    fn acquire<'a>(&'a self, client: &'a str) -> BoxFuture<'a, Result<Option<SlotTicket>, StoreError>> {
+    fn acquire<'a>(
+        &'a self,
+        client: &'a str,
+    ) -> BoxFuture<'a, Result<Option<SlotTicket>, StoreError>> {
         Box::pin(async move { self.take(client) })
     }
 
@@ -132,7 +135,11 @@ impl MemoryReplay {
         let mut state = lock(&self.state);
         state.expire(self.clock.mono());
         if let Some(marker) = state.markers.get(&key) {
-            return match (marker.fingerprint == fingerprint, marker.completed, state.replies.get(&key)) {
+            return match (
+                marker.fingerprint == fingerprint,
+                marker.completed,
+                state.replies.get(&key),
+            ) {
                 (false, ..) => REUSED,
                 (_, false, _) => IN_FLIGHT,
                 (_, _, None) => COMPLETED,

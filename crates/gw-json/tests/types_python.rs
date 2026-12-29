@@ -91,7 +91,8 @@ fn number(r: &mut Random, out: &mut String) {
         // Any finite double, so every exponent is reached.
         let value = f64::from_bits((r.below(usize::MAX) as u64) ^ ((r.below(2) as u64) << 63));
         if value.is_finite() {
-            let _ = if r.below(2) == 0 { write!(out, "{value:e}") } else { write!(out, "{value:?}") };
+            let _ =
+                if r.below(2) == 0 { write!(out, "{value:e}") } else { write!(out, "{value:?}") };
             return;
         }
     }

@@ -5,7 +5,7 @@ mod common;
 
 use common::{End, run};
 use gw_golden::case::{self, Accounting};
-use gw_golden::{Attempt, Case, Observed, Options, Reply, Exceptions, load_all, replay};
+use gw_golden::{Attempt, Case, Exceptions, Observed, Options, Reply, load_all, replay};
 use gw_prov_responses::{PAIRS, Responses};
 use gw_types::{
     Destination, Dialect, Family, JsonText, Operation, Proof, ReplyHead, Secret, State, Target,

@@ -94,7 +94,12 @@ impl Server {
                                 if parts[0] == b"extra" {
                                     b"+extra\r\n+unasked\r\n".to_vec()
                                 } else {
-                                    [format!("${}\r\n", parts[0].len()).as_bytes(), &parts[0], b"\r\n"].concat()
+                                    [
+                                        format!("${}\r\n", parts[0].len()).as_bytes(),
+                                        &parts[0],
+                                        b"\r\n",
+                                    ]
+                                    .concat()
                                 }
                             };
                             if stream.write_all(&reply).await.is_err() {
@@ -203,7 +208,8 @@ async fn unsent_commands_never_run_after_their_callers_failed() {
     server.replies.store(false, SeqCst);
     let large = vec![b'x'; 16_000_000];
     // The server's pending read takes the first command, then stops.
-    let results = tokio::join!(call(&client, b"first"), call(&client, &large), call(&client, b"unsent"));
+    let results =
+        tokio::join!(call(&client, b"first"), call(&client, &large), call(&client, b"unsent"));
     assert_eq!(results, (Err(Lost), Err(Lost), Err(Lost)));
     server.reading.send_replace(true);
     sleep(Duration::from_millis(300)).await;
@@ -265,7 +271,10 @@ async fn close_fails_everything_at_once() {
         sleep(Duration::from_millis(50)).await;
         client.close();
         for task in waiting {
-            assert_eq!(timeout(Duration::from_millis(100), task).await.unwrap().unwrap(), Err(Lost));
+            assert_eq!(
+                timeout(Duration::from_millis(100), task).await.unwrap().unwrap(),
+                Err(Lost)
+            );
         }
         assert_eq!(call(&client, b"late").await, Err(Lost));
     }
@@ -312,7 +321,11 @@ async fn a_failed_connection_takes_only_its_own_requests_with_it() {
     assert_eq!(slow.await.unwrap(), Ok(b"slow".to_vec()));
     assert_eq!(server.overlap(&client, 2).await, [1, 4]);
     let came = server.came.lock().unwrap();
-    assert_eq!(came[came.len() - 5..came.len() - 2], [2, 1, 1], "extra, then slow after its pause, then next");
+    assert_eq!(
+        came[came.len() - 5..came.len() - 2],
+        [2, 1, 1],
+        "extra, then slow after its pause, then next"
+    );
 }
 
 #[tokio::test]

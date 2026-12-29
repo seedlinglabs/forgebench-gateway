@@ -59,7 +59,11 @@ impl Shared {
     }
 }
 
-fn find<'a>(budgets: &'a HashMap<u64, Vec<Known>>, hash: u64, caps: &[Cap]) -> Option<&'a Arc<Entry>> {
+fn find<'a>(
+    budgets: &'a HashMap<u64, Vec<Known>>,
+    hash: u64,
+    caps: &[Cap],
+) -> Option<&'a Arc<Entry>> {
     budgets.get(&hash)?.iter().find(|(known, _)| **known == *caps).map(|(_, entry)| entry)
 }
 
@@ -91,7 +95,8 @@ fn amount(units: Units) -> Result<u64, StoreError> {
 
 impl ValkeyBudgets {
     pub fn new(transport: Arc<dyn Transport>, namespace: &str, options: Options) -> Self {
-        let running = Running::new(transport.clone(), namespace, options.clock.clone(), options.window);
+        let running =
+            Running::new(transport.clone(), namespace, options.clock.clone(), options.window);
         let shared = Shared {
             running,
             transport,
@@ -117,12 +122,16 @@ impl ValkeyBudgets {
     fn entry(&self, caps: &[Cap]) -> Result<Arc<Entry>, MoneyError> {
         let shared = &self.shared;
         let hash = shared.hash(caps);
-        if let Some(entry) = find(&shared.budgets.read().unwrap_or_else(PoisonError::into_inner), hash, caps) {
+        if let Some(entry) =
+            find(&shared.budgets.read().unwrap_or_else(PoisonError::into_inner), hash, caps)
+        {
             return Ok(entry.clone());
         }
         let mut limits = Limits::default();
         for cap in caps {
-            for (period, limit) in [(&mut limits.daily, cap.daily), (&mut limits.monthly, cap.monthly)] {
+            for (period, limit) in
+                [(&mut limits.daily, cap.daily), (&mut limits.monthly, cap.monthly)]
+            {
                 if let Some(limit) = limit {
                     // Anything too large is refused with the other checks.
                     period.push((cap.scope.clone(), u64::try_from(limit.0).unwrap_or(u64::MAX)));
@@ -130,7 +139,12 @@ impl ValkeyBudgets {
             }
         }
         let clock = shared.options.clock.clone();
-        let exact = CalendarBudget::new(shared.transport.clone(), &shared.namespace, limits, clock.clone())?;
+        let exact = CalendarBudget::new(
+            shared.transport.clone(),
+            &shared.namespace,
+            limits,
+            clock.clone(),
+        )?;
         let exact = Arc::new(exact.sharing(shared.running.clone()));
         let mut budgets = shared.budgets.write().unwrap_or_else(PoisonError::into_inner);
         // Another request may have been faster. Its allowances must stay the only ones.
@@ -193,7 +207,11 @@ impl BudgetStore for ValkeyBudgets {
         })
     }
 
-    fn settle<'a>(&'a self, hold: &'a Hold, actual: Units) -> BoxFuture<'a, Result<(), StoreError>> {
+    fn settle<'a>(
+        &'a self,
+        hold: &'a Hold,
+        actual: Units,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
         Box::pin(async move {
             let (entry, attempt) = (self.entry(&hold.caps)?, Self::attempt(hold)?);
             let actual = Some(amount(actual)?);
@@ -209,9 +227,16 @@ impl BudgetStore for ValkeyBudgets {
         Box::pin(ValkeyBudgets::leave_pending(self, hold))
     }
 
-    fn note_request<'a>(&'a self, hold: &'a Hold, provider: &'a str, id: &'a str) -> BoxFuture<'a, ()> {
+    fn note_request<'a>(
+        &'a self,
+        hold: &'a Hold,
+        provider: &'a str,
+        id: &'a str,
+    ) -> BoxFuture<'a, ()> {
         Box::pin(async move {
-            let (Ok(entry), Ok(attempt)) = (self.entry(&hold.caps), Self::attempt(hold)) else { return };
+            let (Ok(entry), Ok(attempt)) = (self.entry(&hold.caps), Self::attempt(hold)) else {
+                return;
+            };
             let Some(request) = RequestId::new(provider, id) else { return };
             let _ = match entry.allowance.as_ref().filter(|_| self.buffered) {
                 Some(allowance) => allowance.correlate(&attempt, &request).await,
@@ -220,13 +245,20 @@ impl BudgetStore for ValkeyBudgets {
         })
     }
 
-    fn balances<'a>(&'a self, caps: &'a [Cap]) -> BoxFuture<'a, Result<Vec<(&'static str, Balance)>, StoreError>> {
+    fn balances<'a>(
+        &'a self,
+        caps: &'a [Cap],
+    ) -> BoxFuture<'a, Result<Vec<(&'static str, Balance)>, StoreError>> {
         Box::pin(async move {
             let exact = &self.entry(caps)?.exact;
             let days = exact.limits().daily.len();
             let balances = exact.snapshots(exact.today()).await?;
             let period = |i| if i < days { "daily" } else { "monthly" };
-            Ok(balances.into_iter().enumerate().map(|(i, balance)| (period(i), balance.into())).collect())
+            Ok(balances
+                .into_iter()
+                .enumerate()
+                .map(|(i, balance)| (period(i), balance.into()))
+                .collect())
         })
     }
 

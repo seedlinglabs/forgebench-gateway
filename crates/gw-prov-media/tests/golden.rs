@@ -6,7 +6,9 @@
 #![allow(clippy::unwrap_used)]
 
 use bytes::Bytes;
-use gw_golden::{Attempt, Call, Case, Observed, Options, Outcome, Proof, Reply, Response, Exceptions};
+use gw_golden::{
+    Attempt, Call, Case, Exceptions, Observed, Options, Outcome, Proof, Reply, Response,
+};
 use gw_golden::{case::End, load_all, replay};
 use gw_prov_media::{PAIRS, Settings, quantity, register, upload};
 use gw_types::{

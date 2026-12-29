@@ -120,7 +120,17 @@ mod tests {
 
     #[test]
     fn broken_replies() {
-        for bad in ["?\r\n", "\r\n", "+OK\n", ":x\r\n", "$-2\r\n", "$1\r\nabc", "$99999999999\r\n", ">1\r\n", "\n"] {
+        for bad in [
+            "?\r\n",
+            "\r\n",
+            "+OK\n",
+            ":x\r\n",
+            "$-2\r\n",
+            "$1\r\nabc",
+            "$99999999999\r\n",
+            ">1\r\n",
+            "\n",
+        ] {
             assert_eq!(parse(bad.as_bytes(), &mut 0), Err(Broken), "{bad:?}");
         }
         assert_eq!(parse("*1\r\n".repeat(9).as_bytes(), &mut 0), Err(Broken));
@@ -134,7 +144,9 @@ mod tests {
         for _ in 0..200_000 {
             let mut text = [0; 14];
             for byte in &mut text {
-                state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+                state = state
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407);
                 *byte = alphabet[(state >> 33) as usize % alphabet.len()];
             }
             let _ = parse(&text, &mut 0);

@@ -79,7 +79,8 @@ fn strings_do_not_depend_on_alignment() {
                 let text = format!("[\"{}{piece}{}\"]", "a".repeat(before), "b".repeat(after));
                 let theirs: Option<Vec<String>> = serde_json::from_str(&text).ok();
                 let ours = client(&text).ok().map(|t| t.value());
-                let theirs = theirs.map(|t| Value::Array(t.iter().map(|s| s.as_str().into()).collect()));
+                let theirs =
+                    theirs.map(|t| Value::Array(t.iter().map(|s| s.as_str().into()).collect()));
                 assert_eq!(ours, theirs, "{text}");
             }
         }
@@ -88,7 +89,8 @@ fn strings_do_not_depend_on_alignment() {
 
 #[test]
 fn spans_lead_to_the_source() {
-    let source = " { \"a\" : [1, {\"b\":[]} ,\"x\\n\"] , \"\\u006dodel\":\"m\\u00e9\", \"n\": -0 } \n";
+    let source =
+        " { \"a\" : [1, {\"b\":[]} ,\"x\\n\"] , \"\\u006dodel\":\"m\\u00e9\", \"n\": -0 } \n";
     let text = client(source).unwrap();
     let at = |span: std::ops::Range<usize>| &source[span];
     assert_eq!(at(text.root()), source.trim());
@@ -99,7 +101,8 @@ fn spans_lead_to_the_source() {
     let items = text.elements_at(text.member("a").unwrap()).unwrap();
     let items: Vec<_> = items.into_iter().map(at).collect();
     assert_eq!(items, ["1", "{\"b\":[]}", "\"x\\n\""]);
-    let names: Vec<_> = text.members_at(text.root()).unwrap().into_iter().map(|(name, _)| name).collect();
+    let names: Vec<_> =
+        text.members_at(text.root()).unwrap().into_iter().map(|(name, _)| name).collect();
     assert_eq!(names, ["a", "model", "n"]);
     assert_eq!(text.members().map(|(name, _)| name).collect::<Vec<_>>(), names);
     // Spans from elsewhere answer with nothing, or nonsense, but never panic.

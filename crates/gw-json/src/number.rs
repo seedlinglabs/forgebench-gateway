@@ -175,7 +175,10 @@ mod tests {
         let n = |t: &str| Number::parse(t).unwrap();
         assert!(n("1").is_int() && !n("1.0").is_int() && !n("1e0").is_int());
         assert_eq!((n("-0").as_u64(), n("-1").as_u64(), n("1.0").as_u64()), (Some(0), None, None));
-        assert_eq!((n("-7").as_i64(), n("18446744073709551615").as_u64()), (Some(-7), Some(u64::MAX)));
+        assert_eq!(
+            (n("-7").as_i64(), n("18446744073709551615").as_u64()),
+            (Some(-7), Some(u64::MAX))
+        );
         assert_eq!(n("18446744073709551616").as_u64(), None);
         assert_eq!(Number::from(7u64), n("7"));
         for bad in ["", "-", "01", "1.", ".5", "+1", "1e", " 1", "1 ", "NaN", "inf", "1e999"] {

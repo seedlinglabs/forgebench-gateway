@@ -5,7 +5,7 @@
 
 use gw_golden::case::End;
 use gw_golden::{
-    Attempt, Call, Case, Observed, Options, Proof, Reply, Response, Exceptions, Sent, TokenCall,
+    Attempt, Call, Case, Exceptions, Observed, Options, Proof, Reply, Response, Sent, TokenCall,
 };
 use gw_prov_claude_chat::{AnthropicChat, VertexChat};
 use gw_types as t;

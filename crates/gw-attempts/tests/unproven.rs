@@ -563,7 +563,8 @@ fn as_row(actual: Option<u128>) -> Row {
 
 fn directory(name: &str) -> PathBuf {
     use std::os::unix::fs::PermissionsExt as _;
-    let path = std::env::temp_dir().join(format!("gw-attempts-unproven-{name}-{}", std::process::id()));
+    let path =
+        std::env::temp_dir().join(format!("gw-attempts-unproven-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&path);
     std::fs::create_dir(&path).unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();

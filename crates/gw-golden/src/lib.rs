@@ -23,10 +23,10 @@
 mod advice;
 pub mod case;
 pub mod compare;
+pub mod exceptions;
 pub mod json;
 pub mod python;
 pub mod replay;
-pub mod exceptions;
 pub mod scan;
 pub mod source;
 pub mod split;
@@ -36,8 +36,8 @@ pub use case::{
     Attempt, Call, Case, Outcome, Proof, Reply, Response, Sent, TokenCall, load, load_all,
 };
 pub use compare::{Comparison, Difference};
-pub use replay::{Observed, Options, Report, Subject, compare, replay};
 pub use exceptions::Exceptions;
+pub use replay::{Observed, Options, Report, Subject, compare, replay};
 pub use split::Split;
 
 /// Run `work` on every item with a few threads, and keep the order. Reading many small files is

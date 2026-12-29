@@ -58,7 +58,8 @@ pub async fn read_calendar_report(
     let reply = transport.send(&payload, 6).await.map_err(|_| MoneyError::Unavailable)?;
     let read = decode(&reply, &key, day, fields.len()).ok_or(MoneyError::Unavailable)?;
     let mut balances = read.balances.into_iter();
-    let mut named = |names: &[String]| names.iter().cloned().zip(balances.by_ref().take(names.len())).collect();
+    let mut named =
+        |names: &[String]| names.iter().cloned().zip(balances.by_ref().take(names.len())).collect();
     Ok(CalendarReport {
         namespace: namespace.into(),
         day,
@@ -79,10 +80,14 @@ struct Read {
 
 fn decode(reply: &Reply, key: &str, day: UtcDay, count: usize) -> Option<Read> {
     let Reply::List(replies) = reply else { return None };
-    let [Reply::List(time), Reply::Int(-1), Reply::Int(size), Reply::List(values)] = &replies[..] else { return None };
+    let [Reply::List(time), Reply::Int(-1), Reply::Int(size), Reply::List(values)] = &replies[..]
+    else {
+        return None;
+    };
     let [Reply::Text(seconds), Reply::Text(micros)] = &time[..] else { return None };
     let number = |text: &[u8]| std::str::from_utf8(text).ok()?.parse::<i64>().ok();
-    let (seconds, micros) = (number(seconds)?, u32::try_from(number(micros)?).ok().filter(|n| *n < 1_000_000)?);
+    let (seconds, micros) =
+        (number(seconds)?, u32::try_from(number(micros)?).ok().filter(|n| *n < 1_000_000)?);
     if day > UtcDay::from_days(seconds.div_euclid(86400))? {
         return None;
     }
@@ -91,7 +96,10 @@ fn decode(reply: &Reply, key: &str, day: UtcDay, count: usize) -> Option<Read> {
     let (state, identity) = (&marker[..at], &marker[at + 1..]);
     let sealed = state == b"sealed";
     let pending = if sealed { 0 } else { integer(state)? };
-    if pending >= u64::try_from(*size).ok()? || identity != format!("{size}:{key}").as_bytes() || rows.len() != count {
+    if pending >= u64::try_from(*size).ok()?
+        || identity != format!("{size}:{key}").as_bytes()
+        || rows.len() != count
+    {
         return None;
     }
     let balances = rows.iter().map(|row| match row {
@@ -99,9 +107,18 @@ fn decode(reply: &Reply, key: &str, day: UtcDay, count: usize) -> Option<Read> {
         Reply::Text(text) => {
             let parts: Vec<u64> = text.split(|b| *b == b':').map(integer).collect::<Option<_>>()?;
             let [limit, committed, held] = parts[..] else { return None };
-            (held <= limit && (held == 0 || pending > 0)).then_some(Some(Snapshot { limit, committed, held }))
+            (held <= limit && (held == 0 || pending > 0)).then_some(Some(Snapshot {
+                limit,
+                committed,
+                held,
+            }))
         }
         _ => None,
     });
-    Some(Read { observed_at: (seconds, micros), sealed, pending, balances: balances.collect::<Option<_>>()? })
+    Some(Read {
+        observed_at: (seconds, micros),
+        sealed,
+        pending,
+        balances: balances.collect::<Option<_>>()?,
+    })
 }

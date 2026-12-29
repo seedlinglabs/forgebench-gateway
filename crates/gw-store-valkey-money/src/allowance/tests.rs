@@ -41,7 +41,8 @@ impl Ledger {
                 let args: Vec<Vec<u8>> = args.iter().map(|arg| arg.as_bytes().to_vec()).collect();
                 let mut data = guard(&tables);
                 let key = args.get(1).cloned().unwrap_or_default();
-                let field = |name: &Vec<u8>| match data.get(&key).and_then(|table| table.get(name)) {
+                let field = |name: &Vec<u8>| match data.get(&key).and_then(|table| table.get(name))
+                {
                     Some(value) => lua.create_string(value).map(mlua::Value::String),
                     None => Ok(mlua::Value::Boolean(false)),
                 };
@@ -51,16 +52,20 @@ impl Ledger {
                         lua.create_string("0")?,
                     ])?),
                     b"EXISTS" => mlua::Value::Number(f64::from(u8::from(data.contains_key(&key)))),
-                    b"PTTL" => mlua::Value::Number(if data.contains_key(&key) { -1.0 } else { -2.0 }),
+                    b"PTTL" => {
+                        mlua::Value::Number(if data.contains_key(&key) { -1.0 } else { -2.0 })
+                    }
                     b"HLEN" => mlua::Value::Number(data.get(&key).map_or(0, BTreeMap::len) as f64),
                     b"HGET" => field(&args[2])?,
-                    b"HMGET" => mlua::Value::Table(
-                        lua.create_sequence_from(args[2..].iter().map(field).collect::<mlua::Result<Vec<_>>>()?)?,
-                    ),
+                    b"HMGET" => mlua::Value::Table(lua.create_sequence_from(
+                        args[2..].iter().map(field).collect::<mlua::Result<Vec<_>>>()?,
+                    )?),
                     b"HSET" => {
                         assert!(args.len().is_multiple_of(2));
                         let table = data.entry(key).or_default();
-                        table.extend(args[2..].chunks(2).map(|pair| (pair[0].clone(), pair[1].clone())));
+                        table.extend(
+                            args[2..].chunks(2).map(|pair| (pair[0].clone(), pair[1].clone())),
+                        );
                         mlua::Value::Nil
                     }
                     other => panic!("{}", String::from_utf8_lossy(other)),
@@ -82,9 +87,9 @@ impl Ledger {
         let args = self.lua.create_sequence_from(args.iter().map(|arg| text(arg))).unwrap();
         match self.scripts[usize::from(split)].call::<mlua::Value>((keys, args)).unwrap() {
             mlua::Value::String(reply) => Reply::Text(reply.as_bytes().to_vec()),
-            mlua::Value::Table(reply) => {
-                Reply::List(reply.sequence_values::<f64>().map(|n| Reply::Int(n.unwrap() as i64)).collect())
-            }
+            mlua::Value::Table(reply) => Reply::List(
+                reply.sequence_values::<f64>().map(|n| Reply::Int(n.unwrap() as i64)).collect(),
+            ),
             other => panic!("{other:?}"),
         }
     }
@@ -92,13 +97,19 @@ impl Ledger {
     /// Every attempt with its estimate and its final amount.
     fn attempts(&self) -> HashMap<String, (u64, Option<u64>)> {
         let data = guard(&self.data);
-        let fields = data.values().flatten().filter_map(|(field, value)| Some((field.strip_prefix(b"a:")?, value)));
+        let fields = data
+            .values()
+            .flatten()
+            .filter_map(|(field, value)| Some((field.strip_prefix(b"a:")?, value)));
         fields
             .map(|(field, value)| {
                 let value = String::from_utf8(value.clone()).unwrap();
                 let mut parts = value.splitn(3, ':');
                 let (actual, estimate) = (parts.next().unwrap(), parts.next().unwrap());
-                (String::from_utf8(field.to_vec()).unwrap(), (estimate.parse().unwrap(), actual.parse().ok()))
+                (
+                    String::from_utf8(field.to_vec()).unwrap(),
+                    (estimate.parse().unwrap(), actual.parse().ok()),
+                )
             })
             .collect()
     }
@@ -108,7 +119,8 @@ impl Ledger {
         let data = guard(&self.data);
         let field = format!("s:{scope}").into_bytes();
         let value = data.values().find_map(|table| table.get(&field))?;
-        let value: Vec<i128> = std::str::from_utf8(value).unwrap().split(':').map(|n| n.parse().unwrap()).collect();
+        let value: Vec<i128> =
+            std::str::from_utf8(value).unwrap().split(':').map(|n| n.parse().unwrap()).collect();
         Some([value[0], value[1], value[2]])
     }
 }
@@ -156,7 +168,10 @@ struct World {
 fn scopes(name: usize, attempt: &str) -> Vec<String> {
     let (day, month) = (format!("{}-{}", &attempt[..7], &attempt[8..10]), &attempt[..7]);
     let scope = [format!("client:{}", NAMES[name]), "team:t".to_string()];
-    [day.as_str(), month].iter().flat_map(|period| scope.iter().map(move |scope| format!("{period}:{scope}"))).collect()
+    [day.as_str(), month]
+        .iter()
+        .flat_map(|period| scope.iter().map(move |scope| format!("{period}:{scope}")))
+        .collect()
 }
 
 impl World {
@@ -221,7 +236,9 @@ impl World {
                 problems.push(format!("{scope} exceeds {limit}: {committed} and {held}"));
             }
             if *spend > committed + held + gaps.get(scope).unwrap_or(&0) {
-                problems.push(format!("{scope} hides money: {spend} is more than {committed} and {held}"));
+                problems.push(format!(
+                    "{scope} hides money: {spend} is more than {committed} and {held}"
+                ));
             }
         }
         truth.problems.extend(problems);
@@ -253,13 +270,17 @@ impl World {
         let (mut owed, mut known) = (0u64, 0u64);
         for member in &members {
             if *member != attempt
-                && truth.overruns.get(member).is_some_and(|report| Self::late(&truth, member, report, now))
+                && truth
+                    .overruns
+                    .get(member)
+                    .is_some_and(|report| Self::late(&truth, member, report, now))
             {
                 continue;
             }
             let request = &truth.requests[member];
             owed += request.actual.unwrap_or(request.estimate);
-            known += entries.get(member).map_or(0, |(estimate, actual)| actual.unwrap_or(*estimate));
+            known +=
+                entries.get(member).map_or(0, |(estimate, actual)| actual.unwrap_or(*estimate));
         }
         if let Some((pool, _)) = pool {
             let (estimate, actual) = entries[pool];
@@ -285,7 +306,13 @@ impl World {
         self.check();
     }
 
-    fn finished(self: &Arc<Self>, attempt: &Attempt, actual: Option<u64>, worker: usize, pool: Option<String>) {
+    fn finished(
+        self: &Arc<Self>,
+        attempt: &Attempt,
+        actual: Option<u64>,
+        worker: usize,
+        pool: Option<String>,
+    ) {
         let mut truth = guard(&self.truth);
         let request = truth.requests.get_mut(&attempt.id).unwrap();
         request.actual = actual;
@@ -296,7 +323,14 @@ impl World {
             *truth.spend.entry(scope).or_default() += extra;
         }
         if extra > 0 {
-            let report = Report { name, extra, worker, pool, due: self.elapsed() + ROUND_TRIPS, dying: false };
+            let report = Report {
+                name,
+                extra,
+                worker,
+                pool,
+                due: self.elapsed() + ROUND_TRIPS,
+                dying: false,
+            };
             truth.overruns.insert(attempt.id.clone(), report);
             tokio::spawn(self.clone().cover(attempt.id.clone()));
         }
@@ -318,7 +352,12 @@ impl World {
     fn assert_sound(&self) {
         self.check();
         let truth = guard(&self.truth);
-        assert!(truth.problems.is_empty(), "{} problems, first {}", truth.problems.len(), truth.problems[0]);
+        assert!(
+            truth.problems.is_empty(),
+            "{} problems, first {}",
+            truth.problems.len(),
+            truth.problems[0]
+        );
     }
 }
 
@@ -339,11 +378,20 @@ struct Link {
 fn decode(payload: &[u8]) -> Vec<Vec<u8>> {
     // A command is an array of bulk strings, which the reply parser also reads.
     let Ok(Some(Reply::List(parts))) = crate::resp::parse(payload, &mut 0) else { panic!() };
-    parts.into_iter().map(|part| if let Reply::Text(text) = part { text } else { panic!() }).collect()
+    parts
+        .into_iter()
+        .map(|part| if let Reply::Text(text) = part { text } else { panic!() })
+        .collect()
 }
 
 impl Link {
-    fn new(world: &Arc<World>, index: usize, rng: Option<StdRng>, faults: f64, late: bool) -> Arc<Self> {
+    fn new(
+        world: &Arc<World>,
+        index: usize,
+        rng: Option<StdRng>,
+        faults: f64,
+        late: bool,
+    ) -> Arc<Self> {
         Arc::new(Self {
             world: world.clone(),
             index,
@@ -379,7 +427,11 @@ async fn pause(seconds: f64) {
 }
 
 impl Transport for Link {
-    fn send<'a>(&'a self, payload: &'a [u8], commands: usize) -> BoxFuture<'a, Result<Reply, Lost>> {
+    fn send<'a>(
+        &'a self,
+        payload: &'a [u8],
+        commands: usize,
+    ) -> BoxFuture<'a, Result<Reply, Lost>> {
         Box::pin(async move {
             assert_eq!(commands, 1);
             let parts = decode(payload);
@@ -387,8 +439,10 @@ impl Transport for Link {
             let (key, args) = (&parts[3], &parts[4..]);
             // The budget script always starts with its window here.
             let split = args[0] != b"month";
-            let op = if split { "split".into() } else { String::from_utf8(args[3].clone()).unwrap() };
-            let attempt = args.get(if split { 0 } else { 4 }).and_then(|arg| arg.get(2..)).unwrap_or(b"");
+            let op =
+                if split { "split".into() } else { String::from_utf8(args[3].clone()).unwrap() };
+            let attempt =
+                args.get(if split { 0 } else { 4 }).and_then(|arg| arg.get(2..)).unwrap_or(b"");
             let attempt = String::from_utf8(attempt.to_vec()).unwrap();
             if self.dead.load(SeqCst) {
                 std::future::pending::<()>().await;
@@ -409,7 +463,11 @@ impl Transport for Link {
                 None => Ok(()),
             };
             let (before, roll, after) = self.draw();
-            let faults = if ["reserve", "settle", "split"].contains(&op.as_str()) { *guard(&self.faults) } else { 0.0 };
+            let faults = if ["reserve", "settle", "split"].contains(&op.as_str()) {
+                *guard(&self.faults)
+            } else {
+                0.0
+            };
             let result = async {
                 blocked?;
                 pause(before).await;
@@ -445,9 +503,17 @@ impl Transport for Link {
     }
 }
 
-fn budget(link: &Arc<Link>, name: usize, limits: [[u64; 3]; 2], clock: &Clock) -> Arc<CalendarBudget> {
+fn budget(
+    link: &Arc<Link>,
+    name: usize,
+    limits: [[u64; 3]; 2],
+    clock: &Clock,
+) -> Arc<CalendarBudget> {
     let caps = |[a, b, t]: [u64; 3]| {
-        vec![(format!("client:{}", NAMES[name]), if name == 0 { a } else { b }), ("team:t".to_string(), t)]
+        vec![
+            (format!("client:{}", NAMES[name]), if name == 0 { a } else { b }),
+            ("team:t".to_string(), t),
+        ]
     };
     let limits = Limits { daily: caps(limits[0]), monthly: caps(limits[1]) };
     Arc::new(CalendarBudget::new(link.clone(), "test", limits, clock.clone()).unwrap())
@@ -470,8 +536,12 @@ impl Worker {
         let clock: Clock = Arc::new(move || own.now() + skew);
         let stores: Vec<_> = (0..2).map(|name| budget(&link, name, world.limits, &clock)).collect();
         let quiet: Log = Arc::new(|_, _| {});
-        let pooled =
-            || stores.iter().map(|store| AllowanceBudget::new(store.clone(), clock.clone(), quiet.clone())).collect();
+        let pooled = || {
+            stores
+                .iter()
+                .map(|store| AllowanceBudget::new(store.clone(), clock.clone(), quiet.clone()))
+                .collect()
+        };
         Arc::new(Self {
             index: link.index,
             world: world.clone(),
@@ -491,12 +561,15 @@ impl Worker {
                 if allowance.split.as_ref().is_some_and(|split| split.borrow().is_some()) {
                     continue; // Given up at shutdown. Its requests leave one by one, with a log line.
                 }
-                let held: Vec<_> = state.local.iter().filter(|(_, (owner, _))| owner == key).collect();
+                let held: Vec<_> =
+                    state.local.iter().filter(|(_, (owner, _))| owner == key).collect();
                 assert_eq!(allowance.count, held.len());
                 let unresolved: u64 = held.iter().map(|(_, (_, estimate))| estimate).sum();
                 assert_eq!(
                     allowance.free,
-                    i128::from(allowance.hold.estimate) - i128::from(allowance.spent) - i128::from(unresolved)
+                    i128::from(allowance.hold.estimate)
+                        - i128::from(allowance.spent)
+                        - i128::from(unresolved)
                 );
                 assert!(held.iter().all(|(id, _)| id.starts_with(&allowance.label)));
             }
@@ -619,12 +692,19 @@ async fn simulate(seed: u64, setup: Setup) -> Result3 {
     let faults = [0.0, 0.01, 0.1][rng.random_range(0..3)];
     let workers: Vec<_> = (0..4)
         .map(|index| {
-            let link = Link::new(&world, index, Some(StdRng::seed_from_u64(rng.random())), faults, setup.late);
+            let link = Link::new(
+                &world,
+                index,
+                Some(StdRng::seed_from_u64(rng.random())),
+                faults,
+                setup.late,
+            );
             Worker::new(&world, link, rng.random_range(-5.0..5.0), setup.exact || index == 3)
         })
         .collect();
     let mut loads = tokio::task::JoinSet::new();
-    let requests: Vec<_> = (0..4).map(|_| Arc::new(Mutex::new(tokio::task::JoinSet::new()))).collect();
+    let requests: Vec<_> =
+        (0..4).map(|_| Arc::new(Mutex::new(tokio::task::JoinSet::new()))).collect();
     for (worker, tasks) in workers.iter().zip(&requests) {
         let (worker, tasks) = (worker.clone(), tasks.clone());
         let mut rng = StdRng::seed_from_u64(rng.random());
@@ -642,9 +722,15 @@ async fn simulate(seed: u64, setup: Setup) -> Result3 {
                     name: [0, 0, 1][rng.random_range(0..3)],
                     estimate,
                     seconds: [0.001, 0.05, 0.05, 0.3, slow][rng.random_range(0..5)],
-                    actual: if rng.random_bool(0.04) { None } else { Some(rng.random_range(0..=most)) },
-                    request: (rng.random_bool(0.7))
-                        .then(|| RequestId::new("openai", &format!("req_{:032x}", rng.random::<u128>())).unwrap()),
+                    actual: if rng.random_bool(0.04) {
+                        None
+                    } else {
+                        Some(rng.random_range(0..=most))
+                    },
+                    request: (rng.random_bool(0.7)).then(|| {
+                        RequestId::new("openai", &format!("req_{:032x}", rng.random::<u128>()))
+                            .unwrap()
+                    }),
                 };
                 let cancel = Arc::new(tokio::sync::Notify::new());
                 if rng.random_bool(0.02) {
@@ -701,7 +787,9 @@ fn settled_once(run: &Result3) -> usize {
         let mine = format!("{:010x}", worker.index);
         let direct = guard(&worker.direct);
         let mut pool = 0;
-        for (attempt, request) in truth.requests.iter().filter(|(attempt, _)| attempt[11..21] == mine) {
+        for (attempt, request) in
+            truth.requests.iter().filter(|(attempt, _)| attempt[11..21] == mine)
+        {
             match entries.get(attempt) {
                 None => {
                     assert!(!direct.contains(attempt));
@@ -710,20 +798,29 @@ fn settled_once(run: &Result3) -> usize {
                 }
                 Some(entry) if direct.contains(attempt) => {
                     // An individual settlement can be lost.
-                    assert!(entry.0 == request.estimate && (entry.1 == request.actual || entry.1.is_none()));
+                    assert!(
+                        entry.0 == request.estimate
+                            && (entry.1 == request.actual || entry.1.is_none())
+                    );
                 }
                 Some(entry) => assert_eq!(*entry, (request.estimate, request.actual)),
             }
         }
         let owned = truth.owned.get(&worker.index);
-        let allowances = owned.into_iter().flatten().filter(|attempt| attempt[11..].starts_with(TAG));
-        assert_eq!(allowances.map(|id| entries[id].1.expect("Allowance left pending")).sum::<u64>(), pool);
+        let allowances =
+            owned.into_iter().flatten().filter(|attempt| attempt[11..].starts_with(TAG));
+        assert_eq!(
+            allowances.map(|id| entries[id].1.expect("Allowance left pending")).sum::<u64>(),
+            pool
+        );
     }
     pooled
 }
 
 fn seeds() -> std::ops::Range<u64> {
-    let number = |name: &str, default| std::env::var(name).ok().and_then(|n| n.parse().ok()).unwrap_or(default);
+    let number = |name: &str, default| {
+        std::env::var(name).ok().and_then(|n| n.parse().ok()).unwrap_or(default)
+    };
     let first = number("ALLOWANCE_FIRST_SEED", 0);
     first..first + number("ALLOWANCE_SEEDS", 6)
 }
@@ -733,7 +830,11 @@ fn midnight(day: &str) -> f64 {
 }
 
 fn virtually<T>(work: impl Future<Output = T>) -> T {
-    let runtime = tokio::runtime::Builder::new_current_thread().enable_time().start_paused(true).build().unwrap();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .start_paused(true)
+        .build()
+        .unwrap();
     runtime.block_on(work)
 }
 
@@ -773,7 +874,10 @@ fn everything_at_once_over_a_month_end() {
         for late in [false, true] {
             let before = [3.0, 6.0, 33.0, 36.0][seed as usize % 4];
             let start = midnight("2026-06-01") - before;
-            virtually(simulate(seed, Setup { start, overage: true, late, tight: seed % 2 == 0, exact: false }));
+            virtually(simulate(
+                seed,
+                Setup { start, overage: true, late, tight: seed % 2 == 0, exact: false },
+            ));
         }
     }
 }
@@ -790,7 +894,10 @@ fn day_and_month_rollover() {
     for seed in seeds() {
         for day in ["2026-05-15", "2026-06-01"] {
             let before = [3.0, 6.0, 33.0, 36.0][(seed as usize + day.len()) % 4];
-            settled_once(&virtually(simulate(seed, Setup { start: midnight(day) - before, ..PLAIN })));
+            settled_once(&virtually(simulate(
+                seed,
+                Setup { start: midnight(day) - before, ..PLAIN },
+            )));
         }
     }
 }
@@ -807,7 +914,11 @@ struct Scene {
 
 impl Scene {
     fn hold(&self, estimate: u64) -> Attempt {
-        let id = format!("{}{:032x}", UtcDay::at(self.world.now()).label(), self.count.fetch_add(1, SeqCst));
+        let id = format!(
+            "{}{:032x}",
+            UtcDay::at(self.world.now()).label(),
+            self.count.fetch_add(1, SeqCst)
+        );
         Attempt { id, estimate }
     }
 
@@ -836,7 +947,13 @@ impl Scene {
     }
 
     fn allowances(&self) -> Vec<(u64, Option<u64>)> {
-        self.world.ledger.attempts().into_iter().filter(|(id, _)| id.contains(TAG)).map(|(_, entry)| entry).collect()
+        self.world
+            .ledger
+            .attempts()
+            .into_iter()
+            .filter(|(id, _)| id.contains(TAG))
+            .map(|(_, entry)| entry)
+            .collect()
     }
 
     fn pending(&self) -> Vec<String> {
@@ -846,7 +963,8 @@ impl Scene {
 
     /// Another worker takes all the money that is left.
     async fn fill(&self) -> u64 {
-        let other = budget(&Link::new(&self.world, 7, None, 0.0, false), 0, self.world.limits, &self.clock);
+        let other =
+            budget(&Link::new(&self.world, 7, None, 0.0, false), 0, self.world.limits, &self.clock);
         let left = self.remaining().await;
         other.reserve(&self.hold(left as u64)).await.unwrap();
         left as u64
@@ -856,7 +974,10 @@ impl Scene {
         self.budget.0.exact.snapshots(UtcDay::at(self.world.now())).await.unwrap()[0].remaining()
     }
 
-    fn block(&self, block: impl Fn(String, String) -> BoxFuture<'static, Result<(), Lost>> + Send + Sync + 'static) {
+    fn block(
+        &self,
+        block: impl Fn(String, String) -> BoxFuture<'static, Result<(), Lost>> + Send + Sync + 'static,
+    ) {
         *guard(&self.link.block) = Some(Arc::new(block));
     }
 
@@ -869,7 +990,11 @@ impl Scene {
     }
 
     fn logged(&self, level: Level) -> String {
-        guard(&self.logs).iter().filter(|(at, _)| *at == level).map(|(_, text)| format!("{text}\n")).collect()
+        guard(&self.logs)
+            .iter()
+            .filter(|(at, _)| *at == level)
+            .map(|(_, text)| format!("{text}\n"))
+            .collect()
     }
 }
 
@@ -883,7 +1008,8 @@ fn scenario(start: f64, limit: u64, body: impl AsyncFnOnce(&Scene)) {
         let logs = Arc::new(Mutex::new(vec![]));
         let sink = logs.clone();
         let log: Log = Arc::new(move |level, text| guard(&sink).push((level, text.to_string())));
-        let budget = AllowanceBudget::new(budget(&link, 0, world.limits, &clock), clock.clone(), log);
+        let budget =
+            AllowanceBudget::new(budget(&link, 0, world.limits, &clock), clock.clone(), log);
         link.take_calls();
         body(&Scene { world, link, budget, clock, count: AtomicU64::new(1), logs }).await;
     });
@@ -907,7 +1033,10 @@ fn busy_requests_need_no_round_trip() {
         assert!(s.link.take_calls().is_empty());
         s.budget.close(Duration::from_secs(5)).await;
         assert_eq!(s.link.take_calls(), ["settle"]);
-        assert_eq!(s.world.ledger.attempts().values().map(|(_, actual)| actual.unwrap()).sum::<u64>(), 47);
+        assert_eq!(
+            s.world.ledger.attempts().values().map(|(_, actual)| actual.unwrap()).sum::<u64>(),
+            47
+        );
         s.budget.close(Duration::from_secs(5)).await;
         let c = s.admit(10).await;
         assert_eq!(s.entry(&c), Some((10, None)));
@@ -927,7 +1056,10 @@ fn unknown_usage_gets_a_hold_that_needs_no_room() {
             if with_request {
                 s.budget.correlate(&lost, &request).await.unwrap();
                 assert_eq!(s.link.take_calls(), ["split", "correlate"]);
-                assert_eq!(s.budget.0.exact.inspect_request(&lost).await, Ok((None, Some(request))));
+                assert_eq!(
+                    s.budget.0.exact.inspect_request(&lost).await,
+                    Ok((None, Some(request)))
+                );
             } else {
                 s.budget.settle(&lost, None).await.unwrap();
                 assert_eq!(s.link.take_calls(), ["split"]);
@@ -958,7 +1090,10 @@ fn an_overrun_is_visible_when_no_money_is_left() {
             let left = s.remaining().await;
             assert_eq!(left, MILLION as i64 - filler as i64 - 40 - 500 - 10);
             assert!(left < 0);
-            assert_eq!(s.budget.reserve(&s.hold(1)).await, Err(MoneyError::Exceeded(gw_types::Shortage::Spent)));
+            assert_eq!(
+                s.budget.reserve(&s.hold(1)).await,
+                Err(MoneyError::Exceeded(gw_types::Shortage::Spent))
+            );
         });
     }
 }
@@ -990,7 +1125,10 @@ fn slow_requests_get_their_own_holds() {
         for attempt in &slow {
             s.budget.settle(attempt, Some(3)).await.unwrap();
         }
-        assert_eq!(s.world.ledger.attempts().values().map(|(_, actual)| actual.unwrap()).sum::<u64>(), 55);
+        assert_eq!(
+            s.world.ledger.attempts().values().map(|(_, actual)| actual.unwrap()).sum::<u64>(),
+            55
+        );
     });
 }
 
@@ -1016,10 +1154,12 @@ fn usage_arriving_during_an_ambiguous_split() {
             let (slow, lost) = (s.admit(10).await, s.admit(10).await);
             let sent = Arc::new(AtomicBool::new(false));
             let hold = s.budget.0.lock().allowances.values().next().unwrap().hold.clone();
-            let other = budget(&Link::new(&s.world, 7, None, 0.0, false), 0, s.world.limits, &s.clock);
+            let other =
+                budget(&Link::new(&s.world, 7, None, 0.0, false), 0, s.world.limits, &s.clock);
             let (seen, both) = (sent.clone(), [slow.clone(), lost.clone()]);
             s.block(move |op, _| {
-                let (seen, other, hold, both) = (seen.clone(), other.clone(), hold.clone(), both.clone());
+                let (seen, other, hold, both) =
+                    (seen.clone(), other.clone(), hold.clone(), both.clone());
                 Box::pin(async move {
                     if op != "split" || seen.swap(true, SeqCst) {
                         return Ok(());
@@ -1051,7 +1191,8 @@ fn an_ambiguous_allowance_is_released_and_never_used() {
     for arrives in [Some(0.0), Some(3.0), None] {
         scenario(NOON, MILLION, async |s| {
             let done = Arc::new(AtomicBool::new(false));
-            let other = budget(&Link::new(&s.world, 7, None, 0.0, false), 0, s.world.limits, &s.clock);
+            let other =
+                budget(&Link::new(&s.world, 7, None, 0.0, false), 0, s.world.limits, &s.clock);
             s.block(move |op, id| {
                 let (done, other) = (done.clone(), other.clone());
                 Box::pin(async move {
@@ -1219,7 +1360,9 @@ fn an_outage_does_not_delay_replies() {
             let budget = budget.clone();
             waiting.spawn(async move { budget.settle(&item, None).await });
         }
-        assert!(waiting.join_all().await.iter().all(|reply| *reply == Err(MoneyError::Unavailable)));
+        assert!(
+            waiting.join_all().await.iter().all(|reply| *reply == Err(MoneyError::Unavailable))
+        );
         assert!(s.world.elapsed() - start < 5.0);
         s.up();
         pause(20.0).await;
@@ -1231,7 +1374,8 @@ fn an_outage_does_not_delay_replies() {
 fn shutdown_reports_what_it_could_not_settle() {
     scenario(NOON, MILLION, async |s| {
         s.warm().await;
-        let (known, lost, late, unknown) = (s.admit(10).await, s.admit(10).await, s.admit(10).await, s.admit(10).await);
+        let (known, lost, late, unknown) =
+            (s.admit(10).await, s.admit(10).await, s.admit(10).await, s.admit(10).await);
         s.budget.settle(&known, Some(9)).await.unwrap();
         s.down();
         let request = RequestId::new("openai", &format!("req_{}", "c".repeat(32))).unwrap();
@@ -1263,7 +1407,9 @@ fn refill_failures_are_logged_once_per_outage() {
                 pause(0.05).await;
             }
         };
-        s.block(|op, _| Box::pin(async move { if op == "snapshots" { Err(Lost) } else { Ok(()) } }));
+        s.block(|op, _| {
+            Box::pin(async move { if op == "snapshots" { Err(Lost) } else { Ok(()) } })
+        });
         busy(10.0).await;
         s.up();
         busy(3.0).await;
@@ -1289,15 +1435,30 @@ fn small_or_quiet_budgets_stay_exact() {
 fn months_open_once_and_seal_when_settled() {
     scenario(NOON, MILLION, async |s| {
         let hold = s.admit(5).await;
-        assert_eq!(provision_month(&*s.link, "test", "2026-05").await, Err(crate::MonthError::Exists));
-        assert_eq!(seal_month(&*s.link, "test", "2026-05").await, Err(crate::MonthError::Unavailable));
+        assert_eq!(
+            provision_month(&*s.link, "test", "2026-05").await,
+            Err(crate::MonthError::Exists)
+        );
+        assert_eq!(
+            seal_month(&*s.link, "test", "2026-05").await,
+            Err(crate::MonthError::Unavailable)
+        );
         sleep(Duration::from_secs(20 * 86400)).await;
         assert_eq!(seal_month(&*s.link, "test", "2026-05").await, Err(crate::MonthError::Pending));
         s.budget.settle(&hold, Some(5)).await.unwrap();
         for _ in 0..2 {
-            assert_eq!(seal_month(&*s.link, "test", "2026-05").await.as_deref(), Ok("test:month:2026-05"));
+            assert_eq!(
+                seal_month(&*s.link, "test", "2026-05").await.as_deref(),
+                Ok("test:month:2026-05")
+            );
         }
-        assert_eq!(provision_month(&*s.link, "test", "2026-04").await, Err(crate::MonthError::Unavailable));
-        assert_eq!(provision_month(&*s.link, "test", "2026-6").await, Err(crate::MonthError::Invalid));
+        assert_eq!(
+            provision_month(&*s.link, "test", "2026-04").await,
+            Err(crate::MonthError::Unavailable)
+        );
+        assert_eq!(
+            provision_month(&*s.link, "test", "2026-6").await,
+            Err(crate::MonthError::Invalid)
+        );
     });
 }

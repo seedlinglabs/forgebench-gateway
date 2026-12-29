@@ -257,7 +257,8 @@ fn a_locked_sqlite_ledger_delays_only_the_settlement() {
     let runtime =
         tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
     for stream in [false, true] {
-        let root = std::env::temp_dir().join(format!("gw-attempts-late-{stream}-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("gw-attempts-late-{stream}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir(&root).unwrap();
         std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();

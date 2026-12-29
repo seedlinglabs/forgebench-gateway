@@ -8,7 +8,7 @@ mod common;
 
 use common::{headers, json, request, target, translator};
 use gw_golden::case::{Accounting, End, header};
-use gw_golden::{Attempt, Case, Observed, Options, Reply, Exceptions, Sent, load_all, replay};
+use gw_golden::{Attempt, Case, Exceptions, Observed, Options, Reply, Sent, load_all, replay};
 use gw_types::{
     Dialect, JsonText, Operation, Proof, ReplyHead, State, Translator, UnitKind, Value, render,
 };
@@ -197,7 +197,8 @@ fn root() -> PathBuf {
 #[test]
 fn recorded_cases() {
     let corpus = root().join("corpus");
-    let exceptions = Exceptions::load(&corpus.with_file_name("exceptions.toml")).unwrap().without_runner();
+    let exceptions =
+        Exceptions::load(&corpus.with_file_name("exceptions.toml")).unwrap().without_runner();
     let mut counts = BTreeMap::<String, BTreeMap<&str, usize>>::new();
     let mut cases = Vec::new();
     for op in ["embeddings", "rerank", "moderations", "ocr"] {

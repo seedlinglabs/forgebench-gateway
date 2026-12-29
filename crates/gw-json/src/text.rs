@@ -44,7 +44,12 @@ impl JsonText {
         if report.repeated {
             report.members = last_wins(&text, report.members);
         }
-        Ok(Self { text, ambiguous: report.repeated, values: report.values, members: report.members.into() })
+        Ok(Self {
+            text,
+            ambiguous: report.repeated,
+            values: report.values,
+            members: report.members.into(),
+        })
     }
 
     /// How many values the text has, containers included. A tree of it takes memory for each.

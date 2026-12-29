@@ -12,7 +12,8 @@ fn section(name: &str) {
     driver.pop();
     driver.push("examples/store_valkey_limits_driver");
     let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/differential.py");
-    let status = Command::new("python3").arg(script).arg(driver).arg(name).status().expect("python3");
+    let status =
+        Command::new("python3").arg(script).arg(driver).arg(name).status().expect("python3");
     assert!(status.success(), "{name} differs from Python");
 }
 

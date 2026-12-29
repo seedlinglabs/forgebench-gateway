@@ -34,7 +34,10 @@ fn tables_match_python() {
     assert!(python(&["tables.py"]) == ours, "Run tests/tables.py > data/tables.json");
     let find =
         "from forgebench_gateway import provider_snapshot as p; print(end=p.PATH.read_text())";
-    assert!(python(&["-c", find]) == CATALOG_JSON.as_bytes(), "Copy provider_catalog.json to gw-prov-openai/src");
+    assert!(
+        python(&["-c", find]) == CATALOG_JSON.as_bytes(),
+        "Copy provider_catalog.json to gw-prov-openai/src"
+    );
     let find = "from pathlib import Path; from forgebench_gateway.gateway_core import policy; \
                 print(end=(Path(policy.__file__).parent.parent / 'routing/max_output_tokens.json').read_text())";
     let ours = std::fs::read(format!("{root}/data/max_output_tokens.json")).unwrap();

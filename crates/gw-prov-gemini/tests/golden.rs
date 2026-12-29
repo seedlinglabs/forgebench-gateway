@@ -10,7 +10,7 @@ use bytes::Bytes;
 use common::{hide_usage, target, value};
 use gw_golden::case::End;
 use gw_golden::{
-    Attempt, Call, Case, Observed, Options, Outcome, Proof, Reply, Response, Exceptions, Sent,
+    Attempt, Call, Case, Exceptions, Observed, Options, Outcome, Proof, Reply, Response, Sent,
     TokenCall, load_all, replay,
 };
 use gw_types::{

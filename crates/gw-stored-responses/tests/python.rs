@@ -9,7 +9,10 @@ fn python(arguments: &[&str]) -> String {
     // target/debug/deps/THIS and target/debug/examples/stored_responses_drive.
     let this = std::env::current_exe().unwrap();
     let drive = this.parent().unwrap().parent().unwrap().join("examples/stored_responses_drive");
-    assert!(drive.exists(), "`cargo test` builds the driver. With --test, add --example stored_responses_drive");
+    assert!(
+        drive.exists(),
+        "`cargo test` builds the driver. With --test, add --example stored_responses_drive"
+    );
     // Not every machine has the `cryptography` package, so its stand-in comes first. A real one is
     // used if CRYPTOGRAPHY names its folder. The gateway is found by PYTHONPATH.
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));

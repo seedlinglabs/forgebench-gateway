@@ -99,8 +99,9 @@ impl Exceptions {
     /// whether reported usage can be true, is decided where the call is settled, in `gw-attempts`,
     /// which replays those exceptions.
     pub fn without_runner(mut self) -> Self {
-        self.list
-            .retain(|exception| !exception.id.starts_with("busy-") && exception.id != "impossible-usage");
+        self.list.retain(|exception| {
+            !exception.id.starts_with("busy-") && exception.id != "impossible-usage"
+        });
         self
     }
 

@@ -1,7 +1,7 @@
 //! `gw-golden stats`, `scan`, `digest PACKAGE` and `against-python PYTHONPATH [GLOB]`.
 #![forbid(unsafe_code)]
 
-use gw_golden::{Options, Exceptions, load_all, python::Python, replay, scan, source};
+use gw_golden::{Exceptions, Options, load_all, python::Python, replay, scan, source};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::ExitCode;

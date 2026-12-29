@@ -29,9 +29,10 @@ pub async fn run<T: Send + 'static>(
     let (sender, receiver) = oneshot::channel();
     let inner = runtime.clone();
     runtime.spawn(async move {
-        let result = work
-            .await
-            .map(|value| Parcel { content: Some((value, Box::new(undo) as Undo<T>)), runtime: inner });
+        let result = work.await.map(|value| Parcel {
+            content: Some((value, Box::new(undo) as Undo<T>)),
+            runtime: inner,
+        });
         // A failed send drops the parcel here. A late one is dropped with the receiver.
         let _ = sender.send(result);
     });

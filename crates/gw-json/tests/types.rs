@@ -1,6 +1,8 @@
 //! What the parser refuses, keeps and prints.
 use bytes::Bytes;
-use gw_json::{Body, JsonError, JsonText, MAX_JSON_DEPTH, Number, PyStyle, Splice, Value, py_dumps};
+use gw_json::{
+    Body, JsonError, JsonText, MAX_JSON_DEPTH, Number, PyStyle, Splice, Value, py_dumps,
+};
 
 fn client(text: &str) -> Result<JsonText, JsonError> {
     JsonText::client(Bytes::copy_from_slice(text.as_bytes()))
@@ -92,7 +94,10 @@ fn the_last_duplicate_wins_for_providers() {
     let text = provider("{\"a\":1,\"b\":2,\"a\":3}");
     assert!(text.ambiguous());
     assert_eq!(&text.bytes()[text.member("a").unwrap()], b"3");
-    assert_eq!(text.value(), Value::Object(vec![("a".into(), 3u64.into()), ("b".into(), 2u64.into())]));
+    assert_eq!(
+        text.value(),
+        Value::Object(vec![("a".into(), 3u64.into()), ("b".into(), 2u64.into())])
+    );
     assert!(provider("[{\"a\":1,\"a\":1}]").ambiguous());
     assert!(!provider("[{\"a\":1},{\"a\":1}]").ambiguous());
 }
@@ -131,7 +136,9 @@ fn text(splice: &Splice) -> String {
 #[test]
 fn splices_in_any_order() {
     let mut splice = Splice::new(Bytes::from_static(b"0123456789"));
-    for (span, with) in [(8..10, "END"), (2..4, "_"), (4..4, "a"), (4..4, "b"), (4..5, ""), (2..2, "<")] {
+    for (span, with) in
+        [(8..10, "END"), (2..4, "_"), (4..4, "a"), (4..4, "b"), (4..5, ""), (2..2, "<")]
+    {
         splice.replace(span, Bytes::from_static(with.as_bytes()));
     }
     assert!(splice.is_valid());
@@ -170,13 +177,19 @@ fn styles() {
     let text = "{\"b\":[1,-0,2.50],\"\\ud83d\\ude00\":\"\u{7f}é\\u0001/\\\"\\\\\",\"a\":{}}";
     let ascii = r#""\ud83d\ude00":"\u007f\u00e9\u0001/\"\\""#;
     assert_eq!(dump(text, PyStyle::Compact), format!(r#"{{"b":[1,0,2.5],{ascii},"a":{{}}}}"#));
-    assert_eq!(dump(text, PyStyle::CanonicalSorted), format!(r#"{{"a":{{}},"b":[1,0,2.5],{ascii}}}"#));
+    assert_eq!(
+        dump(text, PyStyle::CanonicalSorted),
+        format!(r#"{{"a":{{}},"b":[1,0,2.5],{ascii}}}"#)
+    );
     assert_eq!(
         dump(text, PyStyle::Default),
         r#"{"b": [1, 0, 2.5], "\ud83d\ude00": "\u007f\u00e9\u0001/\"\\", "a": {}}"#
     );
     let unicode = "\"\u{1f600}\":\"\u{7f}é\\u0001/\\\"\\\\\"";
-    assert_eq!(dump(text, PyStyle::CompactUnicode), format!("{{\"b\":[1,0,2.5],{unicode},\"a\":{{}}}}"));
+    assert_eq!(
+        dump(text, PyStyle::CompactUnicode),
+        format!("{{\"b\":[1,0,2.5],{unicode},\"a\":{{}}}}")
+    );
 }
 
 #[test]

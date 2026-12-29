@@ -10,7 +10,7 @@ mod common;
 use bytes::Bytes;
 use gw_golden::case::{Accounting, Attempt, Case, End, Outcome as Settled, Reply, Response, Sent};
 use gw_golden::replay::Finding;
-use gw_golden::{Observed, Options, Exceptions, TokenCall, load_all, replay};
+use gw_golden::{Exceptions, Observed, Options, TokenCall, load_all, replay};
 use gw_prov_openai::{HideUsage, OpenAiChat, families, searches_the_web};
 use gw_types::{
     ApiRequest, Destination, Dialect, ErrorKind, Family, GatewayError, JsonText, Operation,

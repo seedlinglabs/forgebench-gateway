@@ -40,7 +40,8 @@ fn request(b: &[u8]) -> Res<Request> {
         Some(_) => return Err("stream must be a boolean"),
     };
     for name in ["max_tokens", "max_completion_tokens"] {
-        let count = text.member(name).and_then(|span| Number::parse(std::str::from_utf8(&b[span]).ok()?));
+        let count =
+            text.member(name).and_then(|span| Number::parse(std::str::from_utf8(&b[span]).ok()?));
         out.max_output = out.max_output.max(count.and_then(|n| n.as_u64()).filter(|&n| n > 0));
     }
     let mut total = 0;
@@ -57,7 +58,9 @@ fn request(b: &[u8]) -> Res<Request> {
     }
     const WHOLE: &str = "{\"include_usage\":true}";
     out.usage_edit = match text.member("stream_options") {
-        None => Some((root.start + 1..root.start + 1, "\"stream_options\":{\"include_usage\":true},")),
+        None => {
+            Some((root.start + 1..root.start + 1, "\"stream_options\":{\"include_usage\":true},"))
+        }
         Some(span) if &b[span.clone()] == b"null" => Some((span, WHOLE)),
         Some(span) => {
             let members = text.members_at(span.clone()).ok_or("invalid stream_options")?;
@@ -214,7 +217,10 @@ fn sizes_and_edits() {
             "{\"stream\":true,\"stream_options\":{\"include_usage\":true}}",
             "{\"stream\":true,\"stream_options\":{\"include_usage\":true}}",
         ),
-        ("{\"stream_options\":{\"include_usage\":false}}", "{\"stream_options\":{\"include_usage\":false}}"),
+        (
+            "{\"stream_options\":{\"include_usage\":false}}",
+            "{\"stream_options\":{\"include_usage\":false}}",
+        ),
     ] {
         assert_eq!(edited(a), b);
         request(edited(a).as_bytes()).unwrap();
@@ -237,8 +243,7 @@ fn replies() {
 #[test]
 #[ignore]
 fn speed() {
-    let line =
-        r#"def handler(request, \"id\"):\n    return {'ok': True}  # line\n\tresult = compute(value)\n"#;
+    let line = r#"def handler(request, \"id\"):\n    return {'ok': True}  # line\n\tresult = compute(value)\n"#;
     let message = format!("{{\"role\":\"tool\",\"content\":\"{}\"}}", line.repeat(140));
     let body = format!("{{\"model\":\"m\",\"messages\":[{}]}}", vec![message; 80].join(","));
     let start = std::time::Instant::now();

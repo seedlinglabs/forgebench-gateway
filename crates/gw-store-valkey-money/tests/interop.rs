@@ -10,7 +10,12 @@ fn driver() -> &'static PathBuf {
     static DRIVE: OnceLock<PathBuf> = OnceLock::new();
     DRIVE.get_or_init(|| {
         let mut build = Command::new(env!("CARGO"));
-        build.current_dir(env!("CARGO_MANIFEST_DIR")).args(["build", "--quiet", "--example", "store_valkey_money_drive"]);
+        build.current_dir(env!("CARGO_MANIFEST_DIR")).args([
+            "build",
+            "--quiet",
+            "--example",
+            "store_valkey_money_drive",
+        ]);
         if !cfg!(debug_assertions) {
             build.arg("--release");
         }
@@ -22,10 +27,14 @@ fn driver() -> &'static PathBuf {
 
 fn run(case: &str) {
     let paths = std::env::var_os("PYTHONPATH").unwrap_or_default();
-    let gateway = std::env::split_paths(&paths).any(|path| path.join("forgebench_gateway").is_dir());
+    let gateway =
+        std::env::split_paths(&paths).any(|path| path.join("forgebench_gateway").is_dir());
     let ready = gateway && Command::new("valkey-server").arg("--version").output().is_ok();
     if !ready {
-        assert!(std::env::var_os("INTEROP_REQUIRED").is_none(), "Needs valkey-server, and the Python gateway on PYTHONPATH");
+        assert!(
+            std::env::var_os("INTEROP_REQUIRED").is_none(),
+            "Needs valkey-server, and the Python gateway on PYTHONPATH"
+        );
         eprintln!("Skipped {case}");
         return;
     }

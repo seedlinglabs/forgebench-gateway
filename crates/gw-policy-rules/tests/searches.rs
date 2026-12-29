@@ -14,18 +14,10 @@ const WINDOW: u64 = 200_000;
 
 fn book(block: u64, priced: bool) -> PriceBook {
     let key = ("openai".to_owned(), "m".to_owned());
-    let rates = TextRates {
-        window: WINDOW,
-        ..TextRates::flat(IN, OUT)
-    };
+    let rates = TextRates { window: WINDOW, ..TextRates::flat(IN, OUT) };
     let mut book = PriceBook::default();
     book.text.insert(key.clone(), TextPrice::Flat(rates));
-    let search = SearchPrice {
-        per_search: SEARCH,
-        block,
-        window: WINDOW,
-        most_found: None,
-    };
+    let search = SearchPrice { per_search: SEARCH, block, window: WINDOW, most_found: None };
     if priced {
         book.searches.insert(key, search);
     }
@@ -56,9 +48,7 @@ fn call(searches: Searches) -> Call {
         completion_tokens: 50,
         bound: PromptBound {
             searches,
-            extent: Some(extent(
-                (searches != Searches::None).then_some(Surcharge::Search),
-            )),
+            extent: Some(extent((searches != Searches::None).then_some(Surcharge::Search))),
             ..PromptBound::default()
         },
         requested_output: Some(50),
@@ -68,26 +58,16 @@ fn call(searches: Searches) -> Call {
 }
 
 fn used(prompt: u64, searches: Option<u32>) -> Outcome {
-    let usage = TokenUsage {
-        prompt,
-        completion: 50,
-        searches,
-        ..TokenUsage::default()
-    };
-    Outcome {
-        state: State::Complete,
-        status: Some(200),
-        proof: Proof::Final(usage),
-    }
+    let usage = TokenUsage { prompt, completion: 50, searches, ..TokenUsage::default() };
+    Outcome { state: State::Complete, status: Some(200), proof: Proof::Final(usage) }
 }
 
 #[test]
 fn a_request_without_a_price_or_a_limit_is_a_400() {
     let refused = |book: PriceBook, searches| book.estimate(&call(searches)).unwrap_err();
-    for error in [
-        refused(book(0, false), Searches::AtMost(1)),
-        refused(book(0, true), Searches::Unlimited),
-    ] {
+    for error in
+        [refused(book(0, false), Searches::AtMost(1)), refused(book(0, true), Searches::Unlimited)]
+    {
         assert_eq!(error.status, Some(400));
         assert!(error.message.contains("web_search_per_call"));
     }
@@ -135,19 +115,11 @@ fn the_charge_of_an_honest_call_is_never_above_its_hold() {
 fn a_fixed_block_is_added_only_if_the_usage_cant_contain_it() {
     let (book, call) = (book(8000, true), call(Searches::AtMost(4)));
     let base = |prompt: u64| u128::from(prompt) * IN + 50 * OUT + 4 * SEARCH;
-    for (prompt, extra) in [
-        (32_010, 0),
-        (32_000, 0),
-        (31_999, 32_000 * IN),
-        (10, 32_000 * IN),
-        (80_010, 0),
-    ] {
+    for (prompt, extra) in
+        [(32_010, 0), (32_000, 0), (31_999, 32_000 * IN), (10, 32_000 * IN), (80_010, 0)]
+    {
         let charge = book.charge(&call, &used(prompt, Some(4)));
-        assert_eq!(
-            charge,
-            Charge::Exact(Units(base(prompt) + extra)),
-            "{prompt}"
-        );
+        assert_eq!(charge, Charge::Exact(Units(base(prompt) + extra)), "{prompt}");
     }
 }
 
@@ -156,10 +128,7 @@ fn an_unknown_count_stays_pending() {
     let (book, call) = (book(0, true), call(Searches::AtMost(4)));
     assert_eq!(book.charge(&call, &used(9, None)), Charge::Pending);
     let free = 9 * IN + 50 * OUT;
-    assert_eq!(
-        book.charge(&call, &used(9, Some(0))),
-        Charge::Exact(Units(free))
-    );
+    assert_eq!(book.charge(&call, &used(9, Some(0))), Charge::Exact(Units(free)));
 }
 
 #[test]
@@ -168,11 +137,7 @@ fn a_broken_stream_can_have_read_everything_once_more_for_each_search() {
     let seen = |searches, read| Searched { searches, read };
     assert_eq!(book.most_after(&call, seen(0, None)), None);
     let rest = 50 * OUT + 4 * SEARCH;
-    for (read, once) in [
-        (None, WINDOW),
-        (Some(150_000), 150_000),
-        (Some(WINDOW * 9), WINDOW),
-    ] {
+    for (read, once) in [(None, WINDOW), (Some(150_000), 150_000), (Some(WINDOW * 9), WINDOW)] {
         let most = book.most_after(&call, seen(2, read)).unwrap().0;
         assert_eq!(most, u128::from(3 * once) * IN + rest);
     }
@@ -192,18 +157,10 @@ fn a_broken_stream_can_have_read_everything_once_more_for_each_search() {
 fn a_strict_budget_believes_one_window_for_each_search() {
     let (mut book, call) = (book(0, true), call(Searches::AtMost(4)));
     let key = ("openai".to_owned(), "m".to_owned());
-    let TextPrice::Flat(rates) = book.text.get_mut(&key).unwrap() else {
-        panic!("flat")
-    };
+    let TextPrice::Flat(rates) = book.text.get_mut(&key).unwrap() else { panic!("flat") };
     (rates.reserve_max_output, rates.longest) = (true, Some(50));
-    assert_ne!(
-        book.charge(&call, &used(5 * WINDOW, Some(4))),
-        Charge::Pending
-    );
-    assert_eq!(
-        book.charge(&call, &used(5 * WINDOW + 1, Some(4))),
-        Charge::Pending
-    );
+    assert_ne!(book.charge(&call, &used(5 * WINDOW, Some(4))), Charge::Pending);
+    assert_eq!(book.charge(&call, &used(5 * WINDOW + 1, Some(4))), Charge::Pending);
     assert!(book.estimate(&call).unwrap() >= Units(u128::from(FOUND_TOKENS) * IN));
 }
 
@@ -211,9 +168,7 @@ fn a_strict_budget_believes_one_window_for_each_search() {
 fn found_text_can_make_a_prompt_long_and_be_written_to_the_cache() {
     let (mut book, mut call) = (book(0, true), call(Searches::AtMost(2)));
     let key = ("openai".to_owned(), "m".to_owned());
-    let TextPrice::Flat(rates) = book.text.get_mut(&key).unwrap() else {
-        panic!("flat")
-    };
+    let TextPrice::Flat(rates) = book.text.get_mut(&key).unwrap() else { panic!("flat") };
     // Writes cost 5/4, a long prompt twice as much, and the provider writes unasked.
     let priced = |times: u128| ExactRates {
         scale: 4,
@@ -225,52 +180,30 @@ fn found_text_can_make_a_prompt_long_and_be_written_to_the_cache() {
     };
     let limit = FOUND_TOKENS / 2;
     (rates.tokens, rates.long_prompt) = (priced(1), Some((limit, priced(2))));
-    (
-        rates.reserve_max_output,
-        rates.longest,
-        rates.writes_unasked,
-    ) = (true, Some(50), true);
+    (rates.reserve_max_output, rates.longest, rates.writes_unasked) = (true, Some(50), true);
     let held = book.estimate(&call).unwrap().0;
     let input = u128::from(100 + FOUND_TOKENS);
-    assert_eq!(
-        held,
-        (input * 5 * IN * 2).div_ceil(4) + 50 * OUT * 2 + 2 * SEARCH
-    );
+    assert_eq!(held, (input * 5 * IN * 2).div_ceil(4) + 50 * OUT * 2 + 2 * SEARCH);
     // Whatever the provider reports up to the limit of found text, the hold covers it.
     for prompt in [100, limit, limit + 1, 100 + FOUND_TOKENS] {
         for (read, written) in [(0, 0), (0, prompt), (prompt, 0), (prompt / 2, prompt / 3)] {
             let mut outcome = used(prompt, Some(2));
-            let Proof::Final(usage) = &mut outcome.proof else {
-                panic!("final")
-            };
+            let Proof::Final(usage) = &mut outcome.proof else { panic!("final") };
             (usage.cache_read, usage.cache_write) = (Some(read), Some(written));
-            let Charge::Exact(charge) = book.charge(&call, &outcome) else {
-                panic!("pending")
-            };
-            assert!(
-                charge.0 <= held,
-                "{prompt} {read} {written}: {charge} > {held}"
-            );
+            let Charge::Exact(charge) = book.charge(&call, &outcome) else { panic!("pending") };
+            assert!(charge.0 <= held, "{prompt} {read} {written}: {charge} > {held}");
         }
     }
     // Without a search the same prompt is a short one.
-    call.bound = PromptBound {
-        extent: Some(extent(None)),
-        ..PromptBound::default()
-    };
-    assert_eq!(
-        book.estimate(&call).unwrap().0,
-        (100 * 5 * IN).div_ceil(4) + 50 * OUT
-    );
+    call.bound = PromptBound { extent: Some(extent(None)), ..PromptBound::default() };
+    assert_eq!(book.estimate(&call).unwrap().0, (100 * 5 * IN).div_ceil(4) + 50 * OUT);
 }
 
 #[test]
 fn a_missing_block_can_make_the_whole_prompt_long() {
     let (mut book, mut call) = (book(8000, true), call(Searches::AtMost(4)));
     let key = ("openai".to_owned(), "m".to_owned());
-    let TextPrice::Flat(rates) = book.text.get_mut(&key).unwrap() else {
-        panic!("flat")
-    };
+    let TextPrice::Flat(rates) = book.text.get_mut(&key).unwrap() else { panic!("flat") };
     let long = ExactRates::flat(2 * IN, 2 * OUT);
     (rates.long_prompt, rates.reserve_max_output) = (Some((35_000, long)), true);
     rates.longest = Some(50);
@@ -284,13 +217,7 @@ fn a_missing_block_can_make_the_whole_prompt_long() {
     }
     // More searches than the limit are charged and, after a broken stream, held.
     call.bound.searches = Searches::AtMost(1);
-    let seen = |searches| Searched {
-        searches,
-        read: Some(WINDOW),
-    };
+    let seen = |searches| Searched { searches, read: Some(WINDOW) };
     let most = book.most_after(&call, seen(3)).unwrap().0;
-    assert_eq!(
-        most,
-        u128::from(4 * WINDOW + 3 * 8000) * 2 * IN + 100 * OUT + 3 * SEARCH
-    );
+    assert_eq!(most, u128::from(4 * WINDOW + 3 * 8000) * 2 * IN + 100 * OUT + 3 * SEARCH);
 }

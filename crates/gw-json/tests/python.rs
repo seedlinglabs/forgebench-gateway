@@ -10,6 +10,7 @@ fn agrees_with_python() {
     let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/oracle.py");
     let floats = Command::new("python3").arg(script).arg(&oracle).arg("floats").status().unwrap();
     assert!(floats.success());
-    let done = Command::new("python3").arg(script).arg(oracle).args(["0", "20000"]).status().unwrap();
+    let done =
+        Command::new("python3").arg(script).arg(oracle).args(["0", "20000"]).status().unwrap();
     assert!(done.success());
 }

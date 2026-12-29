@@ -386,7 +386,11 @@ impl<'a> Keys<'a> {
         } else {
             hash(self.seed, raw)
         };
-        self.list.push(Key { hash, from: from as u32, size: (raw.len() * 2) as u32 + u32::from(s.escaped) });
+        self.list.push(Key {
+            hash,
+            from: from as u32,
+            size: (raw.len() * 2) as u32 + u32::from(s.escaped),
+        });
     }
 
     /// Forgets the keys from `base` on. Returns the offset of one that repeats another.
@@ -471,7 +475,8 @@ pub fn check(b: &[u8], strict: bool, most: usize) -> Res<Report> {
         return fail(MAX_TEXT, what::TOO_LARGE);
     }
     let mut s = Scanner::new(b);
-    let mut keys = Keys { b, seed: process_seed(), list: Vec::with_capacity(32), table: Vec::new() };
+    let mut keys =
+        Keys { b, seed: process_seed(), list: Vec::with_capacity(32), table: Vec::new() };
     let mut out = Report { members: Vec::new(), values: 0, repeated: false };
     // The containers around the current one, which `list` and `base` describe.
     let mut outer: Vec<Frame> = Vec::with_capacity(16);
@@ -540,7 +545,10 @@ pub fn check(b: &[u8], strict: bool, most: usize) -> Res<Report> {
             }
             if !opened {
                 if c != b',' {
-                    return fail(i, if list { what::COMMA_IN_ARRAY } else { what::COMMA_IN_OBJECT });
+                    return fail(
+                        i,
+                        if list { what::COMMA_IN_ARRAY } else { what::COMMA_IN_OBJECT },
+                    );
                 }
                 i = s.space(i + 1);
             }
@@ -561,7 +569,13 @@ pub fn check(b: &[u8], strict: bool, most: usize) -> Res<Report> {
             if depth == 1 {
                 let (key_end, at) = (key.end as u32, i as u32);
                 escaped_names |= key.escaped;
-                out.members.push(Member { key: from as u32, key_end, decoded: None, from: at, to: at });
+                out.members.push(Member {
+                    key: from as u32,
+                    key_end,
+                    decoded: None,
+                    from: at,
+                    to: at,
+                });
             }
             continue 'value;
         }

@@ -5,7 +5,7 @@ mod common;
 
 use common::{elsewhere, run, unscripted};
 use gw_golden::case::{End, Sensitive};
-use gw_golden::{Case, Options, Exceptions};
+use gw_golden::{Case, Exceptions, Options};
 use gw_types::{Destination, Family, Secret, Target};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

@@ -3,7 +3,7 @@
 
 use gw_golden::case::{Accounting, Outcome, Sensitive};
 use gw_golden::{
-    Case, Observed, Options, Proof, Reply, Exceptions, load_all, replay, scan, source, split,
+    Case, Exceptions, Observed, Options, Proof, Reply, load_all, replay, scan, source, split,
 };
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
