@@ -1,0 +1,48 @@
+# ForgeBench Gateway
+
+A self-hosted gateway for AI providers, in one binary. Your applications use the OpenAI, Anthropic or Gemini SDK
+they already have, with the gateway's address and a gateway key. The gateway checks what the key may do, holds
+money for the call, sends it to the provider with the provider's own key, and charges what the reply proves.
+
+- **Aliases.** Clients ask for `chat`. You decide which provider and model that is, and can balance it over several keys.
+- **Access per client and team.** Models, operations, tools, requests and tokens per minute, open requests.
+- **Budgets per day and month.** The most that a call can cost is held before it is sent. If nobody can tell what it cost, the money stays held until you look.
+- **Storage you choose.** Nothing, SQLite on one host, or Valkey for several.
+
+It serves Chat Completions, Responses, Messages, Gemini, embeddings, rerank, moderation, OCR, images, speech and
+transcription for 28 providers, and for servers of your own that speak the OpenAI or Anthropic format.
+
+## Try it without a provider
+
+You need Rust 1.93, a C compiler and CMake.
+
+```sh
+cargo run -- demo
+```
+
+This sends one Chat request without a key, one with it, and one stream to a fake provider inside the process. It
+needs no account and no network.
+
+## Run it
+
+```sh
+export FORGEBENCH_GATEWAY_MODELS='{"chat":"openai/gpt-4o-mini"}'
+export FORGEBENCH_GATEWAY_TOKEN="$(openssl rand -hex 32)"
+export OPENAI_API_KEY=...
+cargo run --release -- check
+cargo run --release -- serve
+```
+
+```sh
+curl http://127.0.0.1:8000/v1/chat/completions -H "Authorization: Bearer $FORGEBENCH_GATEWAY_TOKEN" \
+  -H 'Content-Type: application/json' -d '{"model":"chat","messages":[{"role":"user","content":"Hello"}]}'
+```
+
+With one shared token there are no limits per client. For client keys, teams and budgets, write a
+[policy file](docs/configuration.md#policy-file).
+
+## Read more
+
+- [Configuration](docs/configuration.md): every variable and policy field
+- [Architecture](docs/architecture.md): the way of a request, the crates and the rules for money
+- [Contributing](CONTRIBUTING.md) and [reporting a vulnerability](SECURITY.md)

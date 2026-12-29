@@ -1,4 +1,3 @@
-# cargo-deny configuration for the workspace.
 [graph]
 # Only what is shipped or used for development.
 targets = [
@@ -14,7 +13,7 @@ unmaintained = "workspace"
 ignore = []
 
 [licenses]
-# Permissive only. A new entry needs the owner's yes and a line in the notices file.
+# Permissive only.
 allow = [
     "0BSD",
     "Apache-2.0",
@@ -32,7 +31,7 @@ allow = [
 confidence-threshold = 0.9
 
 [licenses.private]
-# Our own crates have `publish = false` and no licence field.
+# Our own crates have `publish = false`.
 ignore = true
 
 [bans]

@@ -1,0 +1,39 @@
+# Contributing
+
+Open an issue before a large change. Small fixes can go straight to a pull request.
+
+## Build and test
+
+You need Rust 1.93, a C compiler and CMake.
+
+```sh
+cargo run -- demo
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+scripts/check-config-docs.sh
+```
+
+Tests marked `ignored` compare this gateway with the Python one: same answers, same rows, same keys in Valkey. They
+need Python 3.12, `valkey-server` and the Python gateway:
+
+```sh
+PYTHONPATH=/path/to/python-gateway cargo test --workspace -- --include-ignored
+```
+
+Run them when you change money, access, stored data or a translator. CI runs them for every pull request.
+
+## Recorded cases
+
+`crates/gw-golden` holds requests, the provider's replies and what the gateway did with them. Every translator and
+the whole server replay them: as recorded, in one piece, byte by byte and cut at random places. If a case fails,
+the reply changed for a client. Its [README](crates/gw-golden/README.md) says how to read and record cases.
+
+## Before a pull request
+
+- One change at a time. Say what a client or operator will notice.
+- Changes to money need a test that fails without them, and a word on what happens if the process dies halfway.
+- New dependencies need a reason and a permissive licence. `cargo deny check` knows which.
+- `unwrap`, `expect` and `panic!` are for tests. `unsafe` is for the two modules that have it.
+- Use made-up keys and texts. Never add a real key, prompt or reply.
+- A new setting goes into `docs/configuration.md`.
