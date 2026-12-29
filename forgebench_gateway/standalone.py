@@ -31,6 +31,7 @@ from .gateway_core.idempotency import LocalIdempotencyStore
 from .gateway_core.rate_limit import MinuteLimiter, SharedMinuteStore
 from .gateway_core.results import (
     PATH_MESSAGES,
+    PATH_RESPONSES,
     PATH_RESPONSES_COMPACT,
     PATH_RESPONSES_INPUT_TOKENS,
 )
@@ -675,6 +676,8 @@ def create_app(
             body = gemini.translate(request, body, path)
         if not isinstance(body, dict) or not isinstance(body.get("model"), str):
             raise HTTPException(400, "Expected a model")
+        if path == PATH_RESPONSES:
+            body = responses.adapt_stateless_client(body)
         target = targets.get(body["model"])
         if target is None or not policy.model_allowed(access, body["model"]):
             raise discovery.ModelNotConfigured()

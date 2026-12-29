@@ -222,6 +222,30 @@ def is_text_input(value: Any, *, allow_output_parts: bool, allow_reasoning: bool
     return True
 
 
+_CLIENT_DROP = frozenset({"client_metadata"})
+
+
+def adapt_stateless_client(body: dict) -> dict:
+    if body.get("store", False) is not False:
+        return body
+    adapted = {key: value for key, value in body.items() if key not in _CLIENT_DROP}
+    tools = adapted.get("tools")
+    if isinstance(tools, list):
+        adapted["tools"] = [
+            tool for tool in tools if isinstance(tool, dict) and tool.get("type") == "function"
+        ]
+    incoming = adapted.get("input")
+    if isinstance(incoming, list):
+        adapted["input"] = [_stateless_input_item(item) for item in incoming]
+    return adapted
+
+
+def _stateless_input_item(item: object) -> object:
+    if isinstance(item, dict) and item.get("type") != "reasoning" and "id" in item:
+        return {key: value for key, value in item.items() if key != "id"}
+    return item
+
+
 def _validate(body: dict, *, direct_openai: bool = False, allow_reasoning: bool = False) -> None:
     _validate_options(body, direct_openai=direct_openai)
     if not is_text_input(
