@@ -14,6 +14,7 @@ mod error;
 mod http;
 mod mask;
 mod policy;
+mod shortage;
 mod store;
 mod translate;
 
@@ -25,6 +26,7 @@ pub use crate::error::*;
 pub use crate::http::*;
 pub use crate::mask::mask;
 pub use crate::policy::*;
+pub use crate::shortage::*;
 pub use crate::store::*;
 pub use crate::translate::*;
 pub use gw_json::{

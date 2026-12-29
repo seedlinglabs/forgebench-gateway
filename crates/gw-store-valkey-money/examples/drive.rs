@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gw_store_valkey_money::*;
+use gw_types::{AttemptId, BudgetStore, Cap, Hold, Shortage, StoreError, Units};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 type Failure = Box<dyn std::error::Error + Send + Sync>;
@@ -20,6 +21,8 @@ struct Budget {
 struct Driver {
     clients: Mutex<HashMap<String, Arc<Client>>>,
     budgets: Mutex<HashMap<String, Arc<Budget>>>,
+    /// A gateway's view of a ledger: both views of its store.
+    stores: Mutex<HashMap<String, ValkeyBudgets>>,
 }
 
 fn text(hex: &str) -> Result<String, Failure> {
@@ -62,6 +65,40 @@ impl Driver {
             },
             "namespace" => validate_namespace(&text(args[1])?).to_string(),
             "valid" => RequestId::new(&text(args[1])?, &text(args[2])?).is_some().to_string(),
+            // NAME URL NAMESPACE ALLOWANCES WINDOW_MS
+            "gateway" => {
+                let client = Arc::new(Client::new(Endpoint::parse(&text(args[2])?).ok_or("url")?)?);
+                let window = Duration::from_millis(args[5].parse()?);
+                let options = Options { allowances: args[4] == "1", window, ..Options::default() };
+                let store = ValkeyBudgets::new(client, &text(args[3])?, options);
+                self.stores.lock().unwrap().insert(args[1].into(), store);
+                "ok".into()
+            }
+            // NAME CAPS ESTIMATE, then ATTEMPT to repeat or end one. CAPS are SCOPE:DAILY:MONTHLY.
+            "ask" | "end" | "leave" => {
+                let store = self.stores.lock().unwrap().get(args[1]).cloned().ok_or("Unknown gateway")?.buffered();
+                let cap = |part: &str| {
+                    let mut parts = part.split('/');
+                    let scope = text(parts.next()?).ok()?;
+                    let mut limit = || parts.next()?.parse().ok().map(Units);
+                    Some(Cap { scope, daily: limit(), monthly: limit() })
+                };
+                let caps = args[2].split(',').map(cap).collect::<Option<Arc<[Cap]>>>().ok_or("caps")?;
+                let attempt = args.get(4).map_or_else(|| store.new_attempt(), |id| AttemptId((*id).into()));
+                let hold = Hold { attempt, estimate: Units(args[3].parse()?), caps };
+                match args[0] {
+                    "end" => store.settle(&hold, Units(args[5].parse()?)).await.map(|()| "ok".into())?,
+                    "leave" => store.leave_pending(&hold).await.map(|()| "ok".into())?,
+                    _ => match store.reserve(&hold).await {
+                        Ok(true) => hold.attempt.0,
+                        Err(StoreError::Exceeded(Shortage::Busy { own: true })) => "own".into(),
+                        Err(StoreError::Exceeded(Shortage::Busy { own: false })) => "busy".into(),
+                        Err(StoreError::Exceeded(Shortage::Spent)) => "spent".into(),
+                        Err(StoreError::Exceeded(Shortage::TooLarge { budget })) => format!("large {budget}"),
+                        other => format!("{other:?}"),
+                    },
+                }
+            }
             "open" => {
                 let (url, namespace) = (text(args[2])?, text(args[3])?);
                 let client = match self.clients.lock().unwrap().entry(url.clone()) {
@@ -164,6 +201,7 @@ async fn main() -> Result<(), Failure> {
                 Ok(reply) => println!("{} ok {reply}", args[0]),
                 Err(error) => match error.downcast_ref::<MoneyError>() {
                     Some(MoneyError::Invalid(_)) => println!("{} err Invalid", args[0]),
+                    Some(MoneyError::Exceeded(_)) => println!("{} err Exceeded", args[0]),
                     Some(error) => println!("{} err {error:?}", args[0]),
                     None => println!("{} err {error}", args[0]),
                 },

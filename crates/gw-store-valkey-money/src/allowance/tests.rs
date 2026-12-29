@@ -526,7 +526,7 @@ impl Worker {
             () = cancel.notified() => return,
             reply = reserve => match reply {
                 Ok(fresh) => assert!(fresh, "Unexpected replay"),
-                Err(MoneyError::Exceeded | MoneyError::Unavailable) => return,
+                Err(MoneyError::Exceeded(_) | MoneyError::Unavailable) => return,
                 Err(error) => panic!("{error:?}"),
             },
         }
@@ -958,7 +958,7 @@ fn an_overrun_is_visible_when_no_money_is_left() {
             let left = s.remaining().await;
             assert_eq!(left, MILLION as i64 - filler as i64 - 40 - 500 - 10);
             assert!(left < 0);
-            assert_eq!(s.budget.reserve(&s.hold(1)).await, Err(MoneyError::Exceeded));
+            assert_eq!(s.budget.reserve(&s.hold(1)).await, Err(MoneyError::Exceeded(gw_types::Shortage::Spent)));
         });
     }
 }

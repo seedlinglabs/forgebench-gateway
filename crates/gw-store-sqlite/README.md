@@ -34,6 +34,8 @@ Python today answers 500 here, after the provider was paid, and a client that re
 
 Create one `SqliteBudget` per file and process, and share it. Two of them would compete for the lock.
 
+**Refusals.** `Exceeded` says why. The reason comes from the same transaction, and requests that fit cost nothing more. `src/running.rs` tells running requests from holds that nobody will free: this process knows its own, others are judged by their age. That is why attempt IDs are UUIDs of version 7, which hold the time. Tables and columns are unchanged, and Python reads the IDs like its own.
+
 ## Differences from Python
 
 - Amounts stop at 2^127 - 1 and give `Overflow` beyond that. Python has no limit.

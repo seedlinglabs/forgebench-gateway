@@ -7,11 +7,17 @@ use sha1::{Digest, Sha1};
 use crate::client::{Lost, Transport};
 use crate::date::{UtcDay, month_days};
 use crate::resp::{Reply, put_bulk, put_count};
+use crate::running::Running;
 use crate::{Clock, blank};
+use gw_types::{Shortage, Units};
 
 /// The Python source text, byte for byte. Its SHA-1 names it on the server.
 pub const BUDGET_SCRIPT: &str = include_str!("scripts/budget.lua");
 pub const SPLIT_SCRIPT: &str = include_str!("scripts/split.lua");
+/// The line of the budget script that refuses, and what runs in its place here: the same refusal
+/// with its reason. All else is Python's text, so both languages keep one ledger by one rule.
+const REFUSES: &str = "    if exceeded then return 'exceeded' end\n";
+const REFUSAL: &str = include_str!("scripts/refusal.lua");
 /// The largest amount, limit or cumulative spend: 2^53 - 1.
 pub const MAX: u64 = (1 << 53) - 1;
 
@@ -75,13 +81,16 @@ impl Script {
 /// An EVALSHA and where its key count starts.
 type Command = (Vec<u8>, usize);
 
-static BUDGET: LazyLock<Script> = LazyLock::new(|| Script::new(BUDGET_SCRIPT));
+static BUDGET: LazyLock<Script> = LazyLock::new(|| {
+    // Once per process, and it stays for all of its life.
+    Script::new(Box::leak(BUDGET_SCRIPT.replacen(REFUSES, REFUSAL, 1).into_boxed_str()))
+});
 static SPLIT: LazyLock<Script> = LazyLock::new(|| Script::new(SPLIT_SCRIPT));
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MoneyError {
     /// Certain: a limit has too little left and nothing was held.
-    Exceeded,
+    Exceeded(Shortage),
     /// The attempt exists with other terms or another final amount. Its hold is unchanged.
     Conflict,
     /// Certain: the ledger has no such attempt.
@@ -96,7 +105,7 @@ pub enum MoneyError {
 impl fmt::Display for MoneyError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::Exceeded => "Gateway budget exceeded",
+            Self::Exceeded(_) => "Gateway budget exceeded",
             Self::Conflict => "Budget attempt already has other terms",
             Self::Missing => "Budget attempt not found",
             Self::Overflow => "Valkey budget committed spend exceeds exact integer range",
@@ -157,9 +166,12 @@ impl RequestId {
 }
 
 /// Encoded arguments that stay the same for one set of limits on one UTC day.
-struct Day {
+pub(crate) struct Day {
     day: UtcDay,
     label: String,
+    pub month: String,
+    /// The names of the scopes in the ledger.
+    pub fields: Vec<String>,
     /// Key count, key and window, for the budget script.
     head: Vec<u8>,
     key: Vec<u8>,
@@ -211,8 +223,9 @@ impl Day {
         };
         let mut caps = named(&iso, &limits.daily);
         caps.extend(named(&month, &limits.monthly));
-        let mut scopes = vec![];
+        let (mut scopes, mut fields) = (vec![], vec![]);
         for (name, limit) in &caps {
+            fields.push(format!("s:{name}"));
             put_bulk(&mut scopes, format!("s:{name}").as_bytes());
             put_bulk(&mut scopes, limit.to_string().as_bytes());
         }
@@ -230,7 +243,7 @@ impl Day {
         let key = month_key(namespace, &month);
         let mut head = vec![];
         window(&mut head, &key, day, day);
-        Self { day, label: day.label(), head, key: key.into_bytes(), terms, scopes, count }
+        Self { day, label: day.label(), month, fields, head, key: key.into_bytes(), terms, scopes, count }
     }
 
     /// The five window parts, the operation with four arguments, the terms and the scopes.
@@ -269,6 +282,7 @@ pub struct CalendarBudget {
     clock: Clock,
     /// Around midnight two days are in use. Never holds a balance or a decision.
     days: Mutex<Vec<Arc<Day>>>,
+    running: Option<Arc<Running>>,
 }
 
 impl CalendarBudget {
@@ -296,7 +310,12 @@ impl CalendarBudget {
                 return Err(MoneyError::Invalid("Expected distinct budget scopes within each period"));
             }
         }
-        Ok(Self { transport, namespace: namespace.into(), limits, clock, days: Mutex::default() })
+        Ok(Self { transport, namespace: namespace.into(), limits, clock, days: Mutex::default(), running: None })
+    }
+
+    /// Share which holds are running requests, for the reason of a refusal.
+    pub(crate) fn sharing(self, running: Arc<Running>) -> Self {
+        Self { running: Some(running), ..self }
     }
 
     pub fn limits(&self) -> &Limits {
@@ -352,7 +371,13 @@ impl CalendarBudget {
             Reply::Text(text) => match &text[..] {
                 b"conflict" => Err(MoneyError::Conflict),
                 b"missing" => Err(MoneyError::Missing),
-                b"exceeded" => Err(MoneyError::Exceeded),
+                b"exceeded" => Err(MoneyError::Exceeded(Shortage::Spent)),
+                b"busy" => Err(MoneyError::Exceeded(Shortage::Busy { own: false })),
+                b"busy:own" => Err(MoneyError::Exceeded(Shortage::Busy { own: true })),
+                [b'l', b'a', b'r', b'g', b'e', b':', budget @ ..] => match integer(budget) {
+                    Some(budget) => Err(MoneyError::Exceeded(Shortage::TooLarge { budget: Units(budget.into()) })),
+                    None => Err(MoneyError::Unavailable),
+                },
                 b"overflow" => Err(MoneyError::Overflow),
                 _ => Ok(text),
             },
@@ -363,10 +388,36 @@ impl CalendarBudget {
     /// Hold the estimate under every limit at once. `true` allows one send. `false` is a
     /// replay of an attempt that already exists with the same terms.
     pub async fn reserve(&self, attempt: &Attempt) -> Result<bool, MoneyError> {
-        match &self.request("reserve", attempt, b"").await?[..] {
-            b"fresh" => Ok(true),
-            b"replay" => Ok(false),
-            _ => Err(MoneyError::Unavailable),
+        if let Some(running) = &self.running {
+            running.asks(&attempt.id, attempt.estimate, &self.original(&attempt.id)?);
+        }
+        let reply = match self.request("reserve", attempt, b"").await {
+            Ok(text) => match &text[..] {
+                b"fresh" => Ok(true),
+                b"replay" => Ok(false),
+                _ => Err(MoneyError::Unavailable),
+            },
+            Err(error) => Err(error),
+        };
+        if let Some(running) = &self.running {
+            match reply {
+                Ok(true) => running.began(&attempt.id),
+                // It may be held, until a settlement or `give_up` says otherwise.
+                Err(MoneyError::Unavailable) => {}
+                Err(MoneyError::Exceeded(_)) => {
+                    running.ended(&attempt.id);
+                    running.refused();
+                }
+                Ok(false) | Err(_) => running.ended(&attempt.id),
+            }
+        }
+        reply
+    }
+
+    /// This hold will not be settled here. It counts as spent when a client asks whether to wait.
+    pub async fn give_up(&self, attempt: &Attempt) {
+        if let Some(running) = &self.running {
+            running.gave_up(&attempt.id).await;
         }
     }
 
@@ -378,11 +429,17 @@ impl CalendarBudget {
             return Err(TOO_LARGE);
         }
         let mut buffer = itoa::Buffer::new();
+        let known = actual.is_some();
         let actual = actual.map_or("", |actual| buffer.format(actual));
-        match &self.request("settle", attempt, actual.as_bytes()).await?[..] {
-            b"settled" => Ok(()),
-            _ => Err(MoneyError::Unavailable),
+        let reply = match self.request("settle", attempt, actual.as_bytes()).await {
+            Ok(text) if text == b"settled" => Ok(()),
+            Ok(_) => Err(MoneyError::Unavailable),
+            Err(error) => Err(error),
+        };
+        if let Some(running) = self.running.as_ref().filter(|_| known && reply != Err(MoneyError::Unavailable)) {
+            running.ended(&attempt.id);
         }
+        reply
     }
 
     /// `None` means pending. Zero means verified no spend.
@@ -467,7 +524,16 @@ impl CalendarBudget {
         }
         match SPLIT.run(&*self.transport, parts, command).await? {
             Reply::Text(text) => match &text[..] {
-                b"settled" => Ok(()),
+                b"settled" => {
+                    if let Some(running) = &self.running {
+                        for request in requests {
+                            running.asks(&request.id, request.estimate, &day);
+                            running.began(&request.id);
+                        }
+                        running.ended(&attempt.id);
+                    }
+                    Ok(())
+                }
                 b"missing" => Err(MoneyError::Missing),
                 b"conflict" => Err(MoneyError::Conflict),
                 b"overflow" => Err(MoneyError::Overflow),
@@ -545,7 +611,9 @@ mod tests {
     #[test]
     fn scripts_are_pinned() {
         // tests/interop.py also compares them with the Python source.
-        assert_eq!(BUDGET.digest, "b3edb688f56caad12928620d3039b0fb00db9932");
+        assert_eq!(Script::new(BUDGET_SCRIPT).digest, "b3edb688f56caad12928620d3039b0fb00db9932");
+        assert_eq!(BUDGET_SCRIPT.matches(REFUSES).count(), 1);
+        assert_eq!(BUDGET.source.replacen(REFUSAL, REFUSES, 1), BUDGET_SCRIPT);
         assert_eq!(SPLIT.digest, "b5914be903ca03f48de3205aa3d5700bcc3762e6");
     }
 

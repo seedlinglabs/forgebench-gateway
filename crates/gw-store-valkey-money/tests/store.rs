@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gw_store_valkey_money::{Lost, MAX, Options, Reply, Transport, ValkeyBudgets};
-use gw_types::{Balance, BoxFuture, BudgetStore, Cap, Hold, StoreError, Units};
+use gw_types::{Balance, BoxFuture, BudgetStore, Cap, Hold, Shortage, StoreError, Units};
 
 #[derive(Default)]
 struct Fake {
@@ -49,7 +49,11 @@ async fn every_answer_is_certain_or_unavailable() {
     for (reply, expected) in [
         ("fresh", Ok(true)),
         ("replay", Ok(false)),
-        ("exceeded", Err(StoreError::Exceeded)),
+        ("exceeded", Err(StoreError::Exceeded(Shortage::Spent))),
+        ("busy", Err(StoreError::Exceeded(Shortage::Busy { own: false }))),
+        ("busy:own", Err(StoreError::Exceeded(Shortage::Busy { own: true }))),
+        ("large:5", Err(StoreError::Exceeded(Shortage::TooLarge { budget: Units(5) }))),
+        ("large:x", Err(StoreError::Unavailable)),
         ("conflict", Err(StoreError::Conflict)),
         ("unavailable", Err(StoreError::Unavailable)),
         ("settled", Err(StoreError::Unavailable)),
@@ -72,7 +76,7 @@ async fn every_answer_is_certain_or_unavailable() {
         assert_eq!(store.reserve(&hold).await, Err(StoreError::Unavailable));
     }
     let sent = fake.sent.lock().unwrap().len();
-    assert_eq!(sent, 15); // One command per call, with no retry.
+    assert_eq!(sent, 19); // One command per call, with no retry.
 }
 
 #[tokio::test]
@@ -127,7 +131,7 @@ struct Agreeable(Mutex<Vec<&'static str>>);
 impl Transport for Agreeable {
     fn send<'a>(&'a self, payload: &'a [u8], _: usize) -> BoxFuture<'a, Result<Reply, Lost>> {
         let text = String::from_utf8_lossy(payload);
-        let op = ["reserve", "settle", "snapshots", "correlate"].into_iter().find(|op| text.contains(op));
+        let op = ["reserve", "settle", "snapshots", "correlate", "watch"].into_iter().find(|op| text.contains(op));
         let op = op.unwrap_or("split");
         self.0.lock().unwrap().push(op);
         let reply = match op {
@@ -167,7 +171,7 @@ async fn only_the_buffered_view_uses_allowances() {
     assert_eq!(take(), ["reserve", "settle"]);
     buffered.leave_pending(&unknown).await.unwrap();
     buffered.note_request(&noted, "openai", &format!("req_{}", "a".repeat(32))).await;
-    assert_eq!(take(), ["split", "correlate"]);
+    assert_eq!(take(), ["split", "watch", "correlate"]);
     exact.close(Duration::from_secs(5)).await;
     assert!(take().is_empty()); // The split was the settlement.
 }

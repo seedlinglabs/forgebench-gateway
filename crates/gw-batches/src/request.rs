@@ -238,12 +238,22 @@ impl Reply {
             429 => "rate_limit_exceeded",
             _ => "batch_unavailable",
         };
+        let (code, message) = match error {
+            Error::Budget(why) => (why.code.as_deref().unwrap_or(code), &*why.message),
+            _ => (code, code),
+        };
         let inner =
-            object([("type", code.into()), ("code", code.into()), ("message", code.into())]);
+            object([("type", code.into()), ("code", code.into()), ("message", message.into())]);
         let text = py_dumps(&object([("error", inner)]), PyStyle::CompactUnicode);
         let mut reply = Self::new(status, "application/json", text.unwrap_or_default().into());
         if let Error::Refused(429, Some(seconds)) = error {
             reply.headers.push(("retry-after", seconds.clone()));
+        }
+        if let Error::Budget(why) = error {
+            if !why.no_retry {
+                reply.headers.retain(|(name, _)| *name != "x-should-retry");
+            }
+            reply.headers.extend(why.retry_after.clone().map(|seconds| ("retry-after", seconds)));
         }
         reply
     }

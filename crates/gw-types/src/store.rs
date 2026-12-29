@@ -4,7 +4,7 @@
 //! [`StoreError::Unavailable`], because the write may have happened. Callers never
 //! compensate for an unavailable answer.
 
-use crate::{BoxFuture, Caller, Units};
+use crate::{BoxFuture, Caller, Shortage, Units};
 use bytes::Bytes;
 use std::fmt;
 use std::sync::Arc;
@@ -13,8 +13,8 @@ use std::time::Duration;
 /// Why a store did not do what was asked.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum StoreError {
-    /// A cap would be passed.
-    Exceeded,
+    /// A cap would be passed. Nothing was held.
+    Exceeded(Shortage),
     /// The same attempt exists with other terms.
     Conflict,
     /// The attempt or record does not exist.
@@ -28,7 +28,7 @@ pub enum StoreError {
 impl fmt::Display for StoreError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::Exceeded => "limit exceeded",
+            Self::Exceeded(_) => "limit exceeded",
             Self::Conflict => "conflicting terms",
             Self::Missing => "record not found",
             Self::Overflow => "amount out of range",
@@ -110,12 +110,13 @@ pub trait BudgetStore: Send + Sync {
             })
         })
     }
-    /// The usage is unknown and this gateway won't settle the hold. Never changes a balance.
-    /// [`note_request`](Self::note_request) includes it: call one or the other.
+    /// This gateway won't settle the hold, because its usage is unknown. Never changes a balance.
+    /// From here on the hold isn't a running request any more, so nobody is told to wait for it.
     fn leave_pending<'a>(&'a self, _hold: &'a Hold) -> BoxFuture<'a, Result<(), StoreError>> {
         Box::pin(std::future::ready(Ok(())))
     }
-    /// Keep the provider's request ID beside a hold. Best effort. Never changes a balance.
+    /// Keep the provider's request ID beside a hold, which may still be running. Best effort.
+    /// Never changes a balance.
     fn note_request<'a>(
         &'a self,
         hold: &'a Hold,

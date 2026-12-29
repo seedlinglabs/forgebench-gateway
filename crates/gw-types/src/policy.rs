@@ -120,6 +120,10 @@ pub trait Price: Send + Sync {
     ) -> Option<String> {
         None
     }
+    /// An amount as a client may read it.
+    fn show(&self, amount: Units) -> String {
+        format!("{amount} units")
+    }
 }
 
 #[cfg(test)]

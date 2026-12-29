@@ -480,7 +480,8 @@ Every store answers "certain" or "unavailable". A timeout is always unavailable,
 
 ```rust
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum StoreError { Exceeded, Conflict, Missing, Overflow, Unavailable }
+/// `Shortage` says why: Busy, Spent or TooLarge.
+pub enum StoreError { Exceeded(Shortage), Conflict, Missing, Overflow, Unavailable }
 
 /// `YYYY-MM:DD:HEX32` for Valkey, `HEX32` for SQLite. Unique per send.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -501,6 +502,8 @@ pub trait BudgetStore: Send + Sync {
     fn reserve<'a>(&'a self, hold: &'a Hold) -> BoxFuture<'a, Result<bool, StoreError>>;
     fn settle<'a>(&'a self, hold: &'a Hold, actual: Units) -> BoxFuture<'a, Result<(), StoreError>>;
     /// Best effort. Never changes a balance.
+    // This gateway won't settle the hold. It counts as spent from now on, not as a running request.
+    fn leave_pending<'a>(&'a self, hold: &'a Hold) -> BoxFuture<'a, Result<(), StoreError>>;
     fn note_request<'a>(&'a self, hold: &'a Hold, provider: &'a str, id: &'a str) -> BoxFuture<'a, ()>;
     /// (period, balance) for the current UTC day and month.
     fn balances<'a>(&'a self, caps: &'a [Cap]) -> BoxFuture<'a, Result<Vec<(&'static str, Balance)>, StoreError>>;

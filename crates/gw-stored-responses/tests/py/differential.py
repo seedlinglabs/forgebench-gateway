@@ -54,6 +54,20 @@ class Side:
         return answer
 
 
+def told_why(answer):
+    """Intended difference: only the native gateway says why a budget has no room."""
+    code = json.loads(answer["body"] or "{}").get("error", {}).get("code") if answer["status"] == 429 else None
+    if code not in ("budget_busy", "insufficient_quota"):
+        return answer
+    busy, headers = code == "budget_busy", [h for h in answer["headers"] if h[0] != "retry-after"]
+    assert len(answer["headers"]) - len(headers) == busy
+    if busy:
+        assert all(h[0] != "x-should-retry" for h in headers)
+        headers.append(["x-should-retry", "false"])
+    body = '{"error":{"code":"rate_limit_exceeded","message":"Stored response unavailable."}}'
+    return {**answer, "headers": headers, "body": body}
+
+
 def main(seed, count):
     seen, cipher, started = Counter(), Fernet(LEDGER_KEY), time.time()
     engines = [Python(), Rust(), Python(), Rust()]
@@ -76,7 +90,7 @@ def main(seed, count):
                     seen["accidents"] += 1
                     continue
                 turn = scenario.r.randrange(2)
-                answers = [side.call(side.engines[turn % len(side.engines)], step["call"]) for side in running]
+                answers = [told_why(side.call(side.engines[turn % len(side.engines)], step["call"])) for side in running]
                 where = f"seed {number} step {at}"
                 for side, answer in zip(running[1:], answers[1:]):
                     assert answer == answers[0], (where, side.folder.name, step, answers[0], answer)

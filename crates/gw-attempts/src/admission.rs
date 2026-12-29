@@ -6,8 +6,9 @@ use crate::tasks::{Log, Tasks};
 use gw_store_local::{RateHeaders, actual_tokens, rate_tokens};
 use gw_types::{
     Admission, AttemptCx, BoxFuture, BudgetStore, Call, Caller, Cap, Charge, ErrorKind,
-    GatewayError, Hold, MinuteAnswer, MinuteReceipt, MinuteStore, Outcome, Price, Proof, Receipt,
-    Reservation, Searched, Settlement, State, StoreError, TokenUsage, UnitKind, Units,
+    GatewayError, Hold, MinuteAnswer, MinuteReceipt, MinuteStore, Operation, Outcome, Price, Proof,
+    Receipt, Reservation, Searched, Settlement, State, StoreError, TokenUsage, UnitKind, Units,
+    Waits,
 };
 use std::collections::HashMap;
 use std::fmt;
@@ -112,6 +113,7 @@ pub(crate) struct Shared {
     pub minutes: Option<Arc<dyn MinuteStore>>,
     pub budget: Option<Budget>,
     pub counters: Counters,
+    pub waits: Waits,
     pub tasks: Tasks,
     pub log: Log,
 }
@@ -148,6 +150,15 @@ fn denied(what: &str) -> GatewayError {
     GatewayError::local(ErrorKind::Limit, 403, what)
 }
 
+/// The field with which a client limits what this call may cost.
+fn output_limit(call: &Call) -> Option<&'static str> {
+    match call.op {
+        Operation::Chat | Operation::Messages => Some("max_tokens"),
+        Operation::Responses => Some("max_output_tokens"),
+        _ => None,
+    }
+}
+
 /// A settlement error came after the send. Nothing about it is certain.
 fn settlement_failed(message: &str) -> GatewayError {
     GatewayError::unavailable(message)
@@ -166,6 +177,7 @@ impl Admitter {
             minutes,
             budget,
             counters: Counters::default(),
+            waits: Waits::default(),
             tasks,
             log,
         }))
@@ -323,9 +335,12 @@ impl Shared {
                 409,
                 "Budget attempt already reserved",
             )),
-            Err(StoreError::Exceeded) => {
-                Err(GatewayError::limit("insufficient_quota", "Gateway budget exceeded"))
-            }
+            Err(StoreError::Exceeded(shortage)) => Err(shortage.refusal(
+                estimate,
+                |amount| budget.price.show(amount),
+                output_limit(call),
+                self.waits.next(&hold.caps),
+            )),
             // The hold may exist, now or later. This request is refused, so it can't have cost
             // anything. The exact store, because an allowance never holds what it doesn't know.
             Err(_) => {
@@ -413,7 +428,8 @@ impl Money {
                 let work = async move {
                     if let Some((provider, id)) = note {
                         store.note_request(&hold, provider, &id).await;
-                    } else if store.leave_pending(&hold).await.is_err() {
+                    }
+                    if store.leave_pending(&hold).await.is_err() {
                         log(&format!(
                             "Attempt {} of {} may be missing from the ledger until its allowance closes.",
                             hold.attempt.0, hold.estimate
@@ -448,7 +464,7 @@ async fn raise(store: Arc<dyn BudgetStore>, hold: Hold, most: Units, searches: u
                 ));
                 return;
             }
-            Err(StoreError::Exceeded) => {}
+            Err(StoreError::Exceeded(_)) => {}
             _ => break,
         }
     }

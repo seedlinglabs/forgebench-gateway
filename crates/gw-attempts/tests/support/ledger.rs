@@ -26,6 +26,8 @@ pub struct Entry {
     /// `DAY:client:ID` and so on, with their caps.
     pub scopes: Vec<(String, u128)>,
     pub note: Option<String>,
+    /// Its gateway said that it won't settle this.
+    pub left: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -155,7 +157,7 @@ impl Model {
                 Ok(true)
             }
             "replay" => Ok(false),
-            "exceeded" => Err(StoreError::Exceeded),
+            "exceeded" => Err(StoreError::Exceeded(tables.shortage(estimate, &scopes))),
             "conflict" => Err(StoreError::Conflict),
             "missing" => Err(StoreError::Missing),
             _ => Err(StoreError::Unavailable),
@@ -172,6 +174,33 @@ impl Model {
 }
 
 impl Tables {
+    /// The reference for every store: each scope by itself, then the most final reason.
+    fn shortage(&self, estimate: u128, scopes: &[(String, u128)]) -> Shortage {
+        let client = |s: &(String, u128)| s.0.contains(":client:") && scopes.contains(s);
+        let mut worst: Option<Shortage> = None;
+        for (name, cap) in scopes {
+            let sum = self.scopes.get(name).copied().unwrap_or_default();
+            if estimate + sum.held + sum.used <= *cap {
+                continue;
+            }
+            let (mut lost, mut own) = (0, 0);
+            for entry in self.attempts.values().filter(|entry| entry.actual.is_none()) {
+                if entry.scopes.iter().any(|(scope, _)| scope == name) {
+                    lost += if entry.left { entry.estimate } else { 0 };
+                    own += if !entry.left && entry.scopes.iter().any(client) {
+                        entry.estimate
+                    } else {
+                        0
+                    };
+                }
+            }
+            let enough = estimate + sum.held + sum.used <= cap + own;
+            let why = Shortage::of(Units(estimate), Units(*cap), sum.used + lost, enough);
+            worst = Some(worst.map_or(why, |worst| worst.worst(why)));
+        }
+        worst.unwrap()
+    }
+
     fn step(
         &mut self,
         op: &str,
@@ -222,7 +251,7 @@ impl Tables {
             }
             self.scopes.insert(name.clone(), sum);
         }
-        let entry = Entry { estimate, actual, scopes: scopes.to_vec(), note: None };
+        let entry = Entry { estimate, actual, scopes: scopes.to_vec(), note: None, left: false };
         self.attempts.insert(attempt.to_owned(), entry);
         if op == "reserve" { "fresh" } else { "settled" }
     }
@@ -262,6 +291,14 @@ impl BudgetStore for Model {
             if let Some(entry) = tables.attempts.get_mut(&hold.attempt.0) {
                 entry.note = Some(format!("{provider}:{id}"));
             }
+        })
+    }
+    fn leave_pending<'a>(&'a self, hold: &'a Hold) -> BoxFuture<'a, Result<(), StoreError>> {
+        Box::pin(async move {
+            if let Some(entry) = self.tables.lock().unwrap().attempts.get_mut(&hold.attempt.0) {
+                entry.left = true;
+            }
+            Ok(())
         })
     }
     fn balances<'a>(

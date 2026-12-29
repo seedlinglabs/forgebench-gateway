@@ -137,7 +137,10 @@ async fn repeat(tasks: Tasks, store: Arc<dyn BudgetStore>, hold: Hold, settling:
             (settling.log)(&format!("Budget hold {} has settled", hold.attempt.0));
         }
         Ok(()) => {}
-        Err(_) => reconcile(&settling.log, &hold, actual, "refused"),
+        Err(_) => {
+            reconcile(&settling.log, &hold, actual, "refused");
+            let _ = store.leave_pending(&hold).await;
+        }
     }
 }
 
@@ -159,7 +162,12 @@ const RELEASE: (Duration, Duration) = (Duration::from_secs(600), Duration::from_
 ///
 /// The caller has already logged the attempt. If this ends without success, that line stands.
 pub(crate) fn release(tasks: &Tasks, log: &Log, store: Arc<dyn BudgetStore>, hold: Hold) {
-    let Some(place) = tasks.release_place(RELEASES) else { return };
+    let Some(place) = tasks.release_place(RELEASES) else {
+        tasks.spawn(async move {
+            let _ = store.leave_pending(&hold).await;
+        });
+        return;
+    };
     let (own, log) = (tasks.clone(), log.clone());
     tasks.spawn_settlement(async move {
         let _place = place;
@@ -171,6 +179,8 @@ pub(crate) fn release(tasks: &Tasks, log: &Log, store: Arc<dyn BudgetStore>, hol
         };
         if given {
             log(&format!("Budget reservation {} was released", hold.attempt.0));
+        } else {
+            let _ = store.leave_pending(&hold).await;
         }
     });
 }
@@ -188,9 +198,9 @@ async fn give_back(tasks: &Tasks, store: &dyn BudgetStore, hold: &Hold) -> bool 
                     // It is there now, from this call or from the first one.
                     Ok(_) if store.try_settle(hold, Units::ZERO).await.is_ok() => return true,
                     // It holds nothing now, and there is no time to wait for a latecomer.
-                    Err(StoreError::Exceeded) if tasks.stopping() => return false,
+                    Err(StoreError::Exceeded(_)) if tasks.stopping() => return false,
                     // No room for it now. The first one would be refused too, but not later.
-                    Ok(_) | Err(StoreError::Exceeded | StoreError::Unavailable) => {}
+                    Ok(_) | Err(StoreError::Exceeded(_) | StoreError::Unavailable) => {}
                     Err(_) => return false,
                 },
                 Err(SettleFailure::Refused(_)) => return false,

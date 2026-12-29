@@ -4,7 +4,7 @@ use gw_store_sqlite::{
     ClientAccess, KeyRegistry, LeasedKeys, MemoryKeys, SettleError, SqliteBudget, SqliteKeys,
     digest, prepare_budget_db, reconcile,
 };
-use gw_types::{BudgetStore, Cap, Hold, KeyStore, StoreError, Units};
+use gw_types::{BudgetStore, Cap, Hold, KeyStore, Shortage, StoreError, Units};
 use std::collections::BTreeSet;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
@@ -211,7 +211,7 @@ async fn amounts_are_checked() {
     let caps = huge.caps.clone();
     let before = store.balances(&caps).await.unwrap();
     assert_eq!(before[0].1.remaining, 1_000 - i128::MAX);
-    assert_eq!(store.reserve(&hold(&store, 1)).await, Err(StoreError::Exceeded));
+    assert_eq!(store.reserve(&hold(&store, 1)).await, Err(StoreError::Exceeded(Shortage::Spent)));
     assert_eq!(store.balances(&caps).await.unwrap(), before);
 
     let mut other = hold(&store, 1);

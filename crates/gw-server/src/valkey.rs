@@ -8,7 +8,7 @@ use gw_store_valkey_limits as limits;
 use gw_store_valkey_money as money;
 use gw_types::{
     Bounds, BoxFuture, Claim, ClaimAnswer, ClaimEnd, MinuteAnswer, MinuteReceipt, MinuteStore,
-    ReplayStore, SlotStore, SlotTicket, StoreError, StoredReply, Window,
+    ReplayStore, Shortage, SlotStore, SlotTicket, StoreError, StoredReply, Window,
 };
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -83,7 +83,7 @@ impl limits::Scripts for Shared {
 
 fn failed(error: limits::StoreError) -> StoreError {
     match error {
-        limits::StoreError::Exceeded => StoreError::Exceeded,
+        limits::StoreError::Exceeded => StoreError::Exceeded(Shortage::Spent),
         limits::StoreError::Conflict => StoreError::Conflict,
         limits::StoreError::Missing => StoreError::Missing,
         limits::StoreError::Overflow => StoreError::Overflow,

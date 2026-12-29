@@ -9,7 +9,7 @@ use crate::ledger::{
     Attempt, LedgerError, ScopeCap, amount, check_ledger, read_balance, read_binding,
     record_request, reserve_group, settle_group,
 };
-use crate::text::uuid4_hex;
+use crate::running::{Maker, Running};
 use gw_types::{
     AttemptId, Balance, BoxFuture, BudgetStore, Cap, Hold, SettleFailure, StoreError, Units,
 };
@@ -119,6 +119,8 @@ enum Action {
         provider: String,
         id: String,
     },
+    /// This gateway won't settle the hold. Nothing is written.
+    Leave,
 }
 
 struct Write {
@@ -144,6 +146,10 @@ impl Write {
             Action::Reserve { create: Some(_), .. } | Action::Settle { finish: Some(_), .. }
         )
     }
+    /// Whether the hold belongs to one running request. A batch can take a day.
+    fn runs(&self) -> bool {
+        matches!(self.action, Action::Reserve { create: None, .. })
+    }
     fn is_note(&self) -> bool {
         matches!(self.action, Action::Note { .. })
     }
@@ -164,6 +170,7 @@ enum Job {
 pub struct SqliteBudget {
     jobs: Sender<Job>,
     waiting: Arc<AtomicUsize>,
+    maker: Maker,
 }
 
 impl SqliteBudget {
@@ -172,6 +179,7 @@ impl SqliteBudget {
     pub fn new(path: &Path, ledger_id: &str) -> std::io::Result<Self> {
         let (jobs, queue) = channel();
         let waiting = Arc::new(AtomicUsize::new(0));
+        let maker = Maker::new();
         let worker = Worker {
             path: path.to_owned(),
             ledger_id: ledger_id.to_owned(),
@@ -180,12 +188,13 @@ impl SqliteBudget {
             later: Vec::new(),
             retry_at: Instant::now(),
             locked: false,
+            running: Running::new(maker),
             depth: waiting.clone(),
         };
         std::thread::Builder::new()
             .name("gw-sqlite-budget".into())
             .spawn(move || worker.run(&queue))?;
-        Ok(Self { jobs, waiting })
+        Ok(Self { jobs, waiting, maker })
     }
 
     fn send(&self, job: Job) -> Result<(), StoreError> {
@@ -266,7 +275,7 @@ impl Drop for Ticket<'_> {
 
 impl BudgetStore for SqliteBudget {
     fn new_attempt(&self) -> AttemptId {
-        AttemptId(uuid4_hex())
+        AttemptId(self.maker.attempt())
     }
 
     fn reserve<'a>(&'a self, hold: &'a Hold) -> BoxFuture<'a, Result<bool, StoreError>> {
@@ -294,6 +303,17 @@ impl BudgetStore for SqliteBudget {
                 SettleError::Busy | SettleError::Unknown => SettleFailure::Retry,
             })
         })
+    }
+
+    fn leave_pending<'a>(&'a self, hold: &'a Hold) -> BoxFuture<'a, Result<(), StoreError>> {
+        // The worker only forgets a name, so nobody waits for it.
+        let sent = self.send(Job::Write(Write {
+            terms: Terms::of(hold),
+            action: Action::Leave,
+            since: Instant::now(),
+            reply: None,
+        }));
+        Box::pin(std::future::ready(sent))
     }
 
     fn note_request<'a>(
@@ -401,6 +421,7 @@ struct Worker {
     retry_at: Instant,
     /// The last try ended because another process kept the lock.
     locked: bool,
+    running: Running,
     depth: Arc<AtomicUsize>,
 }
 
@@ -470,6 +491,10 @@ impl Worker {
                 }
             }
             match self.waiting.pop_front() {
+                Some(Job::Write(Write { terms, action: Action::Leave, .. })) => {
+                    self.depth.fetch_sub(1, Ordering::Relaxed);
+                    self.running.ended(&terms.attempt);
+                }
                 Some(Job::Write(first)) => {
                     let batch = self.batch(first);
                     self.write(batch);
@@ -523,7 +548,11 @@ impl Worker {
         let mut batch = vec![first];
         while !alone && batch.len() < BATCH {
             match self.waiting.pop_front() {
-                Some(Job::Write(next)) if !next.alone() && next.is_note() == note => {
+                Some(Job::Write(next))
+                    if !next.alone()
+                        && next.is_note() == note
+                        && !matches!(next.action, Action::Leave) =>
+                {
                     batch.push(next);
                 }
                 Some(other) => {
@@ -558,6 +587,7 @@ impl Worker {
             Err(failure) => {
                 // The error may have left the connection in doubt. Start afresh.
                 self.open = None;
+                self.running.undo();
                 let busy = matches!(failure, Failure::Busy);
                 self.locked |= busy;
                 for write in batch.into_iter().rev() {
@@ -670,7 +700,7 @@ impl Worker {
         let mut results = Vec::with_capacity(batch.len());
         for write in batch.iter_mut() {
             db.prepare_cached("SAVEPOINT attempt")?.execute([])?;
-            let result = catch_unwind(AssertUnwindSafe(|| run(db, write)))
+            let result = catch_unwind(AssertUnwindSafe(|| run(db, write, &mut self.running)))
                 .unwrap_or(Err(LedgerError::Corrupt));
             if db.is_autocommit() {
                 // SQLite gave up the whole transaction, or a callback ended it.
@@ -693,6 +723,7 @@ impl Worker {
             }));
         }
         db.execute_batch("COMMIT")?;
+        self.running.keep();
         // Remember our own change, so that only someone else's makes us reopen.
         if let Ok(info) = std::fs::metadata(&self.path) {
             let id = FileId::of(&info);
@@ -750,20 +781,32 @@ fn poll(tries: i32) -> bool {
     true
 }
 
-fn run(db: &Connection, write: &mut Write) -> Result<bool, LedgerError> {
+fn run(db: &Connection, write: &mut Write, running: &mut Running) -> Result<bool, LedgerError> {
+    let runs = write.runs();
     let terms = &write.terms;
     let attempt = Attempt::new(&terms.attempt, terms.estimate)?;
     if let Action::Reserve { labels, create, .. } = &mut write.action {
         let scopes = scopes_at(&terms.caps, labels)?;
-        return reserve_group(db, &scopes, &attempt, create.as_mut().map(|f| f as _));
+        let why = |balances: &[i128]| running.shortage(db, &scopes, attempt.estimate, balances);
+        let fresh = reserve_group(db, &scopes, &attempt, create.as_mut().map(|f| f as _), why)?;
+        if fresh && runs {
+            running.began(&terms.attempt, attempt.estimate, scopes);
+        }
+        return Ok(fresh);
     }
     let scopes = scopes_at(&terms.caps, &admitted_labels(db, &terms.attempt)?)?;
     match &mut write.action {
         Action::Settle { actual, finish } => {
-            settle_group(db, &scopes, &attempt, amount(*actual)?, finish.as_mut().map(|f| f as _))
+            let finish = finish.as_mut().map(|f| f as _);
+            let settled = settle_group(db, &scopes, &attempt, amount(*actual)?, finish);
+            // A refused settlement is final too. Failures that may pass are not.
+            if !matches!(settled, Err(LedgerError::Io(_) | LedgerError::Sqlite(_))) {
+                running.ended(&terms.attempt);
+            }
+            settled
         }
         Action::Note { provider, id } => record_request(db, &scopes, &attempt, provider, id),
-        Action::Reserve { .. } => Err(LedgerError::Corrupt),
+        Action::Reserve { .. } | Action::Leave => Err(LedgerError::Corrupt),
     }
 }
 

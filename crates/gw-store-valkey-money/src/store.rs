@@ -10,6 +10,7 @@ use tokio::time::Instant;
 use crate::allowance::AllowanceBudget;
 use crate::client::Transport;
 use crate::ledger::{Attempt, CalendarBudget, Limits, MoneyError, RequestId, Snapshot};
+use crate::running::{Running, WINDOW};
 use crate::{Clock, Log, stderr_log, system_clock};
 use gw_types::{AttemptId, Balance, BoxFuture, BudgetStore, Cap, Hold, StoreError, Units};
 
@@ -19,10 +20,13 @@ pub struct Options {
     pub allowances: bool,
     pub clock: Clock,
     pub log: Log,
+    /// How long a hold may stay without a gateway before it counts as spent. Shorter in tests.
+    #[doc(hidden)]
+    pub window: Duration,
 }
 impl Default for Options {
     fn default() -> Self {
-        Self { allowances: false, clock: system_clock(), log: stderr_log() }
+        Self { allowances: false, clock: system_clock(), log: stderr_log(), window: WINDOW }
     }
 }
 
@@ -40,6 +44,7 @@ struct Shared {
     /// Changes only under the write lock of `budgets`. No allowance opens after that.
     closed: AtomicBool,
     hasher: RandomState,
+    running: Arc<Running>,
 }
 
 type Known = (Arc<[Cap]>, Arc<Entry>);
@@ -70,7 +75,7 @@ pub struct ValkeyBudgets {
 impl From<MoneyError> for StoreError {
     fn from(error: MoneyError) -> Self {
         match error {
-            MoneyError::Exceeded => Self::Exceeded,
+            MoneyError::Exceeded(why) => Self::Exceeded(why),
             MoneyError::Conflict => Self::Conflict,
             MoneyError::Missing => Self::Missing,
             MoneyError::Overflow => Self::Overflow,
@@ -85,7 +90,9 @@ fn amount(units: Units) -> Result<u64, StoreError> {
 
 impl ValkeyBudgets {
     pub fn new(transport: Arc<dyn Transport>, namespace: &str, options: Options) -> Self {
+        let running = Running::new(transport.clone(), namespace, options.clock.clone(), options.window);
         let shared = Shared {
+            running,
             transport,
             namespace: namespace.into(),
             options,
@@ -123,7 +130,7 @@ impl ValkeyBudgets {
         }
         let clock = shared.options.clock.clone();
         let exact = CalendarBudget::new(shared.transport.clone(), &shared.namespace, limits, clock.clone())?;
-        let exact = Arc::new(exact);
+        let exact = Arc::new(exact.sharing(shared.running.clone()));
         let mut budgets = shared.budgets.write().unwrap_or_else(PoisonError::into_inner);
         // Another request may have been faster. Its allowances must stay the only ones.
         if let Some(entry) = find(&budgets, hash, caps) {
@@ -144,10 +151,14 @@ impl ValkeyBudgets {
     /// Usage is unknown. The hold stays, and a request inside an allowance gets its own.
     pub async fn leave_pending(&self, hold: &Hold) -> Result<(), StoreError> {
         let (entry, attempt) = (self.entry(&hold.caps)?, Self::attempt(hold)?);
-        match entry.allowance.as_ref().filter(|allowance| self.buffered && allowance.holds(&attempt.id)) {
-            Some(allowance) => Ok(allowance.settle(&attempt, None).await?),
-            None => Ok(()),
+        if let Some(allowance) = &entry.allowance
+            && self.buffered
+            && allowance.holds(&attempt.id)
+        {
+            allowance.settle(&attempt, None).await?;
         }
+        entry.exact.give_up(&attempt).await;
+        Ok(())
     }
 }
 
@@ -233,6 +244,7 @@ impl BudgetStore for ValkeyBudgets {
                     allowance.finish_close(deadline).await;
                 }
             }
+            self.shared.running.close();
         })
     }
 }

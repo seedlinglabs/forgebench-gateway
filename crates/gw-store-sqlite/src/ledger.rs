@@ -3,14 +3,14 @@
 
 use crate::files::{ensure_attempt_kind, has_attempt_kind, has_group_schema};
 use crate::text::{blank, dump_list, py_int, valid_request_id};
-use gw_types::{Balance, PyStyle, StoreError, Units};
+use gw_types::{Balance, PyStyle, Shortage, StoreError, Units};
 use rusqlite::{Connection, OptionalExtension, Row, params, types::ValueRef};
 use std::collections::BTreeSet;
 
 #[derive(Debug)]
 pub enum LedgerError {
     /// Not enough left. Nothing was held.
-    Exceeded,
+    Exceeded(Shortage),
     /// The attempt exists with other terms, or was settled with another amount.
     Conflict,
     Missing,
@@ -26,7 +26,7 @@ pub enum LedgerError {
 impl LedgerError {
     pub fn store(&self) -> StoreError {
         match self {
-            Self::Exceeded => StoreError::Exceeded,
+            Self::Exceeded(why) => StoreError::Exceeded(*why),
             Self::Conflict => StoreError::Conflict,
             Self::Missing => StoreError::Missing,
             Self::Overflow => StoreError::Overflow,
@@ -37,7 +37,7 @@ impl LedgerError {
 impl std::fmt::Display for LedgerError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            Self::Exceeded => "Budget exceeded",
+            Self::Exceeded(_) => "Budget exceeded",
             Self::Conflict => "Budget attempt conflict",
             Self::Missing => "Missing budget entry",
             Self::Overflow => "Budget amount too large",
@@ -281,12 +281,14 @@ pub(crate) fn settle_scope(
 }
 
 /// Hold the estimate in every scope or in none. False means the attempt already exists:
-/// roll back, because new scopes may have been registered on the way.
+/// roll back, because new scopes may have been registered on the way. `why` finds the reason
+/// if the estimate doesn't fit these balances, one for each scope.
 pub(crate) fn reserve_group(
     db: &Connection,
     scopes: &[ScopeCap],
     attempt: &Attempt<'_>,
     operation: Option<Operation<'_>>,
+    why: impl FnOnce(&[i128]) -> Result<Shortage>,
 ) -> Result<bool> {
     ensure_attempt_kind(db)?;
     let owned = operation.is_some();
@@ -296,10 +298,11 @@ pub(crate) fn reserve_group(
     if states.iter().any(|(_, entry)| entry.is_some()) {
         return Ok(false);
     }
+    if states.iter().any(|(balance, _)| attempt.estimate > *balance) {
+        let balances: Vec<i128> = states.iter().map(|(balance, _)| *balance).collect();
+        return Err(LedgerError::Exceeded(why(&balances)?));
+    }
     for (scope, (balance, _)) in scopes.iter().zip(&states) {
-        if attempt.estimate > *balance {
-            return Err(LedgerError::Exceeded);
-        }
         db.prepare_cached(
             "INSERT INTO budget_attempts(scope, attempt, estimate, kind) VALUES (?, ?, ?, ?)",
         )?

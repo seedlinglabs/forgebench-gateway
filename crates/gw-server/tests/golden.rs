@@ -698,6 +698,18 @@ fn explained(case: &Case, all: &[gw_golden::replay::Finding]) -> Option<&'static
     if every(&|d| is(d, "response.headers.x-should-retry", "false, false", "false")) {
         return Some("Python sends x-should-retry: false twice");
     }
+    // Python has one text for every refusal of a budget. These requests are larger than all of it,
+    // so waiting doesn't help, and the client is told not to send them again.
+    let too_large = |d: &gw_golden::Difference| {
+        is(d, "response.headers.x-should-retry", "(absent)", "false")
+            || (d.part.ends_with("error.message")
+                && d.expected == "\"Gateway budget exceeded\""
+                && d.actual.starts_with("\"This request may cost up to "))
+    };
+    let budget = ["/refusal/budget", "/limits/minutes-then-budget"];
+    if budget.iter().any(|end| case.id.ends_with(end)) && every(&too_large) {
+        return Some("a request larger than the whole budget is told both amounts");
+    }
     // Under a budget, what nobody knows is refused. Python passes these on.
     const UNKNOWN: [&str; 7] = [
         "anthropic/messages/body/big-number",

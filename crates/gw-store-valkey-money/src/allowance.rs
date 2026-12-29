@@ -165,7 +165,7 @@ impl AllowanceBudget {
             pool.refill(state);
         }
         let reply = pool.exact.reserve(attempt).await;
-        if reply == Err(MoneyError::Exceeded) {
+        if matches!(reply, Err(MoneyError::Exceeded(_))) {
             // Near a limit, return idle money and stop competing for the rest.
             let mut state = pool.lock();
             state.paused = Instant::now() + PAUSE;
@@ -387,7 +387,7 @@ impl Pool {
         cut.0 = None;
         match reply {
             Ok(_) => {}
-            Err(MoneyError::Exceeded) => return false,
+            Err(MoneyError::Exceeded(_)) => return false,
             Err(error) => {
                 // It may have committed. Never use it, only release it.
                 self.failed(error, Some(&hold));

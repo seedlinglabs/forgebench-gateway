@@ -315,8 +315,17 @@ def random_scope(rng):
 
 
 async def case_wire(rng):
-    """Every command is the same, byte for byte."""
+    """Every command is the same, byte for byte, but for one block in the budget script."""
     seen, missing = [], False
+    python = valkey_budget._SCRIPT.encode()
+    line = b"    if exceeded then return 'exceeded' end\n"
+    assert python.count(line) == 1
+    native = python.replace(line, (HERE.parent / "src/scripts/refusal.lua").read_bytes())
+
+    def common(text):
+        for own, reference in ((native, python), *[[hashlib.sha1(s).hexdigest().encode() for s in (native, python)]]):
+            text = text.replace(b"$%d\r\n%b\r\n" % (len(own), own), b"$%d\r\n%b\r\n" % (len(reference), reference))
+        return text
 
     async def serve(reader, writer):
         parser = hiredis.Reader()
@@ -370,7 +379,7 @@ async def case_wire(rng):
                     assert await outcome(peer(*command)) == "Unavailable"
                     # Python asks for a missing script twice before it sends the source.
                     sent.append([text for i, text in enumerate(seen) if i == 0 or text != seen[i - 1]])
-                assert sent[0] == sent[1] and len(sent[0]) == 1 + missing, (command, sent)
+                assert [*map(common, sent[0])] == sent[1] and len(sent[0]) == 1 + missing, (command, sent)
                 count += len(sent[0])
     server.close()
     print(count, "commands identical")
@@ -874,6 +883,206 @@ def shift(path, moment):
     real = time.time() - int(Path(path).read_text() if Path(path).exists() else 0) * (os.environ.get("CLOCK_OFFSET_FILE") == path)
     Path(path + ".new").write_text(str(round(moment.replace(tzinfo=timezone.utc).timestamp() - real)))
     os.replace(path + ".new", path)
+
+
+class Gateway:
+    """A native gateway that says why it refuses. A client's caps are its own and its team's."""
+
+    WINDOW = 2.0
+
+    def __init__(self, peer, name, pooled=False):
+        self.peer, self.name, self.pooled = peer, name, pooled
+
+    async def open(self):
+        url = hexed(f"redis://127.0.0.1:{PORT}")
+        await self.peer("gateway", self.name, url, hexed(self.name), int(self.pooled), int(1000 * self.WINDOW))
+        return self
+
+    @staticmethod
+    def caps(client, day=100, month=1000, team=200, team_month=2000):
+        return f"{hexed('client:' + client)}/{day}/{month},{hexed('team:t')}/{team}/{team_month}"
+
+    async def ask(self, client, estimate, **limits):
+        """The attempt, or why there is none."""
+        return await self.peer("ask", self.name, self.caps(client, **limits), estimate)
+
+    async def hold(self, client, estimate, **limits):
+        found = await self.ask(client, estimate, **limits)
+        assert ":" in found, found
+        return client, estimate, found, limits
+
+    async def end(self, held, actual=0):
+        client, estimate, name, limits = held
+        assert await self.peer("end", self.name, self.caps(client, **limits), estimate, name, actual) == "ok"
+
+    async def leave(self, held):
+        client, estimate, name, limits = held
+        assert await self.peer("leave", self.name, self.caps(client, **limits), estimate, name) == "ok"
+
+    async def until(self, wanted, client, estimate, **limits):
+        """How many windows pass until the answer changes to this one."""
+        start = time.monotonic()
+        while (found := await self.ask(client, estimate, **limits)) != wanted:
+            assert found in ("own", "busy") and time.monotonic() - start < 4 * self.WINDOW, found
+            await asyncio.sleep(.1)
+        return round((time.monotonic() - start) / self.WINDOW, 1)
+
+
+async def case_refusals(rng):
+    """Every reason, with two native gateways and a frozen Python on one ledger."""
+    if "CLOCK_OFFSET_FILE" in os.environ:
+        return await refusals_at_midnight()
+    daily, monthly = {"client:a": 100, "team:t": 200}, {"client:a": 1000, "team:t": 2000}
+    async with Server() as server, Peer("rust") as one, Peer("rust") as two, Peer("python") as python:
+        count = 0
+
+        async def fresh(pooled):
+            """Two gateways and Python on an unused ledger."""
+            nonlocal count
+            count += 1
+            space = f"r{count}"
+            await python.open("b", namespace=space, limits=(daily, monthly))
+            await python("provision", "b", hexed(now().strftime("%Y-%m")))
+            return [await Gateway(peer, space, pooled).open() for peer in (one, two)]
+
+        for pooled in (False, True):
+            a, b = await fresh(pooled)
+            assert await a.ask("a", 101) == "large 100"
+            await a.hold("a", 60)
+            assert await a.ask("a", 60, team=250) == "Err(Unavailable)"  # Not the ledger's limit.
+            assert [await g.ask("a", 60) for g in (a, b)] == ["own", "own"]
+            assert await b.ask("a", 101) == "large 100"
+            await b.hold("b", 60)
+
+            # The team's money is in use. A client hears about its own requests if they are enough.
+            a, b = await fresh(pooled)
+            await a.hold("a", 80), await a.hold("b", 80)
+            assert await b.ask("c", 60) == "busy"
+            assert await b.ask("a", 60) == "own"
+            await a.hold("a", 20)
+
+            # An unknown cost is told apart at once, by every gateway.
+            a, b = await fresh(pooled)
+            lost = await a.hold("a", 60)
+            assert await b.ask("a", 60) == "own"
+            await a.leave(lost)
+            assert [await g.ask("a", 60) for g in (a, b)] == ["spent", "spent"]
+            fits = await b.hold("a", 40)
+            assert [await g.ask("a", 40) for g in (a, b)] == ["own", "own"]
+            await b.end(fits, 1)
+            assert await a.ask("a", 40) == "spent"
+            # An operator settles it with Python, and it fits again.
+            assert await python("settle", "b", hexed(lost[2]), 60, 0) == "ok"
+            await a.end(await a.hold("a", 99))
+
+            # The client's day is spent for good, whatever the team does.
+            a, b = await fresh(pooled)
+            await a.end(await a.hold("a", 90), 90)
+            await b.hold("b", 100)
+            assert await a.ask("a", 20) == "spent"
+
+            # A long request of a living gateway stays a running one. Those of a dead one and of
+            # Python, which doesn't say what it runs, count as running for one or two windows.
+            a, b = await fresh(pooled)
+            limits = {"team": 300}
+            await python.open("b", namespace=a.name, limits=({"client:a": 100, "team:t": 300}, monthly))
+            long = await a.hold("d", 60, **limits)
+            name = attempt()
+            assert await python("reserve", "b", hexed(name), 60) == "true"
+            async with Peer("rust") as third:
+                await (await Gateway(third, a.name).open()).hold("c", 60, **limits)
+                third.kill()
+            assert await b.ask("a", 60, **limits) == "own" and await b.ask("c", 60, **limits) == "own"
+            waited = await asyncio.gather(b.until("spent", "a", 60, **limits), a.until("spent", "c", 60, **limits))
+            assert all(.9 < n < 2.6 for n in waited), waited
+            assert await b.ask("d", 60, **limits) == "own" and await a.ask("d", 60, **limits) == "own"
+            assert await python("settle", "b", hexed(name), 60, 5) == "ok"
+            await b.end(await b.hold("a", 60, **limits))
+            await a.end(long, 7)
+
+            # The notes expire by themselves.
+            notes = await server.redis.keys(f"{a.name}:waits:*")
+            assert len(notes) == 2 and all([await server.redis.ttl(key) > 0 for key in notes]), notes
+
+            # The ledger has nothing that Python doesn't know, and Python still works on it.
+            table = await ledger(server.redis, a.name)
+            assert {field[:2] for field in table} == {"bu", "a:", "s:"}, table
+            assert await python("reserve", "b", hexed(name := attempt()), 10) == "true"
+            assert await python("settle", "b", hexed(name), 10, 10) == "ok"
+            await python("report", "b", now().date().isoformat(), names(daily), names(monthly))
+            print("allowances:", pooled, "windows until lost holds were seen:", waited)
+        await refusals_race(server.redis, await fresh(False), python)
+    with tempfile.TemporaryDirectory() as folder:
+        library, offset = f"{folder}/clock.so", f"{folder}/offset"
+        subprocess.run(["gcc", "-shared", "-fPIC", "-O2", "-o", library, HERE / "clock.c"], check=True)
+        for start in (datetime(2027, 1, 30, 23, 59, 56), datetime(2027, 1, 31, 23, 59, 56)):
+            Path(offset).write_text(str(int(start.replace(tzinfo=timezone.utc).timestamp() - time.time())))
+            env = os.environ | {"LD_PRELOAD": library, "CLOCK_OFFSET_FILE": offset}
+            done = await asyncio.create_subprocess_exec(sys.executable, __file__, DRIVE, "refusals", env=env)
+            assert await done.wait() == 0
+
+
+async def refusals_race(redis, gateways, python):
+    """While money is only in use, nobody may hear that it is spent. Python takes part."""
+    heard, done = Counter(), 0
+
+    async def call(n):
+        nonlocal done
+        while True:
+            if n % 5 == 0:
+                name = attempt()
+                found = await outcome(python("reserve", "b", hexed(name), 60))
+                if found == "true":
+                    await asyncio.sleep(.005)
+                    await python("settle", "b", hexed(name), 60, 1)
+                    break
+            else:
+                gateway = gateways[n % 2]
+                found = await gateway.ask("a", 60)
+                if ":" in found:
+                    await asyncio.sleep(.005)
+                    await gateway.end(("a", 60, found, {}), 1)
+                    break
+            heard[found] += 1
+            assert found in ("own", "Exceeded"), found
+            await asyncio.sleep(.01)
+        done += 1
+    await asyncio.gather(*(call(n) for n in range(40)))
+    table = await ledger(redis, gateways[0].name)
+    assert table[f"s:{now().date()}:client:a"] == "100:40:0", table
+    print("race:", done, "calls,", dict(heard))
+
+
+async def refusals_at_midnight():
+    start, one = now(), Peer("rust")
+    async with Server(), one:
+        a = await Gateway(one, "g").open()
+        await one.open("b", namespace="g")
+        for month in {start.strftime("%Y-%m"), (start + timedelta(1)).strftime("%Y-%m")}:
+            await one("provision", "b", hexed(month))
+        limits = {"day": 100, "month": 150, "team": 1000}
+        lost, running = await a.hold("a", 60, **limits), await a.hold("b", 100, **limits)
+        await a.leave(lost)
+        assert await a.ask("a", 60, **limits) == "spent" and await a.ask("b", 60, **limits) == "own"
+        while now().date() == start.date():
+            await asyncio.sleep(.05)
+        if now().month == start.month:
+            # A new day, but the month still knows both.
+            assert await a.ask("a", 100, **limits) == "spent" and await a.ask("b", 60, **limits) == "own"
+            await a.end(await a.hold("a", 90, **limits), 0)
+        else:
+            await a.end(await a.hold("a", 100, **limits), 0)
+            await a.end(await a.hold("b", 100, **limits), 0)
+            # An operator settles the rest of the old month and closes it with Python's tools.
+            async with Peer("python") as python:
+                old = {"client:a": 100, "team:t": 1000}, {"client:a": 150, "team:t": 2000}
+                await python.open("b", namespace="g", limits=old)
+                assert await python("settle", "b", hexed(lost[2]), 60, 2) == "ok"
+                await a.end(running, 3)
+                assert await python("seal", "b", hexed(start.strftime("%Y-%m"))) == f"g:month:{start:%Y-%m}"
+        await a.end(running, 3)
+        await a.end(await a.hold("b", 100, **limits), 0)
+        print("refusals from", start.isoformat(), "to", now().isoformat())
 
 
 async def pooled_load(load, peers, seconds, dead=(), until=None, local=None):

@@ -12,6 +12,8 @@ pub enum Error {
     Conflict,
     /// The budget is too small. 429.
     BudgetExceeded,
+    /// The budget has no room now, or never has. 429 with the reason.
+    Budget(Box<GatewayError>),
     /// The gateway refuses, with this status and perhaps seconds to wait.
     Refused(u16, Option<String>),
     /// The provider answered with an error, or with something that proves nothing.
@@ -32,7 +34,7 @@ impl Error {
         match self {
             Self::Unavailable | Self::Provider(404) => 404,
             Self::Conflict => 409,
-            Self::BudgetExceeded => 429,
+            Self::BudgetExceeded | Self::Budget(_) => 429,
             Self::Refused(status, _) => *status,
             Self::Provider(_) => 502,
             Self::Failed => 503,
@@ -68,7 +70,7 @@ impl From<LedgerError> for Error {
 }
 impl From<StoreError> for Error {
     fn from(error: StoreError) -> Self {
-        if error == StoreError::Exceeded { Self::BudgetExceeded } else { Self::Failed }
+        if matches!(error, StoreError::Exceeded(_)) { Self::BudgetExceeded } else { Self::Failed }
     }
 }
 impl From<SettleError> for Error {

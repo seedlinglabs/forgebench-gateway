@@ -26,6 +26,23 @@ There is no access log, as in Python by default. No line has a prompt, a reply, 
 | `new connections have to wait: ...` | The process has no free file descriptors |
 | `Stopping. Open requests have N seconds.`, `Stopped` | A normal end |
 
+## Budgets: what a refused client is told
+
+| Why there is no room | Answer |
+| --- | --- |
+| Running requests hold the rest | 429 `budget_busy`, with `retry-after` of 5 to 10 seconds. It says so if the client's own requests are enough of a reason |
+| The money of this day or month is spent | 429 `insufficient_quota` and `x-should-retry: false` |
+| The request alone may cost more than the whole budget | The same, with both amounts |
+
+With several budgets the most final reason counts. A hold that nobody will free counts as spent:
+
+- **Its cost stayed unknown**, for example after a provider error: at once. With SQLite, other processes on the same file notice it 10 minutes after the request began.
+- **Its gateway crashed, or it is Python's:** Valkey after 5 to 10 minutes in which requests were refused for it. SQLite 10 minutes after the request began, or for Python's after the first refusal.
+
+A reply that streams for more than 10 minutes in another process on the same SQLite file counts as spent from then on, and so do long requests of a Python gateway (Valkey: 5 to 10 minutes). A client may then be told to stop although the money comes back. Requests of this process, and with Valkey those of every native gateway, are known to run however long they take.
+
+With Valkey the gateways share what they run in `NAMESPACE:waits:YYYY-MM` and `NAMESPACE:waits:YYYY-MM:recent`. Allow these keys if the Valkey user is limited to some keys. Without them, or if they are lost, no money is at risk: every hold counts as a running request then. They expire by themselves, after 40 days and 1 day. Python and the ledger tools never read them, and the ledger itself is unchanged.
+
 ## Metrics
 
 Set `FORGEBENCH_GATEWAY_METRICS_TOKEN` and read `GET /metrics` with it. Names, labels and buckets are Python's: `forgebench_gateway_requests_total`, `_active_requests`, `_time_to_first_body_seconds` and `_request_duration_seconds`, with the labels `operation` and `outcome`. One process has one set of numbers, so totals are right now. In Python each scrape reached any one worker.

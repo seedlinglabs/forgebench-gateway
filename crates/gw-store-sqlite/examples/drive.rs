@@ -70,7 +70,7 @@ fn caller(c: &Caller) -> Value {
 }
 fn ledger_error(e: &LedgerError) -> Value {
     json!({"error": match e {
-        LedgerError::Exceeded => "exceeded",
+        LedgerError::Exceeded(_) => "exceeded",
         LedgerError::Conflict => "conflict",
         LedgerError::Missing => "missing",
         LedgerError::Overflow => "overflow",
@@ -79,7 +79,7 @@ fn ledger_error(e: &LedgerError) -> Value {
 }
 fn store_error(e: StoreError) -> Value {
     json!({"error": match e {
-        StoreError::Exceeded => "exceeded",
+        StoreError::Exceeded(_) => "exceeded",
         StoreError::Conflict => "conflict",
         StoreError::Missing => "missing",
         StoreError::Overflow => "overflow",

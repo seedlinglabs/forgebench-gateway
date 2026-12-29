@@ -18,7 +18,9 @@ Shared spending limits in Valkey for the native gateway (P08). It replaces `valk
 - With several connections, a request takes one on which no reply is due, and another one opens only when there is none. From four due replies on the first connection on, requests stay on it, because batches cost less at high rates. Two unrelated requests on one connection delay each other: Linux keeps back a small write while the one before it is still in the network card's queue (`net.ipv4.tcp_autocorking`, on by default), although `TCP_NODELAY` is set, and Valkey's replies meet the same rule.
 - Nothing may rely on the order of two commands unless the first one's reply has arrived. That was already so across a reconnect.
 - When a connection fails, the ones that nobody waits for are closed too.
-- `src/scripts/*.lua` are copies of the Python text. Never edit them alone. A test compares them with Python.
+- `budget.lua` and `split.lua` are copies of the Python text. Never edit them alone. A test compares them with Python.
+- `refusal.lua` takes the place of the one line in `budget.lua` that refuses, so the native gateway runs a script of its own with the same rules. It adds the reason. Requests that fit run exactly Python's lines.
+- `watch.lua` keeps notes about running holds in keys of its own, see `src/running.rs`. It never writes to the ledger.
 - Allowances follow `opt6/allowance` (commit 4a58500): an overrun splits the allowance in one atomic step that no limit can refuse.
 - Call `BudgetStore::close` before `Client::close`. Otherwise open allowances stay pending.
 - `reserve`, `settle` and `correlate` need a Tokio runtime with time enabled.

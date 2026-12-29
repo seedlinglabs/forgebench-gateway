@@ -25,7 +25,7 @@ use gw_store_local::RateHeaders;
 use gw_store_sqlite::{OperationWrite, SqliteBudget, SqliteKeys, digest as key_digest};
 use gw_types::{
     BoxFuture, BudgetStore, Caller, Cap, Hold, MinuteAnswer, MinuteReceipt, MinuteStore, Secret,
-    Sent, StoreError, Target, Units, Value,
+    Sent, Shortage, StoreError, Target, Units, Value, Waits,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -116,6 +116,7 @@ struct Inner {
     /// Requests, refunds and polls that still run.
     running: watch::Sender<usize>,
     stopping: watch::Sender<bool>,
+    waits: Waits,
 }
 
 /// Counts one piece of work until it ends, however it ends.
@@ -193,6 +194,7 @@ impl Batches {
         let longest = settings.routes.iter().map(|route| route.target.timeout).max();
         let rooms = Rooms::new(settings.caps.keys(), longest.unwrap_or_default());
         Some(Self(Arc::new(Inner {
+            waits: Waits::default(),
             settings,
             stores,
             routes,
@@ -784,6 +786,10 @@ impl Inner {
                 // The hold may exist. Nothing was sent, so it can go.
                 self.refund(&job.attempt, hold).await;
                 Err(Error::Failed)
+            }
+            (Err(StoreError::Exceeded(why)), _) if why != Shortage::Spent => {
+                let (show, wait) = (|n| format!("{n} units"), self.waits.next(&hold.caps));
+                Err(Error::Budget(Box::new(why.refusal(hold.estimate, show, None, wait))))
             }
             (Err(error), _) => Err(error.into()),
         }

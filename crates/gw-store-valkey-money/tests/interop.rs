@@ -44,4 +44,4 @@ fn run(case: &str) {
 macro_rules! cases {
     ($($name:ident)*) => { $(#[test] fn $name() { run(stringify!($name)); })* };
 }
-cases!(scripts wire urls twins mixed lost frozen rollover allowances overrun transports);
+cases!(scripts wire urls twins mixed lost frozen rollover allowances overrun transports refusals);

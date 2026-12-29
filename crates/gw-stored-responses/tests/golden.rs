@@ -38,6 +38,30 @@ fn place_all(value: &Json, handles: &[String], ids: &HashMap<String, String>) ->
     }
 }
 
+/// Intended difference: only the native gateway says why a budget has no room. Take the reason
+/// away, after checking it, and Python's answer must be left.
+fn told_why(answer: &mut Json) {
+    let body: Json =
+        serde_json::from_str(answer["body"].as_str().unwrap_or_default()).unwrap_or_default();
+    let busy = match body["error"]["code"].as_str() {
+        Some("budget_busy") => true,
+        Some("insufficient_quota") => false,
+        _ => return,
+    };
+    assert_eq!(answer["status"], 429);
+    let headers = answer["headers"].as_array_mut().unwrap();
+    let count = headers.len();
+    headers.retain(|header| header[0] != "retry-after");
+    assert_eq!(count - headers.len(), usize::from(busy));
+    if busy {
+        assert!(headers.iter().all(|header| header[0] != "x-should-retry"));
+        headers.push(json!(["x-should-retry", "false"]));
+    }
+    let plain =
+        r#"{"error":{"code":"rate_limit_exceeded","message":"Stored response unavailable."}}"#;
+    answer["body"] = plain.into();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn every_recorded_sequence_replays_equal() {
     let recorded = include_str!("golden/sequences.jsonl");
@@ -81,6 +105,7 @@ async fn every_recorded_sequence_replays_equal() {
                 handles.push(body["id"].as_str().unwrap().to_owned());
             }
             let mut wanted = place_all(&step["answer"], &handles, &ids);
+            told_why(&mut answer);
             for side in [&mut answer, &mut wanted] {
                 // A 401 or a body that isn't JSON is answered before this crate.
                 side.as_object_mut().unwrap().retain(|k, v| k != "body" || *v != "");

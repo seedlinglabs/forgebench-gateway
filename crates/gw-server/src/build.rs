@@ -393,11 +393,15 @@ fn book(budget: &BudgetConfig) -> rules::PriceBook {
 
 /// The price book, with refusals in the shape that Python gives them: a request without a usable
 /// output limit is an adapter's 400, which shows only its message.
-struct Quoted(rules::PriceBook);
+struct Quoted {
+    book: rules::PriceBook,
+    /// A power of ten, if the policy says what a dollar is.
+    units_per_usd: Option<u64>,
+}
 
 impl Price for Quoted {
     fn estimate(&self, call: &Call) -> Result<Units, GatewayError> {
-        self.0.estimate(call).map_err(|error| match error.status {
+        self.book.estimate(call).map_err(|error| match error.status {
             Some(400) => GatewayError {
                 kind: ErrorKind::Unsupported,
                 provider_type: Some("invalid_request_error".into()),
@@ -407,13 +411,16 @@ impl Price for Quoted {
         })
     }
     fn charge(&self, call: &Call, outcome: &Outcome) -> Charge {
-        self.0.charge(call, outcome)
+        self.book.charge(call, outcome)
+    }
+    fn show(&self, amount: Units) -> String {
+        dollars(amount, self.units_per_usd)
     }
     fn most_after(&self, call: &Call, seen: Searched) -> Option<Units> {
-        self.0.most_after(call, seen)
+        self.book.most_after(call, seen)
     }
     fn is_free(&self, call: &Call) -> bool {
-        self.0.is_free(call)
+        self.book.is_free(call)
     }
     fn remark(
         &self,
@@ -422,8 +429,19 @@ impl Price for Quoted {
         outcome: &Outcome,
         charge: Charge,
     ) -> Option<String> {
-        self.0.remark(call, hold, outcome, charge)
+        self.book.remark(call, hold, outcome, charge)
     }
+}
+
+/// The exact amount, in dollars if their value is known.
+fn dollars(amount: Units, units_per_usd: Option<u64>) -> String {
+    let Some(places) = units_per_usd.and_then(u64::checked_ilog10) else {
+        return format!("{amount} units");
+    };
+    let digits = format!("{:0>width$}", amount.0, width = places as usize + 1);
+    let (whole, part) = digits.split_at(digits.len() - places as usize);
+    let part = part.trim_end_matches('0');
+    if part.is_empty() { format!("${whole}") } else { format!("${whole}.{part:0<2}") }
 }
 
 /// The caps of each client that may spend, its own before its team's.
@@ -520,7 +538,7 @@ fn open_budget(
         store,
         buffered,
         caps,
-        price: Arc::new(Quoted(book(budget))),
+        price: Arc::new(Quoted { book: book(budget), units_per_usd: budget.units_per_usd }),
         unsettled: Unsettled::default(),
         early_notes,
     };
@@ -692,4 +710,20 @@ pub(crate) async fn balances(
     let Some(caps) = budget.clients.get(client) else { return Ok(Vec::new()) };
     let own = Cap { scope: format!("client:{client}"), daily: caps.daily, monthly: caps.monthly };
     ledger.balances(&[own]).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn amounts_are_exact() {
+        let show = |n, per| dollars(Units(n), per);
+        assert_eq!(show(138_467_800, Some(100_000_000)), "$1.384678");
+        assert_eq!(show(250_000_000, Some(100_000_000)), "$2.50");
+        assert_eq!(show(300_000_000, Some(100_000_000)), "$3");
+        assert_eq!(show(5, Some(1_000)), "$0.005");
+        assert_eq!(show(7, Some(1)), "$7");
+        assert_eq!(show(7, None), "7 units");
+    }
 }

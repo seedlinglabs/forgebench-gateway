@@ -23,8 +23,8 @@ use gw_policy_config::{AccessPolicy, StoredConfig, StoredRoute};
 use gw_store_local::RateHeaders;
 use gw_store_sqlite::{OperationWrite, SqliteBudget, SqliteKeys};
 use gw_types::{
-    BudgetStore, Caller, Cap, Hold, HttpRequest, MinuteAnswer, MinuteReceipt, MinuteStore, Secret,
-    SlotStore, SlotTicket, StoreError, Target, Units, Value,
+    BudgetStore, Caller, Cap, GatewayError, Hold, HttpRequest, MinuteAnswer, MinuteReceipt,
+    MinuteStore, Secret, Shortage, SlotStore, SlotTicket, StoreError, Target, Units, Value, Waits,
 };
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -138,6 +138,8 @@ enum Stop {
     Status(u16),
     /// A minute limit.
     Later(Option<u64>),
+    /// The budget has no room now, or never has.
+    Budget(Box<GatewayError>),
 }
 impl From<Fault> for Stop {
     fn from(fault: Fault) -> Self {
@@ -182,6 +184,7 @@ struct Inner {
     credential: [u8; 32],
     parts: Parts,
     running: watch::Sender<usize>,
+    waits: Waits,
 }
 
 /// Stored responses of one gateway. Cheap to clone.
@@ -218,6 +221,20 @@ fn failure(status: u16) -> Reply {
     respond(status, &Value::Object(vec![("error".into(), error)]))
 }
 
+/// Unlike the other refusals this one says what to do.
+fn no_room(why: &GatewayError) -> Reply {
+    let error = Value::Object(vec![
+        ("code".into(), why.code.as_deref().unwrap_or_default().into()),
+        ("message".into(), (&*why.message).into()),
+    ]);
+    let mut reply = respond(429, &Value::Object(vec![("error".into(), error)]));
+    if !why.no_retry {
+        reply.headers.retain(|(name, _)| *name != "x-should-retry");
+    }
+    reply.headers.extend(why.retry_after.clone().map(|seconds| ("retry-after", seconds)));
+    reply
+}
+
 /// The digest under which a client would have to present the ledger key.
 fn credential(key: &str) -> [u8; 32] {
     Sha256::digest(key).into()
@@ -244,7 +261,14 @@ impl StoredResponses {
         let store =
             ResponseStore::open(ledger, ledger_id, cipher).map_err(|_| OpenError::Ledger)?;
         let running = watch::channel(0).0;
-        Ok(Self(Arc::new(Inner { routes, store, credential, parts, running })))
+        Ok(Self(Arc::new(Inner {
+            routes,
+            store,
+            credential,
+            parts,
+            running,
+            waits: Waits::default(),
+        })))
     }
 
     /// What `open` would find, without changing anything. A ledger without the tables is fine.
@@ -333,6 +357,7 @@ fn finish(result: Step<Reply>, rates: &RateHeaders) -> Reply {
             reply.headers.extend(seconds.map(|seconds| ("retry-after", seconds.to_string())));
             reply
         }
+        Err(Stop::Budget(why)) => no_room(&why),
     };
     reply.headers.extend(rates.render(reply.status));
     reply
@@ -557,7 +582,12 @@ impl Inner {
         match self.parts.budget.reserve_operation(hold, create, abort).await {
             Ok(true) => Ok(()),
             Ok(false) => Err(Stop::Gone),
-            Err(StoreError::Exceeded) => Err(Stop::Status(429)),
+            Err(StoreError::Exceeded(Shortage::Spent)) => Err(Stop::Status(429)),
+            Err(StoreError::Exceeded(why)) => {
+                let (show, wait) = (|n| format!("{n} units"), self.waits.next(&hold.caps));
+                let limit = Some("max_output_tokens");
+                Err(Stop::Budget(Box::new(why.refusal(hold.estimate, show, limit, wait))))
+            }
             Err(StoreError::Unavailable) => {
                 self.note("Reservation is uncertain. Nothing was sent", op);
                 Err(Stop::Status(503))
