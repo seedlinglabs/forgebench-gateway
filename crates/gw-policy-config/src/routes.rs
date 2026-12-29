@@ -34,7 +34,7 @@ pub(crate) fn request_timeout(env: Env<'_>) -> Result<f64, ConfigError> {
 
 pub(crate) fn gateway_token(env: Env<'_>) -> Result<String, ConfigError> {
     let token = env("FORGEBENCH_GATEWAY_TOKEN").unwrap_or_default();
-    if !token.is_ascii() || text::strip(&token).is_empty() || token != text::strip(&token) {
+    if !token.is_ascii() || is_blank(&token) || token != strip(&token) {
         return refuse("Set FORGEBENCH_GATEWAY_TOKEN to a nonempty ASCII token");
     }
     Ok(token)

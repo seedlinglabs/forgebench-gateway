@@ -2,6 +2,7 @@
 
 use crate::json::Text;
 use crate::tables::unicode;
+use gw_types::text::{is_blank, is_space};
 use std::time::Duration;
 
 /// A longer timeout is stored as this. It keeps deadline arithmetic from overflowing.
@@ -11,21 +12,6 @@ fn within(ranges: &[(u32, u32)], c: char) -> bool {
     let code = c as u32;
     let after = ranges.partition_point(|&(first, _)| first <= code);
     after.checked_sub(1).and_then(|i| ranges.get(i)).is_some_and(|&(_, last)| code <= last)
-}
-
-/// `str.isspace` for one character.
-pub(crate) fn is_space(c: char) -> bool {
-    within(&unicode().space, c)
-}
-
-/// `str.strip`.
-pub(crate) fn strip(text: &str) -> &str {
-    text.trim_matches(is_space)
-}
-
-/// `str.isprintable`.
-pub(crate) fn is_printable(text: &str) -> bool {
-    !text.chars().any(|c| within(&unicode().unprintable, c))
 }
 
 /// True if urllib refuses this character in a host name.
@@ -45,7 +31,7 @@ pub(crate) fn is_text(text: &Text) -> bool {
 
 /// Text with something other than white space.
 pub(crate) fn is_identifier(text: &Text) -> bool {
-    is_text(text) && !strip(&text.text).is_empty()
+    is_text(text) && !is_blank(&text.text)
 }
 
 /// The form in which Python's `int` and `float` read text: white space around it, any decimal

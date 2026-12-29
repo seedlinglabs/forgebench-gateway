@@ -1,4 +1,4 @@
-//! Review of P12: the ranges that gw-policy-rules relies on.
+//! The ranges that gw-policy-rules relies on.
 #![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
 
 use gw_policy_config::*;
@@ -22,7 +22,7 @@ fn pool(fields: &str) -> Result<Config, String> {
     .map_err(|error| error.0)
 }
 
-/// P12 holds `order` as `i64`.
+/// gw-policy-rules holds `order` as `i64`.
 #[test]
 fn order_outside_64_bits_is_refused() {
     for order in [i128::from(i64::MIN), -1, 0, i128::from(i64::MAX)] {

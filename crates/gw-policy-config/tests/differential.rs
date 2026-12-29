@@ -1,7 +1,7 @@
 //! Compares this crate with the Python gateway on generated environments and policies.
 //!
-//! Needs Python with the gateway's dependencies, as in the build image, and ../../../wt-rc5-apps. Set GW_CASES and GW_SEED
-//! to change the sample, or GW_SKIP_DIFFERENTIAL=1 on a machine without Python.
+//! Needs Python with the gateway's dependencies, on PYTHONPATH. Set GW_CASES and GW_SEED
+//! to change the sample.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 
 use gw_policy_config::*;
@@ -13,25 +13,14 @@ use std::sync::Arc;
 
 const MARK: &str = "zq";
 
-/// The Python gateway to compare with. GW_REFERENCE names another checkout.
-fn reference() -> std::ffi::OsString {
-    let default = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../wt-rc5-apps");
-    std::env::var_os("GW_REFERENCE").unwrap_or_else(|| default.into())
-}
-
 fn python(arguments: &[&str]) -> Vec<u8> {
     let output = Command::new("python3")
         .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/tests"))
-        .env("PYTHONPATH", reference())
         .args(arguments)
         .output()
         .expect("python3 must be installed");
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     output.stdout
-}
-
-fn skipped() -> bool {
-    std::env::var("GW_SKIP_DIFFERENTIAL").is_ok_and(|value| value == "1")
 }
 
 fn number(name: &str, default: u64) -> u64 {
@@ -40,22 +29,19 @@ fn number(name: &str, default: u64) -> u64 {
 
 #[test]
 fn tables_match_python() {
-    if skipped() {
-        return;
-    }
     let root = env!("CARGO_MANIFEST_DIR");
     let ours = std::fs::read(format!("{root}/data/tables.json")).unwrap();
     assert!(python(&["tables.py"]) == ours, "Run tests/tables.py > data/tables.json");
     let find =
         "from forgebench_gateway import provider_snapshot as p; print(end=p.PATH.read_text())";
-    assert!(python(&["-c", find]) == CATALOG_JSON.as_bytes(), "Copy provider_catalog.json");
+    assert!(python(&["-c", find]) == CATALOG_JSON.as_bytes(), "Copy provider_catalog.json to gw-prov-openai/src");
     let find = "from pathlib import Path; from forgebench_gateway.gateway_core import policy; \
                 print(end=(Path(policy.__file__).parent.parent / 'routing/max_output_tokens.json').read_text())";
     let ours = std::fs::read(format!("{root}/data/max_output_tokens.json")).unwrap();
     assert!(python(&["-c", find]) == ours, "Copy max_output_tokens.json");
 }
 
-/// Differences that README.md declares: the native types can't hold the value.
+/// Intended differences: the native types can't hold the value.
 fn declared(message: &str) -> bool {
     message.starts_with("Use an integer below 2^")
         || message.ends_with("order is out of range")
@@ -80,9 +66,6 @@ fn from_a_store(message: &str) -> bool {
 
 #[test]
 fn configurations_match_python() {
-    if skipped() {
-        return;
-    }
     let (count, seed) = (number("GW_CASES", 5000), number("GW_SEED", 1));
     // Two processes, because Python needs most of the time.
     std::thread::scope(|scope| {
@@ -161,7 +144,7 @@ fn compare(count: u64, seed: u64) {
     std::fs::remove_dir_all(&root).unwrap();
 }
 
-/// Both refuse, in other words. Listed in README.md.
+/// Both refuse, in other words.
 fn same_refusal(ours: &str, python: &str) -> bool {
     // Python goes through an unordered set here, so its choice between two fields is random.
     let teams = "Missing team entry in ";

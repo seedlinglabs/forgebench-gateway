@@ -2,8 +2,8 @@
 //! rules that decide what a caller may use.
 //!
 //! [`load`] accepts and refuses what the Python gateway does and gives the same message. A message
-//! names the setting to fix and never contains a configured value. README.md lists the few
-//! deliberate differences.
+//! names the setting to fix and never contains a configured value. docs/differences.md lists
+//! what is different on purpose.
 //!
 //! Loading reads the policy file and looks at the state files it names. It opens no database and
 //! creates nothing. The stores do that, and report trouble with the texts in [`messages`].
@@ -604,7 +604,7 @@ fn reserve(key: &Secret, reserved: &mut HashSet<[u8; 32]>) -> Result<(), ConfigE
     refuse("Resources require a separate encryption key")
 }
 
-/// `_MAX_COST` in batch_pricing.py
+/// The Python gateway has the same limit.
 const MAX_BATCH_RATE: Units = Units((1 << 63) - 1);
 
 fn batch_config(

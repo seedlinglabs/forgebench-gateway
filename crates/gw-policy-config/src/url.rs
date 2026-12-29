@@ -39,7 +39,7 @@ pub enum ValkeyAddress {
 
 /// `None` means that Python refuses the address too.
 pub(crate) fn parse(url: &str) -> Option<ValkeyConfig> {
-    if url.chars().any(|c| text::is_space(c) || c < ' ') {
+    if url.chars().any(|c| is_space(c) || c < ' ') {
         return None;
     }
     let (scheme, rest) = url.split_once(':')?;
