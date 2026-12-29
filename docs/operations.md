@@ -24,6 +24,7 @@ There is no access log, as in Python by default, but every failed call has a lin
 | `Took a forbidden web search out of a request for ALIAS` | `web_search_forbidden` did its work |
 | `stopped with N connections cut, ...` | Requests were still open after `--graceful-timeout`. Their money may be pending too |
 | `Failed: ROUTE for ALIAS, status N, request ID ID, provider's request ID ID` | See below |
+| `A provider's reply was waiting unread. The gateway found it and goes on` | A fault in the gateway or its runtime, healed after 5 s. Please report it. `forgebench_gateway_lost_events_total` counts them |
 | `new connections have to wait: ...` | The process has no free file descriptors |
 | `Stopping. Open requests have N seconds.`, `Stopped` | A normal end |
 

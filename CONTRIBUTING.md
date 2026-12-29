@@ -24,8 +24,13 @@ packages. One of them is about time and runs alone. Two more need few open files
 ```sh
 export PYTHONPATH=/path/to/python-gateway
 cargo test --workspace --features gw-batches/oracle -- --include-ignored --exact \
-  --skip refusals --skip no_files_left --skip one_dead_name_leaves_threads_for_others
+  --skip refusals --skip no_files_left --skip one_dead_name_leaves_threads_for_others \
+  --skip a_dead_path_ends_the_wait_for_the_head --skip a_dead_path_ends_an_open_stream \
+  --skip a_dead_resting_connection_is_never_used --skip a_client_that_is_gone_without_a_word_is_noticed \
+  --skip the_money_stays_held_when_the_path_dies
 cargo test -p gw-store-valkey-money --test interop -- --ignored --exact refusals
+# As root, with iptables, in a container:
+cargo test -p gw-http-client -p gw-http-server -p gw-server --test silence -- --ignored
 ```
 
 `release/Dockerfile.tests` is an image with all of that. The whole gateway has two suites of its own: the black-box

@@ -7,6 +7,7 @@ use crate::routes::{self, Health, Local};
 use crate::types::{BodyError, Exchange, Service};
 use bytes::{Buf, Bytes, BytesMut};
 use gw_types::{BoxFuture, Gone, ResponseWriter};
+use socket2::{SockRef, TcpKeepalive};
 use std::future::poll_fn;
 use std::io::IoSlice;
 use std::net::SocketAddr;
@@ -84,6 +85,11 @@ pub(crate) async fn serve(
     peer: SocketAddr,
 ) {
     let _ = stream.set_nodelay(true);
+    // A client whose path died can't say that it left. After 20 s of silence its kernel is asked
+    // every 10 s, and three missing answers end the connection.
+    let ask = TcpKeepalive::new().with_time(Duration::from_secs(20));
+    let ask = ask.with_interval(Duration::from_secs(10)).with_retries(3);
+    let _ = SockRef::from(&stream).set_tcp_keepalive(&ask);
     let mut phase = core.phase.subscribe();
     let mut kill = phase.clone();
     let io = match core.config.tls.clone() {

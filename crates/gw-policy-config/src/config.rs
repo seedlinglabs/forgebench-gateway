@@ -624,6 +624,8 @@ pub struct ProcessConfig {
     pub request_timeout: Duration,
     /// Longest silence inside a stream.
     pub stream_idle_timeout: Option<Duration>,
+    /// `FORGEBENCH_GATEWAY_STREAM_START_TIMEOUT_S`
+    pub stream_start_timeout: Option<Duration>,
     /// Serve the same routes without `/v1`.
     pub unversioned_routes: bool,
     /// Send LiteLLM's correlation headers.

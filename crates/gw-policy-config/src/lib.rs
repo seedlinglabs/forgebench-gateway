@@ -483,6 +483,7 @@ fn process_config(
         return refuse("MAX_ATTEMPTS must cover all configured replicas");
     }
     let idle = positive_seconds(env, "FORGEBENCH_GATEWAY_STREAM_IDLE_TIMEOUT_S")?;
+    let start = positive_seconds(env, "FORGEBENCH_GATEWAY_STREAM_START_TIMEOUT_S")?;
 
     // Python reads these two only when a request needs them, so they never stop startup.
     let mut voice = |name: &str| {
@@ -516,6 +517,7 @@ fn process_config(
         max_attempts,
         request_timeout: routes::timeout(routes::request_timeout(env)?),
         stream_idle_timeout: idle.map(text::duration),
+        stream_start_timeout: start.map(text::duration),
         unversioned_routes: false,
         litellm_correlation: false,
         metrics_token: None,

@@ -36,7 +36,7 @@ mod url;
 mod wire;
 
 pub use body::read_all;
-pub use client::{Answer, Client, Limits, Method, ObjectRequest, Options, Refusal};
+pub use client::{Answer, Client, Limits, LostEvents, Method, ObjectRequest, Options, Refusal};
 pub use errors::{
     MAX_ERROR_BODY, provider_error, public_retry_after, retry_delay, stream_error, too_busy,
 };

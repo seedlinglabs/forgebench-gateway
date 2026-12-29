@@ -1,6 +1,6 @@
 //! Keep-alive connections, one pool per origin. A connection serves one credential only.
 
-use crate::client::Limits;
+use crate::client::{Limits, LostEvents};
 use crate::dial::Io;
 use crate::errors::{Fail, Kind};
 use gw_types::Secret;
@@ -50,6 +50,7 @@ struct Entry {
 }
 
 pub(crate) struct Pool {
+    pub lost: LostEvents,
     limits: Limits,
     origins: Mutex<HashMap<Key, Entry>>,
     /// A pinned origin may have become free.
@@ -74,9 +75,9 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Pool {
-    pub fn new(limits: Limits) -> Arc<Self> {
+    pub fn new(limits: Limits, lost: LostEvents) -> Arc<Self> {
         let (origins, changed) = (Mutex::default(), Notify::new());
-        Arc::new(Self { limits, origins, changed, closed: AtomicBool::new(false) })
+        Arc::new(Self { lost, limits, origins, changed, closed: AtomicBool::new(false) })
     }
 
     /// Wait for a place, and take an idle connection of the same credential if there is one.
@@ -186,6 +187,10 @@ fn expired(idle: &mut VecDeque<Idle>, keep_alive: Duration) -> Vec<Idle> {
 }
 
 impl Lease {
+    pub fn lost(&self) -> &LostEvents {
+        &self.pool.lost
+    }
+
     pub fn lookups(&self) -> &Arc<Semaphore> {
         &self.lookups
     }

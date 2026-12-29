@@ -15,6 +15,8 @@
 | Idle client connection | 75 s | `--keep-alive` |
 | Waiting connections in the kernel | 4096 | `--backlog` |
 | Provider timeout | 300 s | `FORGEBENCH_GATEWAY_REQUEST_TIMEOUT_S`, or `timeout` for each deployment |
+| A provider that begins no stream | The provider timeout | `FORGEBENCH_GATEWAY_STREAM_START_TIMEOUT_S` |
+| A connection whose other side is gone without a word | 50 s: asked after 20 s of silence, then every 10 s | Fixed |
 | Time to connect to a provider | 5 s | Fixed |
 | Connections to one provider | 500 for each thread | `--threads` |
 | Buffered provider reply | 256 MiB | Fixed for now |

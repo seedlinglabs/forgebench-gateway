@@ -22,6 +22,7 @@ use std::io::IoSlice;
 use std::net::IpAddr;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::task::Poll;
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
@@ -45,6 +46,34 @@ pub struct Limits {
     pub pinned_origins: usize,
     /// Idle connections per pinned origin.
     pub pinned_idle: usize,
+    /// Longest wait for the first line of a streamed reply. `None`: as long as the call may take.
+    pub stream_start: Option<Duration>,
+}
+
+type Log = Arc<dyn Fn(&str) + Send + Sync>;
+
+/// Counts and logs bytes of a provider that the runtime never told us about. There should be none.
+#[derive(Clone, Default)]
+pub struct LostEvents {
+    /// How many so far.
+    pub count: Arc<AtomicU64>,
+    /// Receives a line for each.
+    pub log: Option<Log>,
+}
+
+impl LostEvents {
+    pub(crate) fn report(&self) {
+        self.count.fetch_add(1, Ordering::Relaxed);
+        if let Some(log) = &self.log {
+            log("A provider's reply was waiting unread. The gateway found it and goes on");
+        }
+    }
+}
+
+impl fmt::Debug for LostEvents {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LostEvents").field("count", &self.count).finish_non_exhaustive()
+    }
 }
 
 impl Default for Limits {
@@ -56,6 +85,7 @@ impl Default for Limits {
             connect: Duration::from_secs(5),
             pinned_origins: 64,
             pinned_idle: 8,
+            stream_start: None,
         }
     }
 }
@@ -75,6 +105,8 @@ pub struct Options {
     pub user_agent: Option<String>,
     /// Ask for gzip and deflate. Compressed replies are decoded either way.
     pub accept_compressed: bool,
+    /// Where lost events are counted and logged.
+    pub lost: LostEvents,
 }
 
 impl Options {
@@ -86,6 +118,7 @@ impl Options {
             limits: Limits::default(),
             user_agent: Some(concat!("forgebench-gateway/", env!("CARGO_PKG_VERSION")).into()),
             accept_compressed: true,
+            lost: LostEvents::default(),
         }
     }
 
@@ -247,7 +280,7 @@ enum Upload {
 impl Client {
     /// Check the options. This opens no connection.
     pub fn new(options: Options) -> Result<Self, ConfigError> {
-        let Options { trust, proxies, limits, user_agent, accept_compressed } = options;
+        let Options { trust, proxies, limits, user_agent, accept_compressed, lost } = options;
         if limits.connections == 0 || limits.pinned_origins == 0 {
             return Err(ConfigError("Provider pools need at least one connection".into()));
         }
@@ -256,7 +289,7 @@ impl Client {
         }
         let tls = trust.config()?;
         Ok(Self {
-            pool: Pool::new(limits.clone()),
+            pool: Pool::new(limits.clone(), lost),
             tls,
             proxies,
             limits,
@@ -361,11 +394,15 @@ impl Client {
         }
 
         let conn = Conn { io, lease, buf: BytesMut::new() };
-        let (head, mut framed) =
-            match timeout_at(cx.deadline, exchange(conn, &head, &out, cx)).await {
-                Ok(result) => result.map_err(unanswered)?,
-                Err(_) => return Err(unanswered(Fail::deadline())),
-            };
+        let (head, mut framed) = match timeout_at(
+            cx.deadline,
+            exchange(conn, &head, &out, cx, self.limits.stream_start),
+        )
+        .await
+        {
+            Ok(result) => result.map_err(unanswered)?,
+            Err(_) => return Err(unanswered(Fail::deadline())),
+        };
         let exposed: Vec<&str> = shown().collect();
         if out.method == "POST"
             && let Some((provider, id)) =
@@ -578,6 +615,7 @@ async fn exchange(
     head: &[u8],
     out: &Request<'_>,
     cx: &AttemptCx,
+    start: Option<Duration>,
 ) -> Result<(Head, Framed), Fail> {
     let mut slices = vec![IoSlice::new(head)];
     slices.extend(out.body.iter().flatten().map(|p| IoSlice::new(p)));
@@ -585,7 +623,12 @@ async fn exchange(
     let upload = upload(&mut conn, &mut slices).await;
     let read = read_head(&mut conn);
     let mut head = match upload {
-        Upload::Whole | Upload::Refused => read.await?,
+        Upload::Whole | Upload::Refused => match start.filter(|_| cx.stream_idle.is_some()) {
+            Some(start) => tokio::time::timeout(start, read).await.map_err(|_| {
+                Fail::new(Kind::ReadTimeout, "The provider did not begin its stream in time")
+            })??,
+            None => read.await?,
+        },
         // The provider can have refused the request before it stopped reading.
         Upload::Broken(ref fail) => {
             match tokio::time::timeout(Duration::from_secs(1), read).await {

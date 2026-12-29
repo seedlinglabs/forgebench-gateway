@@ -13,6 +13,7 @@ sending anything to a provider. A message names the setting and never shows its 
 | `FORGEBENCH_GATEWAY_RPM`, `FORGEBENCH_GATEWAY_TPM` | Requests and tokens per minute for the whole gateway | No limit |
 | `FORGEBENCH_GATEWAY_REQUEST_TIMEOUT_S` | Seconds a provider has for a call | 300 |
 | `FORGEBENCH_GATEWAY_STREAM_IDLE_TIMEOUT_S` | Seconds a stream may be silent | |
+| `FORGEBENCH_GATEWAY_STREAM_START_TIMEOUT_S` | Seconds a provider may take to begin a stream. Reasoning models can need minutes | The request timeout |
 | `FORGEBENCH_GATEWAY_MAX_ATTEMPTS` | 1 to 3. How many Azure replicas may be tried | 1 |
 | `FORGEBENCH_GATEWAY_VALKEY_URL` | `redis://`, `rediss://` or `unix://` address for every Valkey store | |
 | `FORGEBENCH_GATEWAY_BUDGET_URL` | The same, if only budgets are in Valkey | |
