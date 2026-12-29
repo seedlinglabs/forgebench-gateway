@@ -44,6 +44,39 @@ curl http://127.0.0.1:8000/v1/chat/completions -H "Authorization: Bearer $FORGEB
 With one shared token there are no limits per client. For client keys, teams and budgets, write a
 [policy file](docs/configuration.md#policy-file).
 
+## Use it with Claude Code, Codex and SDKs
+
+Give the models the names that the tools ask for. Claude Code also uses a small model for background work:
+
+```sh
+export FORGEBENCH_GATEWAY_MODELS='{"claude-sonnet-5-6":"anthropic/claude-sonnet-5-6","claude-haiku-5-5":"anthropic/claude-haiku-5-5","gpt-6.2-sol":"openai/gpt-6.2-sol"}'
+```
+
+**Claude Code**
+
+```sh
+export ANTHROPIC_BASE_URL=http://127.0.0.1:8000
+export ANTHROPIC_AUTH_TOKEN=<gateway key>
+export ANTHROPIC_MODEL=claude-sonnet-5-6
+claude
+```
+
+**Codex**, in `~/.codex/config.toml`
+
+```toml
+model = "gpt-6.2-sol"
+model_provider = "gateway"
+
+[model_providers.gateway]
+name = "gateway"
+base_url = "http://127.0.0.1:8000/v1"
+env_key = "GATEWAY_KEY"
+wire_api = "responses"
+```
+
+**SDKs:** OpenAI's take `base_url="http://127.0.0.1:8000/v1"`, Anthropic's `base_url="http://127.0.0.1:8000"`, both with the gateway
+key as `api_key`. LangChain, the Vercel AI SDK and LiteLLM work the same way.
+
 ## Safe by default, faster if you choose
 
 The defaults keep money and records exact. A few settings in the [policy file](docs/configuration.md#policy-file) trade
