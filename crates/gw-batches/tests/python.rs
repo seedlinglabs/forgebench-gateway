@@ -11,8 +11,15 @@ fn python(script: &str, args: &[&str]) {
     let drive = std::env::current_exe().unwrap();
     let drive = drive.parent().and_then(Path::parent).unwrap().join("examples/drive");
     assert!(drive.exists(), "cargo builds the example with the tests");
-    let status =
-        Command::new("python3").arg(root.join(script)).args(args).env("DRIVE", drive).status();
+    // A stand-in for the `cryptography` package comes first. It needs only OpenSSL's library.
+    let mut paths = vec![root.join("shim")];
+    paths.extend(std::env::split_paths(&std::env::var_os("PYTHONPATH").unwrap_or_default()));
+    let status = Command::new("python3")
+        .arg(root.join(script))
+        .args(args)
+        .env("DRIVE", drive)
+        .env("PYTHONPATH", std::env::join_paths(paths).unwrap())
+        .status();
     assert!(status.unwrap().success(), "{script} {args:?}");
 }
 
