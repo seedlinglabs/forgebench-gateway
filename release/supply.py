@@ -54,7 +54,7 @@ def allowed(text):
     return bool(tokens) and expression()
 purl = lambda p: f"pkg:cargo/{p['name']}@{p['version']}"
 lock = {}
-for block in Path(packages[root]["manifest_path"]).with_name("Cargo.lock").read_text().split("[[package]]")[1:]:
+for block in Path(meta["workspace_root"], "Cargo.lock").read_text().split("[[package]]")[1:]:
     get = lambda k: (re.search(rf'^{k} = "(.*)"$', block, re.M) or [None, None])[1]; lock[get("name"), get("version")] = get("checksum")
 components = [{"type": "library", "bom-ref": purl(p), "name": p["name"], "version": p["version"], "purl": purl(p), "scope": "required" if kind[i] == "normal" else "excluded", "licenses": [{"expression": (p["license"] or "NOASSERTION").replace("/", " OR ")}],
     "hashes": [{"alg": "SHA-256", "content": lock[p["name"], p["version"]]}], **({"externalReferences": [{"type": "vcs", "url": p["repository"]}]} if p["repository"] else {})} for i in theirs for p in [packages[i]]]
