@@ -73,6 +73,10 @@ pub trait ResponseWriter: Send {
     fn cut(&self) -> bool {
         false
     }
+    /// The answer failed after its start, for the operator's log. The client learns that from the
+    /// stream. `upstream` is the provider's request ID. A writer that wraps another one has to pass
+    /// this on.
+    fn broke_off(&mut self, _upstream: Option<&str>) {}
 }
 
 /// The application behind the server.

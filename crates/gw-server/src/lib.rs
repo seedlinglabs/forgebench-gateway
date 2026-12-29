@@ -21,6 +21,7 @@ mod build;
 mod caches;
 mod ceiling;
 mod checks;
+mod failures;
 mod feed;
 #[cfg(feature = "lab")]
 pub mod lab;

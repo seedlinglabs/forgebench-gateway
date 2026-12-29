@@ -135,4 +135,7 @@ impl ResponseWriter for Free<'_> {
     fn cut(&self) -> bool {
         self.0.cut()
     }
+    fn broke_off(&mut self, upstream: Option<&str>) {
+        self.0.broke_off(upstream);
+    }
 }

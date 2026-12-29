@@ -4,7 +4,7 @@
 //! never pass as one that the client runs.
 
 use crate::json::{encode, exactly, only, text};
-use crate::rules::{has_item_id, text_output_parts};
+use crate::rules::{has_item_id, output_parts};
 use gw_types::{GatewayError, Value};
 
 /// Codex describes its installation and session here. OpenAI's API reference has no such field.
@@ -109,7 +109,7 @@ pub(crate) fn openai_item(item: &Value) -> Option<bool> {
         "custom_tool_call_output" => {
             exactly(item, &["type", "call_id", "output"])
                 && text(item, "call_id").is_some()
-                && (text(item, "output").is_some() || text_output_parts(item.get("output")))
+                && (text(item, "output").is_some() || output_parts(item.get("output"), true))
         }
         _ => return None,
     })

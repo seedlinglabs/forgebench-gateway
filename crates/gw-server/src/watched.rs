@@ -74,6 +74,10 @@ impl ResponseWriter for Watched<'_> {
     fn cut(&self) -> bool {
         self.inner.cut()
     }
+
+    fn broke_off(&mut self, upstream: Option<&str>) {
+        self.inner.broke_off(upstream);
+    }
 }
 
 impl Exchange for Watched<'_> {

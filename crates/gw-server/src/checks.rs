@@ -257,7 +257,7 @@ fn truthy(value: &Value) -> bool {
     }
 }
 
-/// The functions the reply may call, or `None` if the alias is unrestricted.
+/// The tools the reply may call, or `None` if the alias is unrestricted.
 ///
 /// `converted` if `request` is the Chat form of a Messages request. `route` is what the client
 /// called, and `None` for a Google route.
@@ -276,6 +276,10 @@ pub(crate) fn offered(
     {
         gw_prov_messages::require_plain_messages("checked Messages", sent.headers, sent.query)?;
         let names = gw_prov_messages::request_tools(&request.text, allowed)?;
+        return Ok(Some(Arc::new(names)));
+    }
+    if route == Some(Operation::Responses) && family == "openai" {
+        let names = gw_prov_messages::responses_request_tools(&request.text, allowed)?;
         return Ok(Some(Arc::new(names)));
     }
     if !converted {

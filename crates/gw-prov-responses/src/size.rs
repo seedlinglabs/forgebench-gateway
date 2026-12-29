@@ -2,7 +2,7 @@
 //! `execution.py`.
 
 use crate::json::text;
-use gw_size::{Extra, token_sizes};
+use gw_size::{Extra, token_sizes, with_images};
 use gw_types::{Call, Family, GatewayError, Operation, Value};
 use gw_wire::views::{ViewMessage, responses_slots, responses_view};
 use std::sync::Arc;
@@ -27,6 +27,8 @@ pub(crate) struct Sized<'a> {
     pub view: View,
     /// Encrypted payloads and their summaries.
     pub opaque: &'a [&'a str],
+    /// The images, which no text view holds.
+    pub images: &'a [(&'a str, bool)],
 }
 
 fn messages(view: Vec<ViewMessage<'_>>) -> Vec<Value> {
@@ -56,8 +58,11 @@ pub(crate) fn call(what: Sized<'_>, body: &Value) -> Result<Call, GatewayError> 
     {
         extra.set("response_format", format);
     }
-    let sizes = token_sizes(&messages(view), &extra, what.opaque, false)
+    let mut sizes = token_sizes(&messages(view), &extra, what.opaque, false)
         .map_err(|_| GatewayError::unsupported(CANNOT_ESTIMATE))?;
+    if !what.images.is_empty() {
+        sizes = with_images(sizes, &extra, what.images);
+    }
     let limit = body.get("max_output_tokens").filter(|_| responses);
     let mut call = Call {
         op: what.op,

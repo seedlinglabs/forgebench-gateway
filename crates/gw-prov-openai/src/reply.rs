@@ -244,10 +244,12 @@ pub(crate) fn buffered(
     let body = body.strip_prefix(b"\xef\xbb\xbf").unwrap_or(body);
     let Ok(text) = simdutf8::basic::from_utf8(body) else {
         // Python decodes half a surrogate pair and only fails to send it on, so its usage counts.
-        return Err(match surrogates_escaped(body).map(|b| buffered(&b, family, alias, key, tools)) {
-            Some(Err(error)) => error,
-            _ => not_json(utf8_message(body)),
-        });
+        return Err(
+            match surrogates_escaped(body).map(|b| buffered(&b, family, alias, key, tools)) {
+                Some(Err(error)) => error,
+                _ => not_json(utf8_message(body)),
+            },
+        );
     };
     let mut c = Check::new(text);
     let facts = read(&mut c).map_err(|fault| not_json(fault.message(text)))?.ok_or_else(|| {

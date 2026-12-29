@@ -86,6 +86,8 @@ pub(crate) struct Live {
     rest: Rest,
     buffer: Vec<u8>,
     next: Next,
+    /// The provider's request ID, for the log.
+    upstream: Option<String>,
     running: Option<Running>,
 }
 
@@ -100,6 +102,7 @@ impl Live {
         lease: Option<Lease>,
     ) -> Self {
         Self {
+            upstream: held.upstream_id(),
             open: Some(Open { held, body, watch: watch.clone() }),
             watch,
             stage,
@@ -239,18 +242,18 @@ impl Live {
         out: &mut dyn ResponseWriter,
     ) -> Pumped {
         if self.left_early {
-            return self.leave(out.cut()).await;
+            return self.leave(out).await;
         }
         if let Some(open) = &mut self.open {
             open.held.note_early().await;
         }
         if out.start(200, head).await.is_err() {
-            return self.leave(out.cut()).await;
+            return self.leave(out).await;
         }
         loop {
             if !self.buffer.is_empty() {
                 if write(&self.core.tasks, out, &self.buffer).await.is_err() {
-                    return self.leave(out.cut()).await;
+                    return self.leave(out).await;
                 }
                 self.buffer.clear();
             }
@@ -273,7 +276,7 @@ impl Live {
                 read = open.body.next() => Some(read),
             };
             self.next = match read {
-                None => return self.leave(out.cut()).await,
+                None => return self.leave(out).await,
                 Some(Ok(chunk)) => self.step(chunk),
                 Some(Err(error)) => Next::Broken(error),
             };
@@ -283,11 +286,15 @@ impl Live {
     /// Nobody reads any more. If the gateway stops, or the provider had broken the stream off
     /// before, only verified usage is charged and everything else stays pending. A client that
     /// left pays for what the provider had sent.
-    async fn leave(mut self: Box<Self>, cut: bool) -> Pumped {
+    async fn leave(mut self: Box<Self>, out: &mut dyn ResponseWriter) -> Pumped {
+        let cut = out.cut();
         // A client also hangs up because it got an error. That is no choice of its own.
         let broken = self.partial.failed()
             || self.watch.failed()
             || matches!(self.next, Next::Broken(_) | Next::Refused(..));
+        if broken {
+            out.broke_off(self.upstream.as_deref());
+        }
         if cut || self.core.tasks.stopping() || broken {
             let _ = self.settle(Ending::Cancelled).await;
             self.release().await;
@@ -398,6 +405,7 @@ impl Live {
 
     async fn complete(mut self: Box<Self>, tail: &[u8], out: &mut dyn ResponseWriter) -> Pumped {
         if self.settle(Ending::Clean(Evidence::default())).await.is_err() {
+            out.broke_off(self.upstream.as_deref());
             self.release().await;
             return Pumped::Cut;
         }
@@ -444,6 +452,7 @@ impl Live {
         ending: Ending,
         out: &mut dyn ResponseWriter,
     ) -> Pumped {
+        out.broke_off(self.upstream.as_deref());
         let mut last = Vec::new();
         self.stage.failure(error, &mut last);
         if self.settle(ending).await.is_err() || last.is_empty() {

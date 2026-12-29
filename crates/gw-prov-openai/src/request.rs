@@ -534,9 +534,10 @@ impl<'p> Builder<'p, '_> {
         need(options.is_none_or(|o| o.as_object().is_some()))?;
         let openai = rules == Rules::OpenAi;
         let openai_wire = openai || rules == Rules::OpenAiHost;
-        let gpt5 = openai_wire && catalog::is_gpt5(model);
+        let fresh = openai && catalog::is_new_model(model);
+        let gpt5 = openai_wire && (fresh || catalog::is_gpt5(model));
         if openai {
-            if !catalog::is_openai_chat(model) {
+            if !fresh && !catalog::is_openai_chat(model) {
                 return Err(Refusal::UnknownModel);
             }
             let unknown_rules = catalog::is_o_series(model)
@@ -555,7 +556,7 @@ impl<'p> Builder<'p, '_> {
             Some(effort) => Some(effort.as_str().ok_or(Refusal::Unsupported)?),
         };
         if gpt5 {
-            self.gpt5(&mut out, effort)?;
+            self.gpt5(&mut out, effort, fresh)?;
         } else if let Some(effort) = effort {
             if rules == Rules::OpenRouter && effort == "max" {
                 out.set("reasoning_effort", Field::New("xhigh".into()));
@@ -627,7 +628,9 @@ impl<'p> Builder<'p, '_> {
             .each(|m| if is(m.get("role"), "developer") { Ok(false) } else { tree::message(m) })
     }
 
-    fn gpt5(&self, out: &mut Fields<'p>, effort: Option<&str>) -> Checked<()> {
+    /// `fresh` if the model is newer than the catalog. It gets the rules that hold for every
+    /// GPT-5 and 6, and OpenAI checks the rest.
+    fn gpt5(&self, out: &mut Fields<'p>, effort: Option<&str>, fresh: bool) -> Checked<()> {
         let (payload, model) = (self.payload, self.model);
         let sampling = ["top_p", "logprobs", "top_logprobs"];
         // The first gpt-5 always reasons. Later ones differ, and what isn't known is refused.
@@ -647,6 +650,7 @@ impl<'p> Builder<'p, '_> {
         }
         need(match effort {
             None | Some("none" | "medium" | "high") => true,
+            Some("minimal" | "low" | "xhigh" | "max") if fresh => true,
             Some("max" | "low") => first,
             Some(_) => false,
         })?;
@@ -654,7 +658,7 @@ impl<'p> Builder<'p, '_> {
             && self.tools.any()
             && let Some(choice) = payload.get("tool_choice")
         {
-            let known = catalog::GPT5_TOOL_SNAPSHOTS.contains(&model);
+            let known = fresh || catalog::GPT5_TOOL_SNAPSHOTS.contains(&model);
             need(known && self.tools.offers(self.text, choice))?;
         }
         out.drop_all(&["presence_penalty", "frequency_penalty", "stop", "logit_bias"]);

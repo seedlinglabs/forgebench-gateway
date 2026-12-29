@@ -642,6 +642,11 @@ impl Held {
         self.cx = Some(cx);
     }
 
+    /// The provider's name for this send, fit for a log.
+    pub(crate) fn upstream_id(&self) -> Option<String> {
+        self.cx.as_ref()?.upstream_id()
+    }
+
     /// Paid web searches that a stream has shown so far. If its cost stays unknown, more is held.
     pub(crate) fn searched(&mut self, seen: Searched) {
         if let Some(open) = &mut self.open {

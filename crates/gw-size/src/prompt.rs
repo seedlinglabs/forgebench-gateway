@@ -423,6 +423,19 @@ pub fn token_sizes(
     Ok(Sizes { prompt, completion: completion_size(prompt, extra), bound })
 }
 
+/// Add the images that the text view of a Responses request leaves out. Python's `with_images`.
+///
+/// Each has a URL and whether it asks for low detail.
+#[must_use]
+pub fn with_images(sizes: Sizes, extra: &Extra<'_>, images: &[(&str, bool)]) -> Sizes {
+    let Sizes { mut prompt, mut bound, .. } = sizes;
+    prompt += images.len() as u64 * IMAGE_PART_TOKENS;
+    bound.images += images.len();
+    bound.low_detail_images += images.iter().filter(|(_, low)| *low).count();
+    bound.image_dims.extend(images.iter().map(|(url, _)| media::inline_image_dims(url)));
+    Sizes { prompt, completion: completion_size(prompt, extra), bound }
+}
+
 /// What a native Messages request holds beside its text view.
 #[derive(Default)]
 struct ClaudeMedia<'a> {

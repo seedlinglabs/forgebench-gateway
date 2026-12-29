@@ -25,6 +25,10 @@ ALIASES = ["public-alias"] * 8 + ["a", "alias é 🌍", "x y", "bad\u200balias",
 TEXTS = ["Say hello.", "", " ", "Hello wörld 🌍\n\"quoted\" \\ done", "漢字かな", "x" * 700, "\x7f\u2028", "Привет, мир", "a"]
 
 
+# A header is enough: 640 by 480 pixels.
+PIXEL = "data:image/png;base64," + base64.b64encode(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\x02\x80\0\0\x01\xe0\x08\x02\0\0\0").decode()
+
+
 def chance(p):
     return R() < p
 
@@ -67,8 +71,19 @@ def tool_round(sdk=False):
         if chance(.2):
             first["namespace"] = None
     result = text() if chance(.6) else [{"type": "input_text", "text": text()} for _ in range(pick((1, 2)))]
+    if isinstance(result, list) and chance(.2):
+        result.append(image())
     items = [first, {"type": "function_call_output", "call_id": call, "output": result}]
     return items if chance(.9) else items[:1]
+
+
+def image():
+    part = {"type": "input_image", "image_url": pick(("https://example.com/a.png", PIXEL, PIXEL, "data:image/png;base64,AAAA"))}
+    if chance(.5):
+        part["detail"] = pick(("auto", "low", "high", "original", "low", None, "huge"))
+    if chance(.05):
+        part["file_id"] = "file-1"
+    return part
 
 
 def client_tool():
@@ -99,8 +114,12 @@ def codex_items():
         return [{**message(), "type": "message", "id": item_id("msg_")}]
     if p < .6:
         return [{"type": "web_search_call", "id": item_id("ws_"), "status": "completed", "action": {"type": "search", "query": text()}}]
-    result = text() if chance(.5) else [{"type": "input_text", "text": text()}]
-    if p < .7:
+    result = text() if chance(.5) else [{"type": "input_text", "text": text()}] + ([image()] if chance(.3) else [])
+    if p < .65:
+        return [{"type": "message", "role": pick(("user", "user", "assistant", "system")), "content": [{"type": "input_text", "text": text()}, image()]}]
+    if p < .66:
+        return [{"type": "item_reference", "id": item_id("msg_")}]
+    if p < .75:
         return [{"type": "function_call", "id": item_id("fc_"), "call_id": "c", "name": "wait", "arguments": "{}", **space},
                 {"type": "function_call_output", "id": item_id("fco_"), "call_id": "c", "output": result}]
     call = {"type": "custom_tool_call", "id": item_id("ctc_"), "call_id": "c", "name": "exec", "input": text(), **space}

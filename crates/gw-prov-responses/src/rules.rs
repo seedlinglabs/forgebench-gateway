@@ -9,10 +9,15 @@ use crate::tools;
 use gw_types::{GatewayError, Value};
 
 pub(crate) const UNSUPPORTED: &str = "Unsupported OpenAI Responses request";
+/// Clients such as the Vercel AI SDK refer to stored items unless they are told not to.
+const NOT_STORED: &str = "This gateway doesn't store responses. Set store to false in your client \
+                          (Vercel AI SDK: providerOptions.openai.store = false).";
 const STORED_REASONING: &str =
     r#"Replayed reasoning requires include=["reasoning.encrypted_content"] on every turn"#;
 
-/// Fields every provider gets. `prompt_cache_key` is for OpenAI alone.
+/// Fields that only OpenAI gets.
+const OPENAI_ONLY: [&str; 2] = ["prompt_cache_key", "prompt_cache_options"];
+/// Fields every provider gets.
 const ALLOWED: [&str; 22] = [
     "model",
     "input",
@@ -55,16 +60,36 @@ pub(crate) fn has_item_id(value: Option<&Value>, prefix: &str) -> bool {
     })
 }
 
-/// A function result as a list of plain texts.
-pub(crate) fn text_output_parts(value: Option<&Value>) -> bool {
+/// A function result as a list of plain texts, and of images if this target takes them.
+pub(crate) fn output_parts(value: Option<&Value>, images: bool) -> bool {
     value.and_then(Value::as_array).is_some_and(|parts| {
         !parts.is_empty()
             && parts.iter().all(|part| {
                 exactly(part, &["type", "text"])
                     && kind(part) == Some("input_text")
                     && text(part, "text").is_some()
+                    || images && is_image(part)
             })
     })
+}
+
+/// An inline or linked image. A stored file belongs to an account, not to a client.
+fn is_image(part: &Value) -> bool {
+    kind(part) == Some("input_image")
+        && only(part, &["type", "image_url", "detail"])
+        && text(part, "image_url").is_some()
+        && part.get("detail").is_none_or(|detail| {
+            matches!(detail.as_str(), Some("auto" | "low" | "high" | "original"))
+        })
+}
+
+/// The images of a validated request: the URL, and whether it asks for low detail.
+pub(crate) fn images(input: Option<&Value>) -> Vec<(&str, bool)> {
+    let items = input.and_then(Value::as_array).unwrap_or_default();
+    let lists = items.iter().flat_map(|item| [item.get("content"), item.get("output")]);
+    let parts = lists.flat_map(|parts| parts.and_then(Value::as_array).unwrap_or_default());
+    let images = parts.filter(|part| kind(part) == Some("input_image"));
+    images.filter_map(|p| Some((text(p, "image_url")?, text(p, "detail") == Some("low")))).collect()
 }
 
 /// Drop what an SDK adds when it serializes a reply: objects it parsed, and nulls.
@@ -180,8 +205,9 @@ fn assistant_refusal(item: &Value, part: &Value) -> bool {
         && text(part, "refusal").is_some()
 }
 
-fn text_item(item: &Value, output_parts: bool) -> bool {
-    if output_parts && let Some(valid) = tools::openai_item(item) {
+/// `openai` allows what only OpenAI itself accepts.
+fn text_item(item: &Value, openai: bool) -> bool {
+    if openai && let Some(valid) = tools::openai_item(item) {
         return valid;
     }
     if item.as_object().is_none() || item.get("id").is_some() {
@@ -192,7 +218,7 @@ fn text_item(item: &Value, output_parts: bool) -> bool {
         Some("function_call_output") => {
             text(item, "call_id").is_some()
                 && (text(item, "output").is_some()
-                    || output_parts && text_output_parts(item.get("output")))
+                    || openai && output_parts(item.get("output"), true))
         }
         Some("message") => {
             matches!(text(item, "role"), Some("developer" | "system" | "user" | "assistant"))
@@ -201,7 +227,10 @@ fn text_item(item: &Value, output_parts: bool) -> bool {
                     Some(Value::Array(parts)) => {
                         !parts.is_empty()
                             && parts.iter().all(|part| {
-                                output_parts && assistant_refusal(item, part)
+                                openai && assistant_refusal(item, part)
+                                    || openai
+                                        && text(item, "role") == Some("user")
+                                        && is_image(part)
                                     || matches!(kind(part), Some("input_text" | "output_text"))
                                         && text(part, "text").is_some()
                             })
@@ -213,7 +242,7 @@ fn text_item(item: &Value, output_parts: bool) -> bool {
     }
 }
 
-fn is_text_input(input: Option<&Value>, output_parts: bool, reasoning: bool) -> bool {
+fn is_text_input(input: Option<&Value>, openai: bool, reasoning: bool) -> bool {
     match input {
         Some(Value::String(_)) => true,
         Some(Value::Array(items)) => {
@@ -222,7 +251,7 @@ fn is_text_input(input: Option<&Value>, output_parts: bool, reasoning: bool) -> 
                     if reasoning && kind(item) == Some("reasoning") {
                         encrypted_reasoning(item)
                     } else {
-                        text_item(item, output_parts)
+                        text_item(item, openai)
                     }
                 })
         }
@@ -250,12 +279,37 @@ fn allowed_tools(choice: &Value, tools: &[Value]) -> bool {
         })
 }
 
+/// How long OpenAI keeps the prompt. Not `prewarm`, which makes no reply, nor
+/// `comparison_response_id`, which refers to a stored response. Twelve hours cost more than thirty
+/// minutes: whether a budget takes that is decided where the request is measured.
+fn cache_options(options: &Value) -> bool {
+    let one_of = |name: &str, known: [&str; 2]| {
+        options.get(name).is_none_or(|v| v.as_str().is_some_and(|v| known.contains(&v)))
+    };
+    options.as_object().is_some()
+        && only(options, &["ttl", "mode"])
+        && one_of("ttl", ["30m", "12h"])
+        && one_of("mode", ["implicit", "explicit"])
+}
+
+/// Whether the request refers to something that only a stored response could provide, or asks to
+/// store its own.
+fn needs_storage(body: &Value) -> bool {
+    let items = body.get("input").and_then(Value::as_array).unwrap_or_default();
+    body.get("store") == Some(&Value::Bool(true))
+        || body.get("previous_response_id").is_some_and(|id| !id.is_null())
+        || items.iter().any(|item| kind(item) == Some("item_reference"))
+}
+
 /// Everything but the input. `openai` allows what only OpenAI itself accepts.
 pub(crate) fn options(body: &Value, openai: bool) -> Result<(), GatewayError> {
+    if needs_storage(body) {
+        return Err(GatewayError::unsupported(NOT_STORED));
+    }
     let fields = body.as_object().unwrap_or_default();
     let known = fields
         .iter()
-        .all(|(name, _)| ALLOWED.contains(&&**name) || openai && name == "prompt_cache_key");
+        .all(|(name, _)| ALLOWED.contains(&&**name) || openai && OPENAI_ONLY.contains(&&**name));
     let no_tools = Vec::new();
     let tools = match body.get("tools") {
         None => Some(&no_tools),
@@ -264,6 +318,7 @@ pub(crate) fn options(body: &Value, openai: bool) -> Result<(), GatewayError> {
     };
     let valid = known
         && absent_or_text(body, "prompt_cache_key")
+        && body.get("prompt_cache_options").is_none_or(cache_options)
         && nonblank(body.get("model")).is_some()
         && body.get("stream").is_none_or(|stream| stream.as_bool().is_some())
         && absent_or_false(body, "store")
@@ -301,7 +356,7 @@ pub(crate) fn input_tokens(body: &Value) -> Result<(), GatewayError> {
             // citations.
             && (text(item, "content").is_some()
                 || text(item, "role") != Some("assistant")
-                    && text_output_parts(item.get("content")))
+                    && output_parts(item.get("content"), false))
     };
     let valid = only(body, &["model", "input", "instructions", "truncation"])
         && absent_or_text(body, "instructions")
@@ -350,7 +405,7 @@ pub(crate) fn strict_input(input: Option<&Value>, replay: bool) -> bool {
                 let at = pending.iter().position(|id| Some(*id) == call);
                 at.map(|at| pending.swap_remove(at)).is_some()
                     && exactly(item, &["type", "call_id", "output"])
-                    && (text(item, "output").is_some() || text_output_parts(item.get("output")))
+                    && (text(item, "output").is_some() || output_parts(item.get("output"), false))
             }
             Some("message") => pending.is_empty() && strict_message(item),
             _ => false,
@@ -401,5 +456,56 @@ pub(crate) fn azure(body: &Value) -> Result<(), GatewayError> {
         Ok(())
     } else {
         Err(GatewayError::unsupported("Unsupported Azure Responses request"))
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use gw_types::JsonText;
+
+    fn check(members: &str, openai: bool) -> Result<(), GatewayError> {
+        let body = format!(r#"{{"model":"m","input":"x",{members}}}"#);
+        request(&JsonText::client(body.into()).unwrap().value(), openai, false)
+    }
+
+    #[test]
+    fn openai_takes_the_documented_cache_options() {
+        for fine in [
+            r#"{"ttl":"12h"}"#,
+            r#"{"ttl":"30m","mode":"explicit"}"#,
+            r#"{"mode":"implicit"}"#,
+            "{}",
+        ] {
+            let member = format!(r#""prompt_cache_options":{fine}"#);
+            assert_eq!(check(&member, true), Ok(()), "{fine}");
+            assert!(check(&member, false).is_err(), "{fine}");
+        }
+        for wrong in [
+            r#"{"ttl":"24h"}"#,
+            r#"{"ttl":null}"#,
+            r#"{"mode":"x"}"#,
+            r#"{"prewarm":true}"#,
+            r#"{"comparison_response_id":"resp_1"}"#,
+            "null",
+            r#""12h""#,
+        ] {
+            assert!(check(&format!(r#""prompt_cache_options":{wrong}"#), true).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn what_needs_a_store_says_so() {
+        for members in [r#""store":true"#, r#""previous_response_id":"resp_1""#] {
+            for openai in [true, false] {
+                assert_eq!(check(members, openai).unwrap_err().message, NOT_STORED);
+            }
+        }
+        assert_eq!(
+            check(r#""previous_response_id":7,"store":false"#, true).unwrap_err().message,
+            NOT_STORED
+        );
+        assert_eq!(check(r#""store":null"#, true).unwrap_err().message, UNSUPPORTED);
     }
 }

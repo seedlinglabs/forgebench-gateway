@@ -121,6 +121,13 @@ fn subject(case: &Case, replies: &[Reply]) -> Result<Observed, String> {
     let target = target(case);
     let translator = Responses::new(target.family, operation(case)).ok_or("no translator")?;
     let text = JsonText::client(case.request.body.clone().into()).map_err(|e| e.to_string())?;
+    let body = text.clone();
+    // The input to hold: images at the largest size that the provider bills.
+    let input = |call: &gw_types::Call| {
+        let extent = gw_size::measure(&body, call);
+        let more = extent.map_or(0, |e| e.images.unwrap_or(0).saturating_sub(e.images_estimated));
+        call.prompt_tokens + more
+    };
     let head;
     let reply = match replies {
         [] => None,
@@ -162,7 +169,7 @@ fn subject(case: &Case, replies: &[Reply]) -> Result<Observed, String> {
     if unscripted(case) {
         let Some(recorded) = case.attempts.first() else { return Ok(Observed::default()) };
         let call = admitted(case, &seen.call);
-        let held = price(seen.call.prompt_tokens, seen.call.completion_tokens);
+        let held = price(input(&seen.call), seen.call.completion_tokens);
         let attempt = Attempt { call, held, ..recorded.clone() };
         return Ok(Observed { provider: None, response: None, attempts: Some(vec![attempt]) });
     }
@@ -188,7 +195,7 @@ fn subject(case: &Case, replies: &[Reply]) -> Result<Observed, String> {
         State::Incomplete => "incomplete",
     };
     let attempt = Attempt {
-        held: price(call.prompt_tokens, call.completion_tokens),
+        held: price(input(&call), call.completion_tokens),
         call: admitted(case, &call),
         outcome: Some(gw_golden::Outcome {
             state: state.into(),

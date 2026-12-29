@@ -291,6 +291,34 @@ fn setting<'a>(case: &'a Case, name: &str) -> Option<&'a str> {
     case.env.iter().find(|(n, _)| n == name).map(|(_, v)| &**v)
 }
 
+/// Every call that failed has one line in the log, with both request IDs. Lists and unknown paths
+/// are no calls.
+fn logs_its_failure(case: &Case, response: &Response, lines: &[String]) -> Result<(), String> {
+    let path = &*case.request.path;
+    let list = case.request.method == "GET"
+        && (path.starts_with("/v1/models") || path.starts_with("/v1beta/models"));
+    let call = path.starts_with("/v1") && !list;
+    let id = |name: &str| header(&response.headers, name).unwrap_or("none").to_owned();
+    let (own, theirs) = (id("x-request-id"), id("x-upstream-request-id"));
+    let end = format!(", request ID {own}, provider's request ID ");
+    let right = match lines {
+        [] => response.status < 400 || !call,
+        [line] if response.status < 400 => {
+            line.contains(", status 200, broken off") && line.contains(&end)
+        }
+        [line] => {
+            line.contains(&format!(", status {}", response.status))
+                && line.ends_with(&format!("{end}{theirs}"))
+        }
+        _ => false,
+    };
+    // A stream without its proper end is a failure too.
+    if right && (response.clean || !lines.is_empty()) {
+        return Ok(());
+    }
+    Err(format!("status {}, but the log has {lines:?}", response.status))
+}
+
 async fn run(case: &Case, replies: &[Reply], state: &Path) -> Result<Observed, String> {
     let _ = std::fs::remove_dir_all(state);
     std::fs::create_dir_all(state).unwrap();
@@ -365,12 +393,14 @@ async fn run(case: &Case, replies: &[Reply], state: &Path) -> Result<Observed, S
     });
     let seen: Arc<Mutex<Vec<(Call, Outcome)>>> = Arc::default();
     let record = seen.clone();
+    let lines: Arc<Mutex<Vec<String>>> = Arc::default();
+    let logged = lines.clone();
     let app: App = build(
         config,
         Extras {
             clock: Arc::new(Fixed(case.now, std::time::Instant::now())),
             client: Some(client.clone()),
-            log: Arc::new(|_| {}),
+            log: Arc::new(move |line| logged.lock().unwrap().push(line.to_owned())),
             on_settled: Some(Arc::new(move |call, outcome, _| {
                 record.lock().unwrap().push((call.clone(), *outcome));
             })),
@@ -400,6 +430,9 @@ async fn run(case: &Case, replies: &[Reply], state: &Path) -> Result<Observed, S
     let _ = serving.await;
     app.shutdown(Duration::from_secs(1), Duration::from_secs(1)).await;
     answering.abort();
+    let mut failures = lines.lock().unwrap().clone();
+    failures.retain(|line| line.starts_with("Failed: "));
+    logs_its_failure(case, &response, &failures)?;
 
     let received = received.lock().unwrap().clone();
     let own = ["host", "content-length", "transfer-encoding", "connection"];
@@ -654,28 +687,8 @@ fn explained_strict(case: &Case, all: &[gw_golden::replay::Finding]) -> Option<&
     if case.id == "anthropic/messages/strict/unknown" && refused {
         return Some("strict: an option that nobody knows is refused, not passed on unpriced");
     }
-    const BARE: [&str; 4] = [
-        "anthropic/count_tokens/strict/messages-empty",
-        "anthropic/messages/strict/messages-empty",
-        "anthropic/messages/strict/messages-string",
-        "anthropic/messages/strict/stream-null",
-    ];
-    let envelope = |d: &gw_golden::Difference| {
-        d.actual == "(absent)"
-            && ["response.body.type", "response.body.error.type"].contains(&&*d.part)
-    };
-    if BARE.contains(&&*case.id) && every(&envelope) {
-        return Some("next step: Anthropic's error envelope on a translator's 400");
-    }
     if name == "unknown" && every(&|d| d.part == "attempts.count" && d.actual == "0") {
         return Some("strict: refused before admission, as in the ruling of that name");
-    }
-    let not_stored = ["input-item-reference", "previous", "store-true"].contains(&name);
-    if not_stored && every(&message) {
-        return Some("next step: say that nothing is stored");
-    }
-    if case.id == "openai/responses/strict/input-image" {
-        return Some("next step: images in Responses");
     }
     None
 }

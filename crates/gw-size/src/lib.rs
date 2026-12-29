@@ -38,7 +38,7 @@ pub use media::{
 };
 pub use prompt::{
     Bound, Ceiling, Extra, SizeError, Sizes, claude_media_sizes, completion_size,
-    has_cache_control, token_sizes, usage_from_messages,
+    has_cache_control, token_sizes, usage_from_messages, with_images,
 };
 pub use scan::{Api, Member, ScanError, Scanned, scan_request};
 pub use text::{PieceCount, estimate_tokens, estimate_tokens_and_bytes};

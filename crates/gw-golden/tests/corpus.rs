@@ -269,3 +269,47 @@ fn every_case_names_its_python_source() {
     let digest = source::digest(&package).unwrap();
     assert!(sources.contains(&(&*digest, "../src")), "Python changed. Record again");
 }
+
+/// Older recordings of our own 400 on Messages lack Anthropic's envelope. The gateway may add
+/// exactly that, there and nowhere else.
+#[test]
+fn only_the_envelope_may_be_added_to_a_bare_refusal() {
+    const WRAPPED: &str = r#"{"type":"error","error":{"type":"invalid_request_error","message":""#;
+    let bare = |case: &Case| {
+        let path = &*case.request.path;
+        case.provider.is_empty()
+            && case.response.status == 400
+            && case.response.body.starts_with(br#"{"error":{"message":""#)
+            && case.response.body.ends_with(br#""}}"#)
+            && (path == "/v1/messages" || path == "/v1/messages/count_tokens")
+    };
+    let cases: Vec<Case> = CASES.iter().filter(|case| bare(case)).cloned().collect();
+    assert_eq!(cases.len(), 144);
+    let wrapped = |case: &Case, start: &str| {
+        let text = String::from_utf8(case.response.body.clone()).unwrap();
+        text.replacen(r#"{"error":{"message":""#, start, 1).into_bytes()
+    };
+    let with = |start: &str| {
+        check(&cases, &Rulings::default(), |case, seen| {
+            seen.response.as_mut().unwrap().body = wrapped(case, start);
+        })
+        .failed
+    };
+    assert_eq!(with(WRAPPED), 0);
+    assert_eq!(with(&WRAPPED.replace("invalid_request_error", "api_error")), cases.len());
+    assert_eq!(with(&WRAPPED.replace(r#""message":""#, r#""message":"x"#)), cases.len());
+    assert_eq!(
+        with(&WRAPPED.replace(r#"{"type":"error","#, r#"{"type":"error","detail":"","#)),
+        cases.len()
+    );
+    let other: Vec<Case> = CASES
+        .iter()
+        .filter(|case| case.id.starts_with("anthropic/chat/") && case.response.status == 400)
+        .filter(|case| case.response.body.starts_with(br#"{"error":{"message":""#))
+        .cloned()
+        .collect();
+    let elsewhere = check(&other, &Rulings::default(), |case, seen| {
+        seen.response.as_mut().unwrap().body = wrapped(case, WRAPPED);
+    });
+    assert!(!other.is_empty() && elsewhere.failed == other.len());
+}

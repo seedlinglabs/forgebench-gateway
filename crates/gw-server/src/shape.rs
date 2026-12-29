@@ -48,6 +48,7 @@ pub(crate) fn check_reply(
     match op {
         Operation::Messages => messages::check_messages_reply(&reply, offered),
         Operation::CountTokens => messages::check_count_reply(&reply),
+        Operation::Responses => messages::check_responses_reply(&reply, offered),
         _ if family.0 == "openai_compatible" => {
             messages::check_customer_chat_reply(&reply, offered, named)
         }
@@ -79,6 +80,9 @@ impl Shape for Layers {
                 let checked = match &self.offered {
                     Some(offered) if self.op == Operation::Messages => {
                         messages::check_messages_stream(inner, (**offered).clone())
+                    }
+                    Some(offered) if self.op == Operation::Responses => {
+                        messages::check_responses_stream(inner, (**offered).clone())
                     }
                     Some(offered) => messages::check_chat_stream(
                         inner,

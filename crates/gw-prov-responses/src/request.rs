@@ -264,6 +264,7 @@ impl Responses {
                 stream,
                 view: plan.view,
                 opaque: &opaque,
+                images: &rules::images(input),
             },
             sized.as_ref().unwrap_or(&plan.body),
         )?;

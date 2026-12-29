@@ -193,6 +193,29 @@ pub(crate) fn is_openai_chat(model: &str) -> bool {
     OPENAI_CHAT.binary_search_by(|name| name.as_str().cmp(model)).is_ok()
 }
 
+/// An ordinary text model that is newer than the catalog, by its name. Python's `new_model`:
+/// `gpt-[5-9](\.[0-9]+)?(-[a-z0-9]+)*`, and none of the words below.
+///
+/// Models with these words charge for more than tokens or take other parameters.
+pub(crate) fn is_new_model(model: &str) -> bool {
+    const SPECIAL: [&str; 9] =
+        ["search", "audio", "realtime", "live", "image", "transcribe", "tts", "video", "chat"];
+    let digits = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+    let word = |text: &str| {
+        !text.is_empty() && text.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+    };
+    let Some(rest) = model.strip_prefix("gpt-") else { return false };
+    let mut parts = rest.split('-');
+    let version = parts.next().unwrap_or_default();
+    let (major, minor) =
+        version.split_once('.').map_or((version, None), |(major, minor)| (major, Some(minor)));
+    matches!(major.as_bytes(), [b'5'..=b'9'])
+        && minor.is_none_or(digits)
+        && parts.all(word)
+        && !SPECIAL.iter().any(|word| model.contains(word))
+        && !is_openai_chat(model)
+}
+
 /// GPT-5 and GPT-6, which reason. Python's `_gpt5`.
 pub(crate) fn is_gpt5(model: &str) -> bool {
     let last = model.rsplit('/').next().unwrap_or(model);
@@ -219,6 +242,27 @@ mod tests {
     fn the_catalog_is_readable() {
         assert_eq!(OPENAI_CHAT.len(), 57);
         assert!(is_openai_chat("gpt-4o-mini") && !is_openai_chat("whisper-1"));
+        for new in ["gpt-6.2-sol", "gpt-9", "gpt-7.15-a1-2027-01-02"] {
+            assert!(is_new_model(new), "{new}");
+        }
+        for old in [
+            "gpt-4.9",
+            "gpt-5",
+            "gpt-10",
+            "gpt-6.",
+            "gpt-6.x",
+            "gpt-6-",
+            "gpt-6--a",
+            "gpt-6.2-Sol",
+            "gpt-6.2_sol",
+            "gpt-6.2-sol\n",
+            "openai/gpt-6.2-sol",
+            "gpt-6.2-search-api",
+            "gpt-7-audio",
+            "gpt-7-chat-latest",
+        ] {
+            assert!(!is_new_model(old), "{old}");
+        }
         assert_eq!(PROVIDERS.iter().map(|p| p.models.len()).sum::<usize>(), 34);
     }
 }

@@ -45,8 +45,7 @@ pub struct GatewayError {
     pub code: Option<String>,
     /// The request field at fault.
     pub param: Option<&'static str>,
-    /// The provider's own `type`, already checked against the allowed pattern. An
-    /// [`ErrorKind::Unsupported`] with one shows it to Anthropic clients, whose SDK looks for it.
+    /// The provider's own `type`, already checked against the allowed pattern.
     pub provider_type: Option<String>,
     /// Already checked: seconds or an HTTP date.
     pub retry_after: Option<String>,
@@ -172,7 +171,8 @@ pub struct Rendered {
 /// | --- | --- |
 /// | `Request`, `Auth`, `Permission`, `NotFound` | Error object with a type, plus `detail` |
 /// | `Limit`, `Unavailable` | Error object with a type |
-/// | `Unsupported`, `Transport`, `ReplyRejected` | Message only. `Unsupported` with a type: both, for Anthropic clients |
+/// | `Unsupported` | Message only. For Anthropic clients an error object with a type |
+/// | `Transport`, `ReplyRejected` | Message only |
 /// | `Provider` | Message, and the provider's `code` and `type` if it sent them |
 /// | code `tool_response_blocked` | Code and message, plus a type for Anthropic clients |
 ///
@@ -231,9 +231,9 @@ fn body(error: &GatewayError, status: u16, anthropic: bool) -> Value {
             }
             wrap(inner)
         }
-        ErrorKind::Unsupported if anthropic && error.provider_type.is_some() => {
-            let kind = error.provider_type.as_deref().map_or(Value::Null, Value::from);
-            wrap(object([("type", kind), ("message", message)]))
+        // The SDK of Anthropic looks for both types.
+        ErrorKind::Unsupported if anthropic => {
+            wrap(object([("type", kind_of(status).into()), ("message", message)]))
         }
         ErrorKind::Unsupported | ErrorKind::Transport | ErrorKind::ReplyRejected => {
             object([("error", object([("message", message)]))])
@@ -265,8 +265,9 @@ fn body(error: &GatewayError, status: u16, anthropic: bool) -> Value {
     }
 }
 
-fn refusal(error: &GatewayError, status: u16, message: Value, anthropic: bool) -> Value {
-    let kind = match status {
+/// The type of an error of our own.
+fn kind_of(status: u16) -> &'static str {
+    match status {
         401 => "authentication_error",
         403 => "permission_error",
         404 => "not_found_error",
@@ -274,7 +275,11 @@ fn refusal(error: &GatewayError, status: u16, message: Value, anthropic: bool) -
         429 => "rate_limit_error",
         0..500 => "invalid_request_error",
         _ => "api_error",
-    };
+    }
+}
+
+fn refusal(error: &GatewayError, status: u16, message: Value, anthropic: bool) -> Value {
+    let kind = kind_of(status);
     if anthropic {
         return object([("message", message), ("type", kind.into())]);
     }
@@ -351,6 +356,12 @@ mod tests {
             Dialect::OpenAi,
             400,
             r#"{"error":{"message":"no"}}"#,
+        );
+        check(
+            &GatewayError::unsupported("no"),
+            Dialect::Anthropic,
+            400,
+            r#"{"type":"error","error":{"type":"invalid_request_error","message":"no"}}"#,
         );
         check(
             &GatewayError::unsupported("no"),

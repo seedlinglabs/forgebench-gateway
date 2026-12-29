@@ -5,6 +5,7 @@
 use crate::auth::{Accept, Keys, granted};
 use crate::caches::{Caches, Free};
 use crate::checks::{self, Sent};
+use crate::failures::Noted;
 use crate::managed::Objects;
 use crate::memory::{Memory, Room};
 use crate::owner::{Needs, Ownership};
@@ -164,6 +165,19 @@ pub(crate) fn operation(path: &str) -> Option<(&'static str, Operation)> {
     PATHS.iter().find(|(known, _)| *known == path).copied()
 }
 
+/// Our name for a route that calls a model or an object. `None` for lists and unknown paths, which
+/// anybody can ask for without end.
+fn call_name(req: &HttpRequest, route: &str) -> Option<&'static str> {
+    if let Some((path, _)) = operation(route) {
+        return Some(path);
+    }
+    match google::route(&req.method, route) {
+        Some(google::Route::Call(method, _)) => Some(method.grant()),
+        Some(_) => None,
+        None => crate::answers::object(route),
+    }
+}
+
 pub(crate) fn has_query(req: &HttpRequest) -> bool {
     req.query.as_deref().is_some_and(|query| !query.is_empty())
 }
@@ -193,13 +207,18 @@ impl Service for App {
     fn call<'a>(&'a self, req: HttpRequest, exchange: &'a mut dyn Exchange) -> BoxFuture<'a, ()> {
         Box::pin(async move {
             let route = exchange.route().to_owned();
+            let call = call_name(&req, &route);
             let watch = self.0.metrics.as_ref().and_then(|(m, _)| m.watch(&req.method, &route));
+            let mut noted = Noted::new(exchange);
             match watch {
                 Some(watch) => {
-                    let mut watched = Watched::new(exchange, watch);
+                    let mut watched = Watched::new(&mut noted, watch);
                     self.0.answer(req, &route, &mut watched).await;
                 }
-                None => self.0.answer(req, &route, exchange).await,
+                None => self.0.answer(req, &route, &mut noted).await,
+            }
+            if let Some(line) = call.and_then(|call| noted.line(call)) {
+                (self.0.log)(&line);
             }
         })
     }

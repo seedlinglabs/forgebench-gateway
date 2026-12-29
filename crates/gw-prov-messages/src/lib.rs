@@ -31,6 +31,7 @@ mod alias;
 mod checked;
 mod checked_chat;
 mod checked_messages;
+mod checked_responses;
 mod closing;
 mod customer;
 mod encoding;
@@ -44,6 +45,9 @@ mod unprintable;
 pub use checked_chat::{check_chat_reply, check_chat_stream, check_customer_chat_reply};
 pub use checked_messages::{
     check_count_reply, check_messages_reply, check_messages_stream, request_tools,
+};
+pub use checked_responses::{
+    check_responses_reply, check_responses_stream, responses_request_tools,
 };
 pub use customer::CustomerMessages;
 pub use headers::{require_customer_messages, require_plain_messages};

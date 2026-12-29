@@ -29,7 +29,7 @@ from forgebench_gateway.providers.request_json import strict_json
 
 KEY = "oracle-key-1"
 SHARED = {
-    "openai": sorted(openai_chat._openai_registry()) + ["gpt-9", "whisper-1"],
+    "openai": sorted(openai_chat._openai_registry()) + ["gpt-9", "gpt-6.2-sol", "gpt-6.2-search-api", "whisper-1"],
     "vultr": ["llama-3", "gpt-oss", "o3-like", "ft:x", "org/gpt-5-mini"],
     "openrouter": ["anthropic/claude-sonnet-4", "openai/gpt-4o", "z-ai/glm", "Google/GEMINI-2"],
     "openai_compatible": ["own-model", "Modèle \"7\""],

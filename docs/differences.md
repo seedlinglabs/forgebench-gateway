@@ -43,6 +43,19 @@ The full reasons are in [PORT_MAP.md](../PORT_MAP.md), section 5. The owner stil
 | Broken HTTP framing, for example two lengths | 400, and the connection closes |
 | A provider's buffered reply above 256 MiB | 502, and the money stays pending |
 
+## Clients and tools
+
+| What | Python | Native |
+| --- | --- | --- |
+| An error that came from a provider | Only our own `x-request-id` | Also the provider's, in `x-upstream-request-id` |
+| A failed call | No line in the log | One line with both IDs. See [operations.md](operations.md#find-a-failed-call) |
+| An alias with `tool_allowlists` on `/v1/responses` (OpenAI only) | 403 | Works, also streamed and with Codex. See below. **Check first** |
+| OpenAI's `prompt_cache_options` on `/v1/responses` | 400 | `ttl` (`30m`, `12h`) and `mode` are passed on. With a budget 400, as long as the longer time has no price |
+
+**Tool lists on Responses.** The list covers functions and custom tools, in `tools` and in Codex's `additional_tools`. A tool in a namespace needs both names on the list: `functions` and `exec` for `functions.exec`. With `functions`, `clock`, `exec` and `sleep` on the list, `clock.exec` would pass too, because the list has no pairs. Everything a provider runs itself is refused, so web search has to be off: `web_search_forbidden` for the alias, or `web_search = "disabled"` in Codex. The request needs `"store": false`, which Codex sends. Calls of earlier turns count as well, and a reply with another call ends with the code `tool_response_blocked`, although it is paid. In a stream that is a `response.failed` with `invalid_prompt`, because Codex would try again, and pay again, five times after anything else.
+
+Codex sends its whole tool list every time, so all of it must be allowed. `exec` runs any command or script on the user's computer. A list that has it limits what the model can name, not what it can do.
+
 ## Connections
 
 | What | Python | Native |

@@ -12,7 +12,7 @@ Like Python, it creates a first budget or minute database if the policy names on
 
 Lines of plain text on standard error, without a time or level: your container platform or journald adds the time. `--log-file PATH` writes them to a file too, with Unix time in front. The file only grows. To rotate it, restart.
 
-There is no access log, as in Python by default. No line has a prompt, a reply, a key or a client's data. Python's lines start with `INFO:`, `WARNING:` or `ERROR:`. These don't, so a filter on those words finds nothing. The lines to watch for:
+There is no access log, as in Python by default, but every failed call has a line. No line has a prompt, a reply, a key or a client's data. Python's lines start with `INFO:`, `WARNING:` or `ERROR:`. These don't, so a filter on those words finds nothing. The lines to watch for:
 
 | Line | Meaning |
 | --- | --- |
@@ -23,8 +23,20 @@ There is no access log, as in Python by default. No line has a prompt, a reply, 
 | `Attempt ID broke off after N web searches, ...` | The provider's stream broke, and its cost is unknown. The two attempts in the line belong to one call. Settle or release both together, by the provider's bill |
 | `Took a forbidden web search out of a request for ALIAS` | `web_search_forbidden` did its work |
 | `stopped with N connections cut, ...` | Requests were still open after `--graceful-timeout`. Their money may be pending too |
+| `Failed: ROUTE for ALIAS, status N, request ID ID, provider's request ID ID` | See below |
 | `new connections have to wait: ...` | The process has no free file descriptors |
 | `Stopping. Open requests have N seconds.`, `Stopped` | A normal end |
+
+### Find a failed call
+
+Every answer has our ID in `x-request-id`, on Messages also in `request-id`. An error that came after a request to a provider has the provider's ID in `x-upstream-request-id`, if the provider sent one. Ask the user for the first, look for it in the log, and give the second to the provider's support:
+
+    Failed: /v1/messages for claude, status 529, request ID 6f0c..., provider's request ID req_011C...
+
+- `none` instead of the provider's ID: nothing was sent, there was no answer, or it had no ID that is fit to show.
+- `for ALIAS` is there only if the key may use the model.
+- `status 200, broken off`: the stream failed after its start.
+- A refused key or a full budget is a failed call too, so a client that keeps asking fills the log. Lists of models and unknown paths have no line, and neither has a client that leaves.
 
 ## Budgets: what a refused client is told
 

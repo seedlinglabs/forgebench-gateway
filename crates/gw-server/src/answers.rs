@@ -29,8 +29,16 @@ const QUOTE: &str = "/v1/cost/estimate";
 
 /// Python's routes for objects that providers or the gateway keep.
 fn is_object(route: &str) -> bool {
-    ["/v1/files", "/v1/batches", "/v1/responses/"].iter().any(|start| route.starts_with(start))
-        || route == "/v1beta/interactions"
+    object(route).is_some()
+}
+
+/// The first part of such a route, without what the client put behind it.
+pub(crate) fn object(route: &str) -> Option<&'static str> {
+    const KNOWN: [&str; 4] = ["/v1/files", "/v1/batches", "/v1/responses/", "/v1beta/interactions"];
+    KNOWN.into_iter().find(|start| match *start {
+        "/v1beta/interactions" => route == *start,
+        start => route.starts_with(start),
+    })
 }
 
 fn not_found() -> Stop {

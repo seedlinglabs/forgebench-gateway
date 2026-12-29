@@ -410,11 +410,7 @@ struct Quoted {
 impl Price for Quoted {
     fn estimate(&self, call: &Call) -> Result<Units, GatewayError> {
         self.book.estimate(call).map_err(|error| match error.status {
-            Some(400) => GatewayError {
-                kind: ErrorKind::Unsupported,
-                provider_type: Some("invalid_request_error".into()),
-                ..error
-            },
+            Some(400) => GatewayError { kind: ErrorKind::Unsupported, ..error },
             _ => error,
         })
     }
