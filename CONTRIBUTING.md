@@ -1,146 +1,54 @@
-# Working on the gateway
+# Contributing
 
-## Local development
+Open an issue before a large change. Small fixes can go straight to a pull request.
 
-Use Python 3.12 or 3.13. Activate a virtual environment at the project root.
+## Build and test
 
-```sh
-python -m pip install -e .
-python -m unittest discover -s tests -v
-```
-
-The tests use an in-memory ASGI client and a fake provider. Keep credentials,
-captured prompts and live endpoints out of fixtures. To try an optional
-feature, install its [extra](docs/guide.md#optional-dependencies) in the same
-environment.
-
-To check the OpenAI and Anthropic client libraries against both local and
-externally managed keys, run
+You need Rust 1.93, a C compiler and CMake.
 
 ```sh
-python -m pip install -r requirements-test.txt
-python -m unittest discover -s tests/sdk -v
+cargo run -- demo
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --workspace --lib --bins -- -D clippy::unwrap_used -D clippy::expect_used -D clippy::panic
+cargo test --workspace
+scripts/check-config-docs.sh
 ```
 
-These checks also run offline. The client libraries are optional and are
-excluded from the gateway's runtime dependencies.
+`gw-python` links Python's shared library. Without one, add `--exclude gw-python`.
 
-## Keep the runtime portable
-
-Some hosts embed the runtime under another package name on Python 3.11.
-Use relative imports inside `forgebench_gateway/` and keep shared modules
-compatible with Python 3.11 syntax and standard library APIs. The standalone
-package and examples target Python 3.12 and 3.13. CI also imports the
-shared source and runs its core tests directly on Python 3.11.
-
-## Embed the gateway
-
-Use [`forgebench_gateway.embedding`](forgebench_gateway/embedding.py) for
-the supported Python interface. It exposes `from_environment`, `ClientAccess`,
-`LeasedClientKeys` and `registration_digest`. Preserve these imports and the
-[version 1 policy format](docs/guide.md#accept-grants-from-a-trusted-publisher)
-when refactoring. The lower-level `create_app` hooks and internal modules may
-change between versions.
-
-## Follow a request
-
-Start with [the demo](forgebench_gateway/standalone_demo.py). Its `reply`
-function receives the HTTP request a provider would see. The same
-`create_app` factory builds the service and the embedded application.
-
-| Concern | Entry point |
-| --- | --- |
-| Assemble the ASGI app and manage pool lifetime | [standalone.py](forgebench_gateway/standalone.py) |
-| Resolve aliases, provider credentials and endpoint settings | [standalone_config.py](forgebench_gateway/standalone_config.py) |
-| Authenticate a caller and check model and tool grants | [standalone_auth.py](forgebench_gateway/standalone_auth.py) and [gateway_core/access_policy.py](forgebench_gateway/gateway_core/access_policy.py) |
-| Apply request and spend limits | [standalone_admission.py](forgebench_gateway/standalone_admission.py) and [gateway_core/](forgebench_gateway/gateway_core/) |
-| Select a deployment and handle a retry | [standalone_attempt.py](forgebench_gateway/standalone_attempt.py) |
-| Choose the adapter for the request | [standalone_dispatch.py](forgebench_gateway/standalone_dispatch.py) and [providers/native.py](forgebench_gateway/providers/native.py) |
-| Observe stream usage and settle a call | [providers/execution.py](forgebench_gateway/providers/execution.py) |
-| Send HTTP requests and release connections | [providers/transport.py](forgebench_gateway/providers/transport.py) |
-
-## Change an adapter
-
-Pick a provider, operation and model ID. Start by recording the request
-that should reach the provider and the response the client should see.
-Use a synthetic example based on the provider's documented API.
-
-- **OpenAI-compatible Chat.** If the existing compatible endpoint supports
-  the request, [configure it](docs/guide.md#connect-your-own-gateway).
-  For a new built-in direct family, add its endpoint to `FAMILIES` and its
-  verified model IDs to `MODELS` in [direct_chat.py](forgebench_gateway/providers/direct_chat.py).
-  A catalog entry alone cannot enable a direct model.
-- **A different wire format.** Keep the conversion in
-  [providers/](forgebench_gateway/providers/). Register the operation in
-  `HANDLERS` in [native.py](forgebench_gateway/providers/native.py).
-  For translated Chat, follow [Cohere](forgebench_gateway/providers/cohere.py)
-  and use `_translated` so the shared request checks still apply.
-
-Check credential lookup and destination validation in
-[cloud_config.py](forgebench_gateway/providers/cloud_config.py). Verify
-that `_builder` in [parameter discovery](forgebench_gateway/providers/chat_parameters.py)
-accepts the same Chat options as the adapter. For other operations check
-[model discovery](forgebench_gateway/standalone_discovery.py). Update the
-[provider matrix](docs/providers.md). The [model catalog](forgebench_gateway/routing/provider_catalog.json)
-is a pinned snapshot for OpenAI, Anthropic and Gemini. Operators configure
-their own prices.
-
-### Check the response and the balance
-
-[The Cohere tests](tests/test_adapter.py) show how to inspect the outgoing
-request, check a translated reply, verify a reservation and prove a rejected
-request never leaves the gateway.
-
-A stream can report usage to the client while its charge remains pending.
-For example, the Cohere adapter forwards the final counts, but the gateway
-keeps the reservation because it cannot certify those counts for settlement.
-Follow `usage_final` in [execution.py](forgebench_gateway/providers/execution.py)
-and `NativeUsageEvidence` in [streams.py](forgebench_gateway/providers/streams.py).
-Add a provider to the streamed Chat settlement allowlist in `execution.py`
-only when its terminal event proves the final billable usage.
-Test both committed and held amounts with `MemoryBudget`. When changing
-stream handling, also check cancellation and a missing terminal event.
-
-The optional [character counter](gateway_accel/) accelerates prompt estimates.
-The Python implementation must still work on its own.
-
-## Prepare a source release
-
-Use a new version for each archive. Set the same version in
-[the gateway](pyproject.toml) and [the optional accelerator](gateway_accel/pyproject.toml).
-Check out the reviewed commit on the remote default branch or a retained
-release branch. If the change was squash-merged, use the resulting commit.
-Run these commands from the repository root with Python 3.12 or 3.13.
+More tests compare this gateway with the Python one: same answers, same rows, same keys in Valkey. They
+are marked `ignore` and need Linux, Python 3.12, `valkey-server`, a C compiler and the Python gateway with its
+packages. One of them is about time and runs alone. Two more need few open files or a silent resolver, see their comments:
 
 ```sh
-(
-  set -eu
-  commit="$(git rev-parse HEAD)"
-  version="$(git show "$commit:pyproject.toml" | python -c 'import sys,tomllib; print(tomllib.loads(sys.stdin.read())["project"]["version"])')"
-  prefix="forgebench-gateway-$version"
-  mkdir "$prefix"
-  git archive --format=zip --prefix="$prefix/" -o "$prefix/$prefix.zip" "$commit"
-  cd "$prefix"
-  shasum -a 256 "$prefix.zip" > SHA256SUMS
-  shasum -a 256 -c SHA256SUMS
-  echo "$commit"
-)
+export PYTHONPATH=/path/to/python-gateway
+cargo test --workspace --features gw-batches/oracle -- --include-ignored --exact \
+  --skip refusals --skip no_files_left --skip one_dead_name_leaves_threads_for_others \
+  --skip a_dead_path_ends_the_wait_for_the_head --skip a_dead_path_ends_an_open_stream \
+  --skip a_dead_resting_connection_is_never_used --skip a_client_that_is_gone_without_a_word_is_noticed \
+  --skip the_money_stays_held_when_the_path_dies
+cargo test -p gw-store-valkey-money --test interop -- --ignored --exact refusals
+# As root, with iptables, in a container:
+cargo test -p gw-http-client -p gw-http-server -p gw-server --test silence -- --ignored
 ```
 
-Attach the ZIP and `SHA256SUMS` from the new directory to the draft
-GitHub release. Record the full commit ID in the release notes.
-A host needs the original ZIP to verify the import. Regenerating it with
-another Git version or using an automatic source download can change the
-checksum.
+`release/Dockerfile.tests` is an image with all of that. The whole gateway has two suites of its own: the black-box
+suite in [tests/conform](tests/conform/README.md), and `crates/gw-server/system.sh` for faults and restarts.
 
-## Before opening a pull request
+Run them when you change money, access, stored data or a translator. CI runs them for every pull request.
 
-1. Keep the change focused. Describe the client-visible behavior, supported
-   model IDs and any new settings. Link the provider specification for
-   wire-format changes. Retain attribution for reused material.
-2. Run the unit tests above. Run the SDK checks when changing client-visible
-   behavior. Run `ruff check --target-version py311 .` with Ruff installed.
-3. Include the results and the Python version. For a performance change,
-   describe the workload, sample count, timer boundaries and error rate.
-4. Update the relevant guide and include a small example with fake credentials.
-   Keep customer payloads, local configuration and load-test output out of Git.
+## Recorded cases
+
+`crates/gw-golden` holds requests, the provider's replies and what the gateway did with them. Every translator and
+the whole server replay them: as recorded, in one piece, byte by byte and cut at random places. If a case fails,
+the reply changed for a client. Its [README](crates/gw-golden/README.md) says how to read and record cases.
+
+## Before a pull request
+
+- One change at a time. Say what a client or operator will notice.
+- Changes to money need a test that fails without them, and a word on what happens if the process dies halfway.
+- New dependencies need a reason and a permissive licence. `cargo deny check` knows which.
+- `unwrap`, `expect` and `panic!` are for tests. `unsafe` is for the two modules that have it.
+- Use made-up keys and texts. Never add a real key, prompt or reply.
+- A new setting goes into `docs/configuration.md`.

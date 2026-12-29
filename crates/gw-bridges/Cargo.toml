@@ -1,0 +1,26 @@
+[package]
+name = "gw-bridges"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Serve Anthropic Messages and Google v1beta clients from any Chat provider"
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bytes.workspace = true
+gw-size.workspace = true
+gw-types.workspace = true
+gw-wire.workspace = true
+memchr.workspace = true
+rand.workspace = true
+
+[dev-dependencies]
+gw-golden.workspace = true
+gw-prov-claude-chat.workspace = true
+gw-prov-gemini.workspace = true
+gw-prov-openai.workspace = true
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+
+[lints]
+workspace = true

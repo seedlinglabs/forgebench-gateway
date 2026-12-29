@@ -1,7 +1,0 @@
-include CONTRIBUTING.md THIRD_PARTY_NOTICES.md
-include docs/*.md docs/brand/*.png
-include gateway_accel/char_counts.c gateway_accel/pyproject.toml
-include requirements-test.txt
-include benchmarks/Dockerfile benchmarks/Dockerfile.dockerignore benchmarks/run
-include benchmarks/*.py
-recursive-include tests *.py

@@ -1,0 +1,39 @@
+[package]
+name = "gw-attempts"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Admission, sending, settlement and replies of the native ForgeBench gateway"
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bytes.workspace = true
+gw-policy-rules.workspace = true
+gw-prov-units.workspace = true
+gw-size.workspace = true
+gw-store-local.workspace = true
+gw-store-sqlite.workspace = true
+gw-store-valkey-money.workspace = true
+gw-types.workspace = true
+gw-wire.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+
+[dev-dependencies]
+gw-bridges.workspace = true
+gw-golden.workspace = true
+gw-http-client.workspace = true
+gw-prov-claude-chat.workspace = true
+gw-prov-cloud.workspace = true
+gw-prov-gemini.workspace = true
+gw-prov-messages.workspace = true
+gw-prov-openai.workspace = true
+gw-prov-responses.workspace = true
+gw-store-valkey-limits.workspace = true
+rusqlite = { workspace = true, features = ["bundled"] }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }
+
+[lints]
+workspace = true

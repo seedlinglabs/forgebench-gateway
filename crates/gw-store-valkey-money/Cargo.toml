@@ -1,0 +1,27 @@
+[package]
+name = "gw-store-valkey-money"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Shared Valkey budgets: calendar months, reservations, allowances and balance reports"
+
+[dependencies]
+gw-types.workspace = true
+itoa.workspace = true
+memchr.workspace = true
+rand.workspace = true
+rustls = { workspace = true, features = ["aws-lc-rs", "std", "tls12"] }
+rustls-native-certs.workspace = true
+sha1.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+tokio-rustls = { workspace = true, features = ["aws-lc-rs", "tls12"] }
+
+[dev-dependencies]
+rcgen = { workspace = true, features = ["aws_lc_rs"] }
+mlua = { workspace = true, features = ["lua51", "send", "vendored"] }
+tokio = { workspace = true, features = ["io-std", "rt-multi-thread", "test-util"] }
+
+[lints]
+workspace = true

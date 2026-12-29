@@ -1,0 +1,36 @@
+[package]
+name = "gw-batches"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Files and batches that belong to one client key, on the Python gateway's database"
+publish.workspace = true
+
+[dependencies]
+base64.workspace = true
+bytes.workspace = true
+gw-prov-openai.workspace = true
+gw-size.workspace = true
+gw-store-local.workspace = true
+gw-store-sqlite.workspace = true
+gw-types.workspace = true
+gw-wire.workspace = true
+rand.workspace = true
+rusqlite = { workspace = true, features = ["bundled", "fallible_uint"] }
+sha2.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
+
+[features]
+# Opens the checks on their own to the tests that compare them with Python.
+oracle = []
+
+[[example]]
+name = "batches_drive"
+required-features = ["oracle"]
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "test-util"] }
+
+[lints]
+workspace = true

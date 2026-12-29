@@ -1,0 +1,31 @@
+[package]
+name = "gw-python"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "The native gateway's provider senders as a Python extension"
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "forgebench_gateway_native"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+# Off for `cargo test`, which links Python itself.
+extension-module = ["pyo3/extension-module"]
+
+[dependencies]
+gw-http-client.workspace = true
+gw-prov-messages.workspace = true
+gw-prov-openai.workspace = true
+gw-types.workspace = true
+bytes.workspace = true
+pyo3 = { workspace = true, features = ["abi3-py311"] }
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["io-util", "test-util"] }
+
+[lints]
+workspace = true

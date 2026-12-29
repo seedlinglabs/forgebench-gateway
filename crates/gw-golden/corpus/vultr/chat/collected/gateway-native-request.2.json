@@ -1,0 +1,96 @@
+{
+  "id": "vultr/chat/collected/gateway-native-request.2",
+  "python": "2a92e11563d11b9b06efae61feec25b6f2d7952135634e6a6e00c29a9b7154d8",
+  "now": 1797336000,
+  "env": {
+    "FORGEBENCH_GATEWAY_MODELS": "{\"public-alias\": \"vultr/glm-5.2\"}",
+    "FORGEBENCH_GATEWAY_TOKEN": "golden-gateway-token",
+    "VULTR_API_KEY": "golden-key-vultr"
+  },
+  "accounting": "policy",
+  "policy": {
+    "version": 1,
+    "key_db": "${STATE}/keys.db",
+    "budget_db": "${STATE}/spend.db",
+    "client_budgets": {"client-a": {"daily": 1000000000000000}},
+    "model_prices": {
+      "vultr": {
+        "glm-5.2": {"text": {"input_per_token": 3, "output_per_token": 15}, "embeddings_input_per_token": 2}
+      }
+    }
+  },
+  "clients": [{"key": "golden-client-key", "client": "client-a", "models": ["public-alias"], "operations": null}],
+  "request": {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "headers": [["content-type", "application/json"], ["authorization", "Bearer golden-client-key"]],
+    "body": "{\"model\":\"public-alias\",\"messages\":[{\"role\":\"user\",\"content\":\"hello\"}],\"stream\":true,\"max_tokens\":20,\"temperature\":null,\"stop\":null}"
+  },
+  "provider": [
+    {
+      "expect": {
+        "method": "POST",
+        "url": "https://api.vultrinference.com/v1/chat/completions",
+        "headers": [
+          ["accept-encoding", "gzip, deflate"],
+          ["user-agent", "python-httpx/0.28.1"],
+          ["content-type", "application/json"],
+          ["accept", "application/json"],
+          ["authorization", "Bearer golden-key-vultr"]
+        ],
+        "body": "{\"model\":\"glm-5.2\",\"messages\":[{\"role\":\"user\",\"content\":\"hello\"}],\"max_tokens\":20,\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+      },
+      "reply": {
+        "status": 200,
+        "headers": [],
+        "chunks": [
+          "data: {\"id\":\"chatcmpl-parity-stream\",\"object\":\"chat.completion.chunk\",\"created\":1766000003,\"model\":\"gpt-4.1-2025-04-14\",\"service_tier\":\"default\",\"system_fingerprint\":\"fp_parity\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\",\"refusal\":null},\"logprobs\":null,\"finish_reason\":null}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-parity-stream\",\"object\":\"chat.completion.chunk\",\"created\":1766000003,\"model\":\"gpt-4.1-2025-04-14\",\"service_tier\":\"default\",\"system_fingerprint\":\"fp_parity\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"README\"},\"logprobs\":null,\"finish_reason\":null}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-parity-stream\",\"object\":\"chat.completion.chunk\",\"created\":1766000003,\"model\":\"gpt-4.1-2025-04-14\",\"service_tier\":\"default\",\"system_fingerprint\":\"fp_parity\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\".md\"},\"logprobs\":null,\"finish_reason\":null}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-parity-stream\",\"object\":\"chat.completion.chunk\",\"created\":1766000003,\"model\":\"gpt-4.1-2025-04-14\",\"service_tier\":\"default\",\"system_fingerprint\":\"fp_parity\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\", pyproject\"},\"logprobs\":null,\"finish_reason\":null}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-parity-stream\",\"object\":\"chat.completion.chunk\",\"created\":1766000003,\"model\":\"gpt-4.1-2025-04-14\",\"service_tier\":\"default\",\"system_fingerprint\":\"fp_parity\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\".toml\"},\"logprobs\":null,\"finish_reason\":null}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-parity-stream\",\"object\":\"chat.completion.chunk\",\"created\":1766000003,\"model\":\"gpt-4.1-2025-04-14\",\"service_tier\":\"default\",\"system_fingerprint\":\"fp_parity\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\", src/\"},\"logprobs\":null,\"finish_reason\":null}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-parity-stream\",\"object\":\"chat.completion.chunk\",\"created\":1766000003,\"model\":\"gpt-4.1-2025-04-14\",\"service_tier\":\"default\",\"system_fingerprint\":\"fp_parity\",\"choices\":[{\"index\":0,\"delta\":{},\"logprobs\":null,\"finish_reason\":\"stop\"}],\"usage\":null}\n\ndata: {\"id\":\"chatcmpl-parity-stream\",\"object\":\"chat.completion.chunk\",\"created\":1766000003,\"model\":\"gpt-4.1-2025-04-14\",\"service_tier\":\"default\",\"system_fingerprint\":\"fp_parity\",\"choices\":[],\"usage\":{\"prompt_tokens\":2048,\"completion_tokens\":12,\"total_tokens\":2060,\"prompt_tokens_details\":{\"cached_tokens\":1536,\"audio_tokens\":0},\"completion_tokens_details\":{\"reasoning_tokens\":0,\"audio_tokens\":0,\"accepted_prediction_tokens\":0,\"rejected_prediction_tokens\":0}}}\n\ndata: [DONE]\n\n"
+        ],
+        "end": "clean"
+      }
+    }
+  ],
+  "response": {
+    "status": 200,
+    "headers": [["content-type", "text/event-stream; charset=utf-8"], ["x-request-id", "<gen:0:hex32>"]],
+    "writes": [
+      "data: {\"id\":\"chatcmpl-parity-stream\",\"object\":\"chat.completion.chunk\",\"created\":1766000003,\"model\":\"public-alias\",\"service_tier\":\"default\",\"system_fingerprint\":\"fp_parity\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\",\"refusal\":null},\"logprobs\":null,\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-parity-stream\",\"object\":\"chat.completion.chunk\",\"created\":1766000003,\"model\":\"public-alias\",\"service_tier\":\"default\",\"system_fingerprint\":\"fp_parity\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"README\"},\"logprobs\":null,\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-parity-stream\",\"object\":\"chat.completion.chunk\",\"created\":1766000003,\"model\":\"public-alias\",\"service_tier\":\"default\",\"system_fingerprint\":\"fp_parity\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\".md\"},\"logprobs\":null,\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-parity-stream\",\"object\":\"chat.completion.chunk\",\"created\":1766000003,\"model\":\"public-alias\",\"service_tier\":\"default\",\"system_fingerprint\":\"fp_parity\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\", pyproject\"},\"logprobs\":null,\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-parity-stream\",\"object\":\"chat.completion.chunk\",\"created\":1766000003,\"model\":\"public-alias\",\"service_tier\":\"default\",\"system_fingerprint\":\"fp_parity\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\".toml\"},\"logprobs\":null,\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-parity-stream\",\"object\":\"chat.completion.chunk\",\"created\":1766000003,\"model\":\"public-alias\",\"service_tier\":\"default\",\"system_fingerprint\":\"fp_parity\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\", src/\"},\"logprobs\":null,\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-parity-stream\",\"object\":\"chat.completion.chunk\",\"created\":1766000003,\"model\":\"public-alias\",\"service_tier\":\"default\",\"system_fingerprint\":\"fp_parity\",\"choices\":[{\"index\":0,\"delta\":{},\"logprobs\":null,\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+    ],
+    "end": "clean"
+  },
+  "call": {
+    "op": "chat",
+    "alias": "public-alias",
+    "family": "vultr",
+    "upstream_model": "glm-5.2",
+    "stream": true,
+    "prompt_tokens": 2,
+    "completion_tokens": 16,
+    "bound": {"text": 41, "unbounded": false, "cache_writes": false, "has_media": false},
+    "requested_output": 20,
+    "python": {"max_output_tokens": 20, "prompt_bound": {"text": 41}}
+  },
+  "held": 246,
+  "outcome": {
+    "state": "complete",
+    "status": 200,
+    "proof": "unknown",
+    "python": {
+      "state": "complete",
+      "usage": {
+        "prompt_tokens": 2048,
+        "completion_tokens": 12,
+        "total_tokens": 2060,
+        "prompt_tokens_details": {"cached_tokens": 1536, "audio_tokens": 0},
+        "completion_tokens_details": {
+          "reasoning_tokens": 0,
+          "audio_tokens": 0,
+          "accepted_prediction_tokens": 0,
+          "rejected_prediction_tokens": 0
+        }
+      },
+      "status": 200
+    }
+  },
+  "charged": null
+}

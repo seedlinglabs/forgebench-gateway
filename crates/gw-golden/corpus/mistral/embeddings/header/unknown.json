@@ -1,0 +1,56 @@
+{
+  "id": "mistral/embeddings/header/unknown",
+  "python": "2a92e11563d11b9b06efae61feec25b6f2d7952135634e6a6e00c29a9b7154d8",
+  "now": 1797336000,
+  "env": {
+    "FORGEBENCH_GATEWAY_MODELS": "{\"public-alias\": \"mistral/mistral-embed\"}",
+    "FORGEBENCH_GATEWAY_TOKEN": "golden-gateway-token",
+    "MISTRAL_API_KEY": "golden-key-mistral"
+  },
+  "accounting": "none",
+  "policy": null,
+  "clients": [],
+  "request": {
+    "method": "POST",
+    "path": "/v1/embeddings",
+    "headers": [
+      ["content-type", "application/json"],
+      ["x-golden-unknown", "1"],
+      ["authorization", "Bearer golden-gateway-token"]
+    ],
+    "body": "{\"model\":\"public-alias\",\"input\":\"hello world\"}"
+  },
+  "provider": [
+    {
+      "expect": {
+        "method": "POST",
+        "url": "https://api.mistral.ai/v1/embeddings",
+        "headers": [
+          ["accept", "*/*"],
+          ["accept-encoding", "gzip, deflate"],
+          ["user-agent", "python-httpx/0.28.1"],
+          ["authorization", "Bearer golden-key-mistral"],
+          ["content-type", "application/json"]
+        ],
+        "body": "{\"model\":\"mistral-embed\",\"input\":\"hello world\"}"
+      },
+      "reply": {
+        "status": 200,
+        "headers": [["content-type", "application/json"]],
+        "chunks": [
+          "{\"object\":\"list\",\"model\":\"mistral-embed\",\"data\":[{\"object\":\"embedding\",\"index\":0,\"embedding\":[0.25,-0.5,1]}],\"usage\":{\"prompt_tokens\":3,\"total_tokens\":3}}"
+        ],
+        "end": "clean"
+      }
+    }
+  ],
+  "response": {
+    "status": 200,
+    "headers": [["content-type", "application/json"], ["x-request-id", "<gen:0:hex32>"]],
+    "body": "{\"object\":\"list\",\"model\":\"public-alias\",\"data\":[{\"object\":\"embedding\",\"index\":0,\"embedding\":[0.25,-0.5,1]}],\"usage\":{\"prompt_tokens\":3,\"total_tokens\":3}}"
+  },
+  "call": null,
+  "held": null,
+  "outcome": null,
+  "charged": null
+}

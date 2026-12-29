@@ -1,0 +1,33 @@
+{
+  "id": "anthropic/count_tokens/strict/messages-empty",
+  "python": "805187aa7dafac302362ef65960c954f3c55213b826a2030094858ba81921eaf",
+  "now": 1797336000,
+  "env": {
+    "FORGEBENCH_GATEWAY_MODELS": "{\"public-alias\": \"anthropic/claude-sonnet-4-5\"}",
+    "FORGEBENCH_GATEWAY_TOKEN": "golden-gateway-token",
+    "ANTHROPIC_API_KEY": "golden-key-anthropic"
+  },
+  "accounting": "none",
+  "policy": null,
+  "clients": [],
+  "request": {
+    "method": "POST",
+    "path": "/v1/messages/count_tokens",
+    "headers": [["content-type", "application/json"], ["authorization", "Bearer golden-gateway-token"]],
+    "body": "{\"model\":\"public-alias\",\"messages\":[]}"
+  },
+  "provider": [],
+  "response": {
+    "status": 400,
+    "headers": [
+      ["content-type", "application/json"],
+      ["x-request-id", "<gen:0:hex32>"],
+      ["request-id", "<gen:0:hex32>"]
+    ],
+    "body": "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"Expected messages\"}}"
+  },
+  "call": null,
+  "held": null,
+  "outcome": null,
+  "charged": null
+}

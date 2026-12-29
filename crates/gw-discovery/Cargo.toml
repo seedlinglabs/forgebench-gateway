@@ -1,0 +1,27 @@
+[package]
+name = "gw-discovery"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Model lists, estimates, metrics and reply caches of the ForgeBench gateway"
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64.workspace = true
+bytes.workspace = true
+gw-policy-config.workspace = true
+gw-policy-rules.workspace = true
+gw-prov-units.workspace = true
+gw-size.workspace = true
+gw-types.workspace = true
+rand.workspace = true
+sha2.workspace = true
+tokio = { workspace = true, features = ["sync", "time"] }
+
+[dev-dependencies]
+serde_json = { workspace = true, features = ["float_roundtrip", "preserve_order"] }
+tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "test-util"] }
+
+[lints]
+workspace = true

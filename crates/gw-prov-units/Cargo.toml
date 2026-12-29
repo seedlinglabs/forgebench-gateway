@@ -1,0 +1,23 @@
+[package]
+name = "gw-prov-units"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Embeddings, rerank, moderation and OCR translators of the ForgeBench gateway"
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64.workspace = true
+bytes.workspace = true
+gw-size.workspace = true
+gw-types.workspace = true
+memchr.workspace = true
+rand.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+gw-golden.workspace = true
+
+[lints]
+workspace = true

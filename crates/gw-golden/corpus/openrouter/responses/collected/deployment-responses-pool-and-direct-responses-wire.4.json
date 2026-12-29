@@ -1,0 +1,85 @@
+{
+  "id": "openrouter/responses/collected/deployment-responses-pool-and-direct-responses-wire.4",
+  "python": "2a92e11563d11b9b06efae61feec25b6f2d7952135634e6a6e00c29a9b7154d8",
+  "now": 1797336000,
+  "env": {
+    "FORGEBENCH_GATEWAY_MODELS": "{\"public-alias\": \"openrouter/openai/gpt-4.1\"}",
+    "FORGEBENCH_GATEWAY_TOKEN": "golden-gateway-token",
+    "OPENROUTER_API_KEY": "golden-key-openrouter"
+  },
+  "accounting": "policy",
+  "policy": {
+    "version": 1,
+    "key_db": "${STATE}/keys.db",
+    "budget_db": "${STATE}/spend.db",
+    "client_budgets": {"client-a": {"daily": 1000000000000000}},
+    "model_prices": {
+      "openrouter": {
+        "openai/gpt-4.1": {"text": {"input_per_token": 3, "output_per_token": 15}, "embeddings_input_per_token": 2}
+      }
+    }
+  },
+  "clients": [{"key": "golden-client-key", "client": "client-a", "models": ["public-alias"], "operations": null}],
+  "request": {
+    "method": "POST",
+    "path": "/v1/responses",
+    "headers": [["content-type", "application/json"], ["authorization", "Bearer golden-client-key"]],
+    "body": "{\"model\":\"public-alias\",\"input\":[{\"type\":\"function_call\",\"name\":\"lookup\",\"arguments\":\"{}\",\"call_id\":\"call_1\"},{\"type\":\"function_call_output\",\"call_id\":\"call_1\",\"output\":\"München\"}],\"stream\":true,\"max_output_tokens\":8}"
+  },
+  "provider": [
+    {
+      "expect": {
+        "method": "POST",
+        "url": "https://openrouter.ai/api/v1/responses",
+        "headers": [
+          ["accept-encoding", "gzip, deflate"],
+          ["user-agent", "python-httpx/0.28.1"],
+          ["authorization", "Bearer golden-key-openrouter"],
+          ["content-type", "application/json"],
+          ["accept", "text/event-stream"]
+        ],
+        "body": "{\"model\":\"openai/gpt-4.1\",\"input\":[{\"type\":\"function_call\",\"name\":\"lookup\",\"arguments\":\"{}\",\"call_id\":\"call_1\"},{\"type\":\"function_call_output\",\"call_id\":\"call_1\",\"output\":\"München\"}],\"stream\":true,\"max_output_tokens\":8,\"store\":false}"
+      },
+      "reply": {
+        "status": 200,
+        "headers": [["content-type", "text/event-stream"]],
+        "chunks": [
+          "data: {\"type\": \"response.completed\", \"response\": {\"object\": \"response\", \"id\": \"resp_synthetic\", \"status\": \"completed\", \"model\": \"openai/gpt-4.1\", \"output\": [], \"usage\": {\"input_tokens\": 5, \"output_tokens\": 1, \"total_tokens\": 6}}}\n\n"
+        ],
+        "end": "clean"
+      }
+    }
+  ],
+  "response": {
+    "status": 200,
+    "headers": [["content-type", "text/event-stream; charset=utf-8"], ["x-request-id", "<gen:0:hex32>"]],
+    "writes": [
+      "data: {\"type\":\"response.completed\",\"response\":{\"object\":\"response\",\"id\":\"resp_synthetic\",\"status\":\"completed\",\"model\":\"public-alias\",\"output\":[],\"usage\":{\"input_tokens\":5,\"output_tokens\":1,\"total_tokens\":6}}}\n\n"
+    ],
+    "end": "clean"
+  },
+  "call": {
+    "op": "responses",
+    "alias": "public-alias",
+    "family": "openrouter",
+    "upstream_model": "openai/gpt-4.1",
+    "stream": true,
+    "prompt_tokens": 2,
+    "completion_tokens": 8,
+    "bound": {"text": 44, "unbounded": false, "cache_writes": false, "has_media": false},
+    "requested_output": 8,
+    "python": {"max_output_tokens": 8, "prompt_bound": {"text": 44}}
+  },
+  "held": 126,
+  "outcome": {
+    "state": "complete",
+    "status": 200,
+    "proof": "unknown",
+    "python": {
+      "state": "complete",
+      "usage": {"prompt_tokens": 5, "completion_tokens": 1, "total_tokens": 6},
+      "status": 200
+    }
+  },
+  "charged": null
+}

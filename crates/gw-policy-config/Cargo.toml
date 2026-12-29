@@ -1,0 +1,22 @@
+[package]
+name = "gw-policy-config"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Environment, policy file, model catalog and access rules of the native gateway"
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+gw-types.workspace = true
+# The effective user ID. The standard library can't report it without unsafe code.
+rustix = { workspace = true, features = ["std", "process"] }
+# Digests of reserved credentials.
+sha2.workspace = true
+
+[dev-dependencies]
+# Test cases and dumps only.
+serde_json = { workspace = true, features = ["arbitrary_precision"] }
+
+[lints]
+workspace = true

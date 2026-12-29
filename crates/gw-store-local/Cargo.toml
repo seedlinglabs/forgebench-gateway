@@ -1,0 +1,28 @@
+[package]
+name = "gw-store-local"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Minute limits, replay and slots kept on one host"
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bytes.workspace = true
+getrandom.workspace = true
+gw-types.workspace = true
+rusqlite = { workspace = true, features = ["bundled"] }
+rustix = { workspace = true, default-features = true, features = ["process"] }
+sha2.workspace = true
+tokio = { workspace = true, features = ["sync"] }
+
+[dev-dependencies]
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
+
+# Not `cfg(loom)`: tokio reacts to that name and then fails to build.
+[target.'cfg(gw_loom)'.dependencies]
+loom.workspace = true
+
+[lints]
+workspace = true

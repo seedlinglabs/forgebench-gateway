@@ -1,0 +1,37 @@
+{
+  "id": "jina_ai/rerank/pair/documents-unicode+max-tokens-per-doc",
+  "python": "2a92e11563d11b9b06efae61feec25b6f2d7952135634e6a6e00c29a9b7154d8",
+  "now": 1797336000,
+  "env": {
+    "FORGEBENCH_GATEWAY_MODELS": "{\"public-alias\": \"jina_ai/jina-reranker-v2-base-multilingual\"}",
+    "FORGEBENCH_GATEWAY_TOKEN": "golden-gateway-token",
+    "JINA_AI_API_KEY": "golden-key-jina-ai"
+  },
+  "accounting": "hooks",
+  "policy": null,
+  "clients": [],
+  "request": {
+    "method": "POST",
+    "path": "/v1/rerank",
+    "headers": [["content-type", "application/json"], ["authorization", "Bearer golden-gateway-token"]],
+    "body": "{\"model\":\"public-alias\",\"query\":\"greeting\",\"documents\":[\"héllo\",\"再见\"],\"max_tokens_per_doc\":100}"
+  },
+  "provider": [],
+  "response": {
+    "status": 400,
+    "headers": [["content-type", "application/json"], ["x-request-id", "<gen:0:hex32>"]],
+    "body": "{\"error\":{\"message\":\"Unsupported rerank request fields\"}}"
+  },
+  "call": {
+    "op": "rerank",
+    "alias": "public-alias",
+    "family": "jina_ai",
+    "upstream_model": "jina-reranker-v2-base-multilingual",
+    "stream": false,
+    "units": ["tokens", "6"],
+    "python": {"n_documents": 2}
+  },
+  "held": null,
+  "outcome": {"state": "failed", "status": 400, "proof": "unknown", "python": {"state": "failed", "status": 400}},
+  "charged": null
+}

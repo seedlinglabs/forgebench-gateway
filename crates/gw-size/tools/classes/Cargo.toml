@@ -1,0 +1,11 @@
+[package]
+name = "classes"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# The Unicode version (16.0) of the regex-syntax inside tiktoken 0.12.0.
+[dependencies]
+regex-syntax = "=0.8.5"
+
+[workspace]

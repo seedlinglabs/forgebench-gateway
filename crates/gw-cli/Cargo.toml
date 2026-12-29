@@ -1,0 +1,35 @@
+[package]
+name = "gw-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Operator commands of the ForgeBench gateway"
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "gw_cli"
+
+[[bin]]
+name = "forgebench-gateway"
+path = "src/main.rs"
+
+[dependencies]
+base64.workspace = true
+bytes.workspace = true
+caseless.workspace = true
+getrandom.workspace = true
+gw-policy-config.workspace = true
+gw-prov-openai.workspace = true
+gw-store-local.workspace = true
+gw-store-sqlite.workspace = true
+gw-store-valkey-limits.workspace = true
+gw-store-valkey-money.workspace = true
+gw-types.workspace = true
+rusqlite = { workspace = true, features = ["bundled"] }
+rustix = { workspace = true, features = ["fs", "process", "std"] }
+tokio = { workspace = true, features = ["net", "rt", "time"] }
+unicode-normalization.workspace = true
+
+[lints]
+workspace = true

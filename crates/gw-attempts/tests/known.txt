@@ -1,0 +1,41 @@
+# Cases that differ, by cause. Only the first group changes a ledger row. Cases that
+# differ only because a connection that never opened is free are recognised by the test.
+
+# A counter above 64 bits. Python charges it, gw-wire keeps the hold.
+anthropic/chat/reply/usage-huge-count
+anthropic/messages/reply/usage-huge-count
+
+# Good events in front of a bad one are kept, so that the result doesn't depend on the network.
+# The client sees them instead of a plain 502. Same money.
+anthropic_compatible/messages/stream/bad-utf8
+anthropic_compatible/messages/collected/customer-messages-invalid-stream-cannot-settle.3
+anthropic_compatible/messages/collected/customer-messages-invalid-stream-cannot-settle.4
+anthropic_compatible/messages/collected/customer-messages-invalid-stream-cannot-settle.5
+anthropic_compatible/messages/collected/customer-messages-invalid-stream-cannot-settle.6
+anthropic_compatible/messages/collected/customer-messages-invalid-stream-cannot-settle.7
+bedrock/chat/stream/bad-checksum
+openai_compatible_responses/responses/collected/customer-responses-stream-rejects-ambiguous-or-non-text-events.11
+openai_compatible_responses/responses/stream/bad-utf8
+
+# Signed Gemini history is converted by gw-server, before the translator.
+anthropic/chat/history/specific-fields
+azure/chat/history/specific-fields
+mistral/chat/history/specific-fields
+openai/chat/history/specific-fields
+
+# The recording has one reply. Both sides send the second body that one refusal allows, and
+# the recorder answered Python's second send with an error of its own.
+anthropic/messages/collected/deployment-state-single-attempt-messages-never-retry-an-upstream-reje.1
+anthropic/messages/collected/retries-client-can-only-turn-retries-off.5
+
+# An error reply whose body broke off: the recorded status differs, the ledger row doesn't. That is
+# the provider client's part, which the test fakes.
+openai/chat/collected/error-metadata-only-a-reply-lost-after-acceptance-discourages-sdk-ret.2
+openai/chat/collected/error-metadata-only-a-reply-lost-after-acceptance-discourages-sdk-ret.4
+
+# The last event has no blank line. Python prints it compactly, this gateway with spaces.
+openai/responses/collected/responses-stream.1
+openai/responses/collected/responses-stream.2
+
+# Python sends `x-should-retry: false` twice. The gateway's server merges the two.
+openai/compact/error/cut-body

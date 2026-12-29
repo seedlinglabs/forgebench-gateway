@@ -1,2 +1,0 @@
-# Optional standalone operator metrics. No scrape endpoint by default.
-prometheus-client==0.27.0

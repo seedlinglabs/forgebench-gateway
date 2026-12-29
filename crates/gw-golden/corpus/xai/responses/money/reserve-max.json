@@ -1,0 +1,37 @@
+{
+  "id": "xai/responses/money/reserve-max",
+  "python": "805187aa7dafac302362ef65960c954f3c55213b826a2030094858ba81921eaf",
+  "now": 1797336000,
+  "env": {
+    "FORGEBENCH_GATEWAY_MODELS": "{\"public-alias\": \"xai/grok-4.5\"}",
+    "FORGEBENCH_GATEWAY_TOKEN": "golden-gateway-token",
+    "XAI_API_KEY": "golden-key-xai"
+  },
+  "accounting": "policy",
+  "policy": {
+    "version": 1,
+    "key_db": "${STATE}/keys.db",
+    "budget_db": "${STATE}/spend.db",
+    "client_budgets": {"client-a": {"daily": 1000000000000000}},
+    "model_prices": {
+      "xai": {"grok-4.5": {"text": {"input_per_token": 3, "output_per_token": 15, "reserve_max_output": true}}}
+    }
+  },
+  "clients": [{"key": "golden-client-key", "client": "client-a", "models": ["public-alias"], "operations": null}],
+  "request": {
+    "method": "POST",
+    "path": "/v1/responses",
+    "headers": [["content-type", "application/json"], ["authorization", "Bearer golden-client-key"]],
+    "body": "{\"model\":\"public-alias\",\"input\":\"Say hello.\"}"
+  },
+  "provider": [],
+  "response": {
+    "status": 400,
+    "headers": [["content-type", "application/json"], ["x-request-id", "<gen:0:hex32>"]],
+    "body": "{\"error\":{\"message\":\"Set an output limit in the request, or ask the operator to set max_output_tokens in this model's price\"}}"
+  },
+  "call": null,
+  "held": null,
+  "outcome": null,
+  "charged": null
+}

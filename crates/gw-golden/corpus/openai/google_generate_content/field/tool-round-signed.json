@@ -1,0 +1,92 @@
+{
+  "id": "openai/google_generate_content/field/tool-round-signed",
+  "python": "2a92e11563d11b9b06efae61feec25b6f2d7952135634e6a6e00c29a9b7154d8",
+  "now": 1797336000,
+  "env": {
+    "FORGEBENCH_GATEWAY_MODELS": "{\"public-alias\": \"openai/gpt-4o-mini\"}",
+    "FORGEBENCH_GATEWAY_TOKEN": "golden-gateway-token",
+    "OPENAI_API_KEY": "golden-key-openai"
+  },
+  "accounting": "policy",
+  "policy": {
+    "version": 1,
+    "key_db": "${STATE}/keys.db",
+    "budget_db": "${STATE}/spend.db",
+    "client_budgets": {"client-a": {"daily": 1000000000000000}},
+    "model_prices": {
+      "openai": {
+        "gpt-4o-mini": {
+          "text": {"input_per_token": 3, "output_per_token": 15},
+          "embeddings_input_per_token": 2,
+          "speech_per_character": 7
+        }
+      }
+    }
+  },
+  "clients": [{"key": "golden-client-key", "client": "client-a", "models": ["public-alias"], "operations": null}],
+  "request": {
+    "method": "POST",
+    "path": "/v1beta/models/public-alias:generateContent",
+    "headers": [["content-type", "application/json"], ["x-goog-api-key", "golden-client-key"]],
+    "body": "{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"Say hello.\"}]},{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"name\":\"get_weather\",\"args\":{\"city\":\"Zürich\"}},\"thoughtSignature\":\"c2ln\"}]},{\"role\":\"user\",\"parts\":[{\"functionResponse\":{\"name\":\"get_weather\",\"response\":{\"result\":{\"degrees\":12.0}}}}]}],\"tools\":[{\"functionDeclarations\":[{\"name\":\"get_weather\",\"description\":\"Weather\",\"parameters\":{\"type\":\"OBJECT\",\"properties\":{\"city\":{\"type\":\"STRING\"}},\"required\":[\"city\"]}}]}]}"
+  },
+  "provider": [
+    {
+      "expect": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "headers": [
+          ["accept-encoding", "gzip, deflate"],
+          ["user-agent", "python-httpx/0.28.1"],
+          ["content-type", "application/json"],
+          ["accept", "application/json"],
+          ["authorization", "Bearer golden-key-openai"]
+        ],
+        "body": "{\"model\":\"gpt-4o-mini\",\"messages\":[{\"role\":\"user\",\"content\":\"Say hello.\"},{\"role\":\"assistant\",\"tool_calls\":[{\"id\":\"call_<gen:1:hex24>\",\"type\":\"function\",\"function\":{\"name\":\"get_weather\",\"arguments\":\"{\\\"city\\\": \\\"Z\\\\u00fcrich\\\"}\"},\"provider_specific_fields\":{\"thought_signature\":\"c2ln\"}}]},{\"role\":\"tool\",\"tool_call_id\":\"call_<gen:1:hex24>\",\"content\":\"{\\\"degrees\\\": 12.0}\"}],\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"get_weather\",\"description\":\"Weather\",\"parameters\":{\"type\":\"object\",\"properties\":{\"city\":{\"type\":\"string\"}},\"required\":[\"city\"]}}}]}"
+      },
+      "reply": {
+        "status": 200,
+        "headers": [["content-type", "application/json"]],
+        "chunks": [
+          "{\"id\":\"chatcmpl-up1\",\"object\":\"chat.completion\",\"created\":1700000000,\"model\":\"gpt-4o-mini\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"Hello wörld 🌍\\n\\\"quoted\\\" \\\\ done\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":7,\"total_tokens\":18,\"prompt_tokens_details\":{\"cached_tokens\":2},\"completion_tokens_details\":{\"reasoning_tokens\":3}}}"
+        ],
+        "end": "clean"
+      }
+    }
+  ],
+  "response": {
+    "status": 200,
+    "headers": [["content-type", "application/json"], ["x-request-id", "<gen:0:hex32>"]],
+    "body": "{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Hello wörld 🌍\\n\\\"quoted\\\" \\\\ done\"}]},\"finishReason\":\"STOP\",\"index\":0}],\"usageMetadata\":{\"promptTokenCount\":11,\"candidatesTokenCount\":4,\"totalTokenCount\":18,\"thoughtsTokenCount\":3,\"cachedContentTokenCount\":2},\"modelVersion\":\"public-alias\",\"responseId\":\"chatcmpl-up1\"}"
+  },
+  "call": {
+    "op": "chat",
+    "alias": "public-alias",
+    "family": "openai",
+    "upstream_model": "gpt-4o-mini",
+    "stream": false,
+    "prompt_tokens": 94,
+    "completion_tokens": 47,
+    "bound": {"text": 1580, "unbounded": false, "cache_writes": false, "has_media": false},
+    "requested_output": null,
+    "python": {"max_output_tokens": null, "prompt_bound": {"text": 1580, "extra_text_tokens": 87}}
+  },
+  "held": 987,
+  "outcome": {
+    "state": "complete",
+    "status": 200,
+    "proof": {"final": {"prompt": 11, "completion": 7}},
+    "python": {
+      "state": "complete",
+      "usage": {
+        "prompt_tokens": 11,
+        "completion_tokens": 7,
+        "total_tokens": 18,
+        "prompt_tokens_details": {"cached_tokens": 2},
+        "completion_tokens_details": {"reasoning_tokens": 3}
+      },
+      "status": 200
+    }
+  },
+  "charged": 138
+}

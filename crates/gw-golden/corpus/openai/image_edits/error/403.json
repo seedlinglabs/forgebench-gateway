@@ -1,0 +1,75 @@
+{
+  "id": "openai/image_edits/error/403",
+  "python": "2a92e11563d11b9b06efae61feec25b6f2d7952135634e6a6e00c29a9b7154d8",
+  "now": 1797336000,
+  "env": {
+    "FORGEBENCH_GATEWAY_MODELS": "{\"public-alias\": \"openai/gpt-image-1\"}",
+    "FORGEBENCH_GATEWAY_TOKEN": "golden-gateway-token",
+    "OPENAI_API_KEY": "golden-key-openai"
+  },
+  "accounting": "hooks",
+  "policy": null,
+  "clients": [],
+  "request": {
+    "method": "POST",
+    "path": "/v1/images/edits",
+    "headers": [
+      ["content-type", "multipart/form-data; boundary=golden-boundary"],
+      ["authorization", "Bearer golden-gateway-token"]
+    ],
+    "body": {
+      "base64": "LS1nb2xkZW4tYm91bmRhcnkNCmNvbnRlbnQtZGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0ibW9kZWwiDQoNCnB1YmxpYy1hbGlhcw0KLS1nb2xkZW4tYm91bmRhcnkNCmNvbnRlbnQtZGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0icHJvbXB0Ig0KDQpNYWtlIGl0IGJsdWUNCi0tZ29sZGVuLWJvdW5kYXJ5DQpjb250ZW50LWRpc3Bvc2l0aW9uOiBmb3JtLWRhdGE7IG5hbWU9ImltYWdlIjsgZmlsZW5hbWU9ImluLnBuZyINCmNvbnRlbnQtdHlwZTogaW1hZ2UvcG5nDQoNColQTkcNChoKAAAADUlIRFIAAAABAAAAAQgGAAAAHxXEiQAAAA1JREFUeNpjZPjPUA8AA4YBgFo0fWsAAAAASUVORK5CYIINCi0tZ29sZGVuLWJvdW5kYXJ5LS0NCg=="
+    }
+  },
+  "provider": [
+    {
+      "expect": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/images/edits",
+        "headers": [
+          ["accept", "*/*"],
+          ["accept-encoding", "gzip, deflate"],
+          ["user-agent", "python-httpx/0.28.1"],
+          ["authorization", "Bearer golden-key-openai"],
+          ["content-type", "multipart/form-data; boundary=golden-boundary"]
+        ],
+        "body": {
+          "base64": "LS1nb2xkZW4tYm91bmRhcnkNCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0ibW9kZWwiDQoNCmdwdC1pbWFnZS0xDQotLWdvbGRlbi1ib3VuZGFyeQ0KQ29udGVudC1EaXNwb3NpdGlvbjogZm9ybS1kYXRhOyBuYW1lPSJwcm9tcHQiDQoNCk1ha2UgaXQgYmx1ZQ0KLS1nb2xkZW4tYm91bmRhcnkNCkNvbnRlbnQtRGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0iaW1hZ2VbXSI7IGZpbGVuYW1lPSJpbi5wbmciDQpDb250ZW50LVR5cGU6IGltYWdlL3BuZw0KDQqJUE5HDQoaCgAAAA1JSERSAAAAAQAAAAEIBgAAAB8VxIkAAAANSURBVHjaY2T4z1APAAOGAYBaNH1rAAAAAElFTkSuQmCCDQotLWdvbGRlbi1ib3VuZGFyeS0tDQo="
+        }
+      },
+      "reply": {
+        "status": 403,
+        "headers": [
+          ["content-type", "application/json"],
+          ["retry-after", "7"],
+          ["x-request-id", "req_up1"],
+          ["request-id", "req_up1"],
+          ["x-ratelimit-remaining-requests", "0"],
+          ["set-cookie", "a=b"],
+          ["server", "golden"]
+        ],
+        "chunks": [
+          "{\"error\":{\"message\":\"Not allowed\",\"type\":\"permission_error\",\"param\":null,\"code\":null}}"
+        ],
+        "end": "clean"
+      }
+    }
+  ],
+  "response": {
+    "status": 403,
+    "headers": [["retry-after", "7"], ["content-type", "application/json"], ["x-request-id", "<gen:0:hex32>"]],
+    "body": "{\"error\":{\"message\":\"Not allowed\",\"type\":\"permission_error\"}}"
+  },
+  "call": {
+    "op": "image_edits",
+    "alias": "public-alias",
+    "family": "openai",
+    "upstream_model": "gpt-image-1",
+    "stream": false,
+    "units": ["images", "1"],
+    "python": {"n_documents": null}
+  },
+  "held": null,
+  "outcome": {"state": "failed", "status": 403, "proof": "unknown", "python": {"state": "failed", "status": 403}},
+  "charged": null
+}

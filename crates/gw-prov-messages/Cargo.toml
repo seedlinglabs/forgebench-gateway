@@ -1,0 +1,24 @@
+[package]
+name = "gw-prov-messages"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Native Anthropic Messages, operator-run compatible servers and tool checks on replies"
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bytes.workspace = true
+gw-policy-rules.workspace = true
+gw-size.workspace = true
+gw-types.workspace = true
+gw-wire.workspace = true
+memchr.workspace = true
+
+[dev-dependencies]
+gw-golden.workspace = true
+gw-http-client.workspace = true
+serde_json = { workspace = true, features = ["arbitrary_precision", "preserve_order"] }
+
+[lints]
+workspace = true

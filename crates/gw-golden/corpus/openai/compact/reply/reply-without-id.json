@@ -1,0 +1,88 @@
+{
+  "id": "openai/compact/reply/reply-without-id",
+  "python": "6aa28ef91805aab2702f2daafeb355204c298013b604ac72f16c33793a438433",
+  "now": 1797336000,
+  "env": {
+    "FORGEBENCH_GATEWAY_MODELS": "{\"public-alias\": \"openai/gpt-5.4\"}",
+    "FORGEBENCH_GATEWAY_TOKEN": "golden-gateway-token",
+    "OPENAI_API_KEY": "golden-key-openai"
+  },
+  "accounting": "policy",
+  "policy": {
+    "version": 1,
+    "key_db": "${STATE}/keys.db",
+    "budget_db": "${STATE}/spend.db",
+    "client_budgets": {"client-a": {"daily": 1000000000000000}},
+    "model_prices": {
+      "openai": {
+        "gpt-5.4": {
+          "text": {"input_per_token": 3, "output_per_token": 15, "reserve_max_output": false},
+          "embeddings_input_per_token": 2,
+          "speech_per_character": 7
+        }
+      }
+    }
+  },
+  "clients": [
+    {
+      "key": "golden-client-key",
+      "client": "client-a",
+      "models": ["public-alias"],
+      "operations": ["/v1/responses/compact"]
+    }
+  ],
+  "request": {
+    "method": "POST",
+    "path": "/v1/responses/compact",
+    "headers": [["content-type", "application/json"], ["authorization", "Bearer golden-client-key"]],
+    "body": "{\"model\":\"public-alias\",\"input\":[{\"role\":\"user\",\"content\":\"Say hello.\"}]}"
+  },
+  "provider": [
+    {
+      "expect": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/responses/compact",
+        "headers": [
+          ["accept-encoding", "gzip, deflate"],
+          ["user-agent", "python-httpx/0.28.1"],
+          ["authorization", "Bearer golden-key-openai"],
+          ["content-type", "application/json"],
+          ["accept", "application/json"]
+        ],
+        "body": "{\"model\":\"gpt-5.4\",\"input\":[{\"role\":\"user\",\"content\":\"Say hello.\"}]}"
+      },
+      "reply": {
+        "status": 200,
+        "headers": [["content-type", "application/json"]],
+        "chunks": [
+          "{\"object\":\"response.compaction\",\"created_at\":1700000000,\"usage\":{\"input_tokens\":11,\"input_tokens_details\":{\"cached_tokens\":2},\"output_tokens\":7,\"output_tokens_details\":{\"reasoning_tokens\":3},\"total_tokens\":18},\"output\":[{\"type\":\"message\",\"id\":\"msg_up1\",\"status\":\"completed\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"Say hello.\"}]},{\"type\":\"compaction\",\"id\":\"cmp_up1\",\"encrypted_content\":\"opaque-golden-window\"}]}"
+        ],
+        "end": "clean"
+      }
+    }
+  ],
+  "response": {
+    "status": 502,
+    "headers": [
+      ["x-should-retry", "false"],
+      ["content-type", "application/json"],
+      ["x-request-id", "<gen:0:hex32>"]
+    ],
+    "body": "{\"error\":{\"message\":\"Invalid OpenAI compaction response\"}}"
+  },
+  "call": {
+    "op": "compact",
+    "alias": "public-alias",
+    "family": "openai",
+    "upstream_model": "gpt-5.4",
+    "stream": false,
+    "prompt_tokens": 3,
+    "completion_tokens": 16,
+    "bound": {"text": 46, "unbounded": false, "cache_writes": false, "has_media": false},
+    "requested_output": null,
+    "python": {"max_output_tokens": null, "prompt_bound": {"text": 46}}
+  },
+  "held": 249,
+  "outcome": {"state": "failed", "status": 502, "proof": "unknown", "python": {"state": "failed", "status": 502}},
+  "charged": null
+}

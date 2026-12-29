@@ -1,0 +1,13 @@
+# What the comparisons with the Python gateway need: Rust, Python with that gateway's packages, Valkey and OpenSSL.
+#   docker build -t forgebench-gateway-tests -f release/Dockerfile.tests PYTHON_GATEWAY_CHECKOUT
+FROM valkey/valkey:8.1-bookworm AS valkey
+FROM rust:1.93.1-slim-bookworm AS rust
+FROM python:3.12-slim-bookworm
+RUN apt-get update -qq && apt-get install -yqq --no-install-recommends gcc g++ make cmake libc6-dev curl git openssl procps rsync >/dev/null && rm -rf /var/lib/apt/lists/*
+COPY requirements-*.txt /tmp/requirements/
+RUN cd /tmp/requirements && pip install -q --no-cache-dir -r requirements-standalone.txt -r requirements-transport.txt -r requirements-valkey.txt -r requirements-tokenizer.txt -r requirements-bedrock.txt -r requirements-metrics.txt -r requirements-stored.txt
+COPY --from=valkey /usr/local/bin/valkey-server /usr/local/bin/
+COPY --from=rust /usr/local/rustup /usr/local/rustup
+COPY --from=rust /usr/local/cargo /usr/local/cargo
+ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo PATH=/usr/local/cargo/bin:/usr/local/bin:/usr/bin:/bin
+RUN rustup component add clippy rustfmt

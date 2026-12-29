@@ -1,0 +1,42 @@
+{
+  "id": "groq/transcriptions/pair/codec-type+diarize",
+  "python": "2a92e11563d11b9b06efae61feec25b6f2d7952135634e6a6e00c29a9b7154d8",
+  "now": 1797336000,
+  "env": {
+    "FORGEBENCH_GATEWAY_MODELS": "{\"public-alias\": \"groq/whisper-large-v3\"}",
+    "FORGEBENCH_GATEWAY_TOKEN": "golden-gateway-token",
+    "GROQ_API_KEY": "golden-key-groq"
+  },
+  "accounting": "hooks",
+  "policy": null,
+  "clients": [],
+  "request": {
+    "method": "POST",
+    "path": "/v1/audio/transcriptions",
+    "headers": [
+      ["content-type", "multipart/form-data; boundary=golden-boundary"],
+      ["authorization", "Bearer golden-gateway-token"]
+    ],
+    "body": {
+      "base64": "LS1nb2xkZW4tYm91bmRhcnkNCmNvbnRlbnQtZGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0ibW9kZWwiDQoNCnB1YmxpYy1hbGlhcw0KLS1nb2xkZW4tYm91bmRhcnkNCmNvbnRlbnQtZGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0iZmlsZSI7IGZpbGVuYW1lPSJhLndlYm0iDQpjb250ZW50LXR5cGU6IGF1ZGlvL3dlYm07Y29kZWNzPW9wdXMNCg0KUklGRkQDAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YSADAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgA0KLS1nb2xkZW4tYm91bmRhcnkNCmNvbnRlbnQtZGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0iZGlhcml6ZSINCg0KdHJ1ZQ0KLS1nb2xkZW4tYm91bmRhcnkNCmNvbnRlbnQtZGlzcG9zaXRpb246IGZvcm0tZGF0YTsgbmFtZT0idGltZXN0YW1wX2dyYW51bGFyaXRpZXMiDQoNCnNlZ21lbnQNCi0tZ29sZGVuLWJvdW5kYXJ5LS0NCg=="
+    }
+  },
+  "provider": [],
+  "response": {
+    "status": 400,
+    "headers": [["content-type", "application/json"], ["x-request-id", "<gen:0:hex32>"]],
+    "body": "{\"error\":{\"message\":\"Unsupported transcription request fields\"}}"
+  },
+  "call": {
+    "op": "transcriptions",
+    "alias": "public-alias",
+    "family": "groq",
+    "upstream_model": "whisper-large-v3",
+    "stream": false,
+    "units": ["audio_seconds", "0.1"],
+    "python": {"n_documents": null}
+  },
+  "held": null,
+  "outcome": {"state": "failed", "status": 400, "proof": "unknown", "python": {"state": "failed", "status": 400}},
+  "charged": null
+}

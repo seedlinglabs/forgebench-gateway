@@ -1,0 +1,88 @@
+{
+  "id": "openrouter/chat/strict/max-completion-tokens",
+  "python": "805187aa7dafac302362ef65960c954f3c55213b826a2030094858ba81921eaf",
+  "now": 1797336000,
+  "env": {
+    "FORGEBENCH_GATEWAY_MODELS": "{\"public-alias\": \"openrouter/anthropic/claude-sonnet-4.5\"}",
+    "FORGEBENCH_GATEWAY_TOKEN": "golden-gateway-token",
+    "OPENROUTER_API_KEY": "golden-key-openrouter"
+  },
+  "accounting": "policy",
+  "policy": {
+    "version": 1,
+    "key_db": "${STATE}/keys.db",
+    "budget_db": "${STATE}/spend.db",
+    "client_budgets": {"client-a": {"daily": 1000000000000000}},
+    "model_prices": {
+      "openrouter": {
+        "anthropic/claude-sonnet-4.5": {"text": {"input_per_token": 3, "output_per_token": 15}, "embeddings_input_per_token": 2}
+      }
+    }
+  },
+  "clients": [{"key": "golden-client-key", "client": "client-a", "models": ["public-alias"], "operations": null}],
+  "request": {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "headers": [["content-type", "application/json"], ["authorization", "Bearer golden-client-key"]],
+    "body": "{\"model\":\"public-alias\",\"messages\":[{\"role\":\"user\",\"content\":\"Say hello.\"}],\"max_completion_tokens\":64}"
+  },
+  "provider": [
+    {
+      "expect": {
+        "method": "POST",
+        "url": "https://openrouter.ai/api/v1/chat/completions",
+        "headers": [
+          ["accept-encoding", "gzip, deflate"],
+          ["user-agent", "python-httpx/0.28.1"],
+          ["content-type", "application/json"],
+          ["accept", "*/*"],
+          ["authorization", "Bearer golden-key-openrouter"]
+        ],
+        "body": "{\"model\":\"anthropic/claude-sonnet-4.5\",\"messages\":[{\"role\":\"user\",\"content\":\"Say hello.\"}],\"max_completion_tokens\":64,\"stream\":false,\"usage\":{\"include\":true}}"
+      },
+      "reply": {
+        "status": 200,
+        "headers": [["content-type", "application/json"]],
+        "chunks": [
+          "{\"id\":\"chatcmpl-up1\",\"object\":\"chat.completion\",\"created\":1700000000,\"model\":\"anthropic/claude-sonnet-4.5\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"Hello wörld 🌍\\n\\\"quoted\\\" \\\\ done\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":7,\"total_tokens\":18,\"prompt_tokens_details\":{\"cached_tokens\":2},\"completion_tokens_details\":{\"reasoning_tokens\":3}}}"
+        ],
+        "end": "clean"
+      }
+    }
+  ],
+  "response": {
+    "status": 200,
+    "headers": [["content-type", "application/json"], ["x-request-id", "<gen:0:hex32>"]],
+    "body": "{\"id\":\"chatcmpl-up1\",\"object\":\"chat.completion\",\"created\":1700000000,\"model\":\"public-alias\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"Hello wörld 🌍\\n\\\"quoted\\\" \\\\ done\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":7,\"total_tokens\":18,\"prompt_tokens_details\":{\"cached_tokens\":2},\"completion_tokens_details\":{\"reasoning_tokens\":3}}}"
+  },
+  "call": {
+    "op": "chat",
+    "alias": "public-alias",
+    "family": "openrouter",
+    "upstream_model": "anthropic/claude-sonnet-4.5",
+    "stream": false,
+    "prompt_tokens": 3,
+    "completion_tokens": 16,
+    "bound": {"text": 46, "unbounded": false, "cache_writes": false, "has_media": false},
+    "requested_output": 64,
+    "python": {"max_output_tokens": 64, "prompt_bound": {"text": 46}}
+  },
+  "held": 5109,
+  "outcome": {
+    "state": "complete",
+    "status": 200,
+    "proof": {"final": {"prompt": 11, "completion": 7}},
+    "python": {
+      "state": "complete",
+      "usage": {
+        "prompt_tokens": 11,
+        "completion_tokens": 7,
+        "total_tokens": 18,
+        "prompt_tokens_details": {"cached_tokens": 2},
+        "completion_tokens_details": {"reasoning_tokens": 3}
+      },
+      "status": 200
+    }
+  },
+  "charged": 138
+}

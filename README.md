@@ -1,156 +1,71 @@
-<h1 align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/wordmark-dark.png">
-    <img src="docs/brand/wordmark.png" alt="ForgeBench" width="176" align="absmiddle">
-  </picture> Gateway
-</h1>
+# ForgeBench Gateway
 
-<p align="center"><strong>Keep your SDK. Choose the model and set the budget on your own server.</strong></p>
+A self-hosted gateway for AI providers, in one binary. Your applications use the OpenAI, Anthropic or Gemini SDK
+they already have, with the gateway's address and a gateway key. The gateway checks what the key may do, holds
+money for the call, sends it to the provider with the provider's own key, and charges what the reply proves.
 
-<p align="center">
-  <a href="#try-it-offline">Quickstart</a> ·
-  <a href="docs/providers.md">Providers</a> ·
-  <a href="docs/clients.md">SDKs</a> ·
-  <a href="docs/budgets.md">Budgets</a> ·
-  <a href="docs/benchmarks.md">Benchmarks</a> ·
-  <a href="CONTRIBUTING.md">Contributing</a>
-</p>
+- **Aliases.** Clients ask for `chat`. You decide which provider and model that is, and can balance it over several keys.
+- **Access per client and team.** Models, operations, tools, requests and tokens per minute, open requests.
+- **Budgets per day and month.** The most that a call can cost is held before it is sent. If nobody can tell what it cost, the money stays held until you look.
+- **Storage you choose.** Nothing, SQLite on one host, or Valkey for several.
 
-ForgeBench Gateway is a self-hosted AI gateway. Point an OpenAI or Anthropic
-client at one URL and give it a gateway key. Your app requests an alias like
-`chat`. The gateway checks access, resolves the model and sends the request
-with the provider key it keeps on the server.
+It serves Chat Completions, Responses, Messages, Gemini, embeddings, rerank, moderation, OCR, images, speech and
+transcription for 28 providers, and for servers of your own that speak the OpenAI or Anthropic format.
 
-- **Route Chat through one alias.** Choose OpenAI, Anthropic, Gemini,
-  Amazon Bedrock, Azure, Mistral, DeepSeek or another supported provider.
-  Check the [provider matrix](docs/providers.md) for supported Chat options,
-  Responses, Messages, embeddings, reranking, images and audio.
-- **Give each client its own limits.** Restrict models and operations, set
-  request rates and reserve spend against [client and team budgets](docs/budgets.md).
-- **Limit tools by model alias.** Choose the function names each alias accepts.
-- **Choose how to deploy.** Run the HTTP service or [embed the ASGI app](docs/guide.md#call-from-python).
-  On one host, store keys and spend in SQLite. Across hosts, share spend
-  through Valkey. [Your grant publisher](docs/guide.md#accept-grants-from-a-trusted-publisher)
-  can update key permissions while the gateway runs. Set budgets in the
-  policy file.
+## Try it without a provider
 
-## Benchmarks
-
-**Short Chat at 5,000 requests/s.** With one SQLite client key and daily
-and monthly Valkey limits for both client and team, full responses took
-**3.44–4.04 ms p90**. Across three 90-second runs all 1,350,000 calls
-succeeded and balances reconciled. With a shared token and no budget
-checks on the same input, p90 was **0.57–0.62 ms**.
-
-RC3 ran four workers on four gateway vCPUs in an ARM64 Linux VM on an
-Apple M4 Pro. The [benchmark configuration](docs/benchmarks.md#test-environment)
-uses aiohttp, msgspec, uvloop and httptools. The default command starts one
-worker. The local mock added no delay. Valkey persistence was off.
-A separate ten-minute run at 5,000 requests/s used the original short
-prompt and one shared bearer token. It skipped client key lookups and
-budget checks and measured **0.583 ms p90**.
-[See payloads, p99 and commands](docs/benchmarks.md).
-
-**Valkey persistence at 5,000 requests/s.** On the same short Chat workload,
-the median p90 across three runs per setting was **3.16 ms** with persistence
-off, **3.58 ms** with the append-only file synced every second and **9.41 ms**
-with it synced on every write. [See disk setup and restart checks](docs/benchmarks.md#valkey-persistence).
-
-**Streaming a 338 kB conversation at 49–50 requests/s.** We tested
-standalone RC2 on AWS with 300 clients on one team. The gateway checked
-daily and monthly limits for each client and the team. We timed the first
-nonempty response body at the gateway. After subtracting the 400 ms mock
-delay, p90 was
-**10.99 ms for Messages and 9.88 ms for Chat** with the mock in the same
-availability zone. Across zones in the same region, p90 was **14.96–14.97 ms
-for Messages and 13.41 ms for Chat**. The ForgeBench control plane was
-outside the request path. [See the distributed setup](docs/benchmarks.md#streaming-with-shared-budgets).
-
-## Try it offline
-
-From the repository root with Python 3.12 or 3.13 installed, run
+You need Rust 1.93, a C compiler and CMake.
 
 ```sh
-python -m venv .venv
-. .venv/bin/activate
-python -m pip install .
-python -m forgebench_gateway.standalone_demo
+cargo run -- demo
 ```
 
-Installation downloads dependencies. The demo runs in memory with no API
-key, network calls or open ports. It rejects an unauthenticated request,
-then returns the same reply in one piece and as a stream.
+This sends one Chat request without a key, one with it, and one stream to a fake provider inside the process. It
+needs no account and no network.
 
-```text
-Without a token 401
-Buffered reply Echo from gpt-4o-mini: Say hello.
-Streamed reply Echo from gpt-4o-mini: Say hello.
-```
+## Run it
 
-## Serve a model
-
-Set `OPENAI_API_KEY` in the server environment. The example maps `chat` to
-one upstream model and creates a separate shared token for development.
-A shared token has no per-client limits. Changing the base URL does not
-import keys, limits or prior spend. If you need those controls, configure
-[a client policy](docs/budgets.md) and reconcile balances before switching
-traffic.
+Take a binary from the [releases](https://github.com/seedlinglabs/forgebench-gateway/releases) (Linux, arm64 or
+x86-64), or build it with `cargo build --release`. [Install](docs/install.md) has the details, also for containers.
 
 ```sh
 export FORGEBENCH_GATEWAY_MODELS='{"chat":"openai/gpt-4o-mini"}'
-export FORGEBENCH_GATEWAY_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
-forgebench-gateway --check
-forgebench-gateway
+export FORGEBENCH_GATEWAY_TOKEN="$(openssl rand -hex 32)"
+export OPENAI_API_KEY=...
+forgebench-gateway check
+forgebench-gateway serve
 ```
-
-The check validates configuration offline. The server listens on
-`127.0.0.1:8000`. In a second terminal, check readiness.
 
 ```sh
-curl -fsS http://127.0.0.1:8000/health/readiness
+curl http://127.0.0.1:8000/v1/chat/completions -H "Authorization: Bearer $FORGEBENCH_GATEWAY_TOKEN" \
+  -H 'Content-Type: application/json' -d '{"model":"chat","messages":[{"role":"user","content":"Hello"}]}'
 ```
 
-## Connect an app
+With one shared token there are no limits per client. For client keys, teams and budgets, write a
+[policy file](docs/configuration.md#policy-file).
 
-Give your app the gateway token, the alias and the URL for its SDK.
+## How fast it is
 
-| SDK | Base URL | Example operation |
-| --- | --- | --- |
-| OpenAI | `http://127.0.0.1:8000/v1` | Chat Completions |
-| Anthropic | `http://127.0.0.1:8000` | Messages with a [Messages alias](docs/clients.md) |
+Measured on 29 December 2026 on one AWS machine (c8g.xlarge, 3 CPUs for the gateway), with a stand-in for the provider,
+one client key and one monthly budget for every gateway. Time to the first content, typical request:
 
-With the OpenAI Python SDK installed and `FORGEBENCH_GATEWAY_TOKEN` set in
-the client environment, this request calls the configured provider and can
-incur charges.
+| Request | No gateway | This gateway | Bifrost 2.9.2 |
+| --- | --- | --- | --- |
+| Chat, 4 kB | 0.9 ms | 1.3 ms | 1.7 ms |
+| Messages, 66 kB with 18 tools | 1.0 ms | 1.6 ms | 3.3 ms |
+| Messages, 1 MB | 3.4 ms | 4.5 ms | 15.0 ms |
+| Highest load, Messages with 66 kB | | 2,078/s or more | 511/s |
 
-```python
-import os
-from openai import OpenAI
+[Benchmarks](docs/benchmarks.md) has the setup, the settings and more results.
 
-client = OpenAI(
-    base_url="http://127.0.0.1:8000/v1",
-    api_key=os.environ["FORGEBENCH_GATEWAY_TOKEN"],
-)
-reply = client.chat.completions.create(
-    model="chat",
-    messages=[{"role": "user", "content": "Say hello."}],
-    max_tokens=64,
-)
-print(reply.choices[0].message.content)
-```
+## Read more
 
-To switch this alias to Gemini, set `GEMINI_API_KEY` on the server, change
-the mapping to `{"chat":"gemini/gemini-2.5-flash"}` and restart the gateway.
-The client still asks for `chat`. Check [model support](docs/providers.md)
-before using provider-specific options.
+- [Configuration](docs/configuration.md): every variable and policy field
+- [Install](docs/install.md), [operate](docs/operations.md), [limits](docs/limits.md) and [what is in the binary](docs/supply-chain.md)
+- [Coming from the Python gateway](docs/switch.md)
+- [Architecture](docs/architecture.md): the way of a request, the crates and the rules for money
+- [Contributing](CONTRIBUTING.md), [reporting a vulnerability](SECURITY.md) and the [changelog](CHANGELOG.md)
 
-## Guides
+## Licence
 
-- [Connect existing clients and manage access](docs/clients.md)
-- [Configure a compatible endpoint](docs/guide.md#connect-your-own-gateway)
-- [Share limits across replicas](docs/guide.md#managed-storage-and-shared-policy-state)
-- [Balance traffic across replicas](docs/guide.md#balance-traffic-between-equivalent-replicas)
-- [Refresh client grants from a trusted publisher](docs/guide.md#accept-grants-from-a-trusted-publisher)
-- [Handle SDK errors](docs/guide.md#handle-gateway-errors-from-an-sdk)
-
-[Contributor guide](CONTRIBUTING.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+[Apache License 2.0](LICENSE). Parts that come from other projects are named in the `NOTICE` files of their crates.

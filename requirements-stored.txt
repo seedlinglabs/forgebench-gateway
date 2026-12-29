@@ -1,2 +1,0 @@
-# Optional encrypted response handles in a managed standalone policy.
-cryptography==50.0.2

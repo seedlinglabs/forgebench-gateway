@@ -1,0 +1,35 @@
+{
+  "id": "azure/responses/header/unknown",
+  "python": "805187aa7dafac302362ef65960c954f3c55213b826a2030094858ba81921eaf",
+  "now": 1797336000,
+  "env": {
+    "FORGEBENCH_GATEWAY_MODELS": "{\"public-alias\": \"azure/gpt-prod\"}",
+    "FORGEBENCH_GATEWAY_TOKEN": "golden-gateway-token",
+    "AZURE_API_KEY": "golden-key-azure",
+    "AZURE_OPENAI_RESOURCE": "golden-resource",
+    "FORGEBENCH_GATEWAY_AZURE_RESPONSES_API_VERSION": "v1"
+  },
+  "accounting": "none",
+  "policy": null,
+  "clients": [],
+  "request": {
+    "method": "POST",
+    "path": "/v1/responses",
+    "headers": [
+      ["content-type", "application/json"],
+      ["x-golden-unknown", "1"],
+      ["authorization", "Bearer golden-gateway-token"]
+    ],
+    "body": "{\"model\":\"public-alias\",\"input\":\"Say hello.\",\"store\":false}"
+  },
+  "provider": [],
+  "response": {
+    "status": 400,
+    "headers": [["content-type", "application/json"], ["x-request-id", "<gen:0:hex32>"]],
+    "body": "{\"error\":{\"message\":\"This model has no price for this operation, so it is unavailable with a budget\"}}"
+  },
+  "call": null,
+  "held": null,
+  "outcome": null,
+  "charged": null
+}

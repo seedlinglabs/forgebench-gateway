@@ -1,0 +1,102 @@
+{
+  "id": "bedrock/chat/stream/no-usage-usage",
+  "python": "2a92e11563d11b9b06efae61feec25b6f2d7952135634e6a6e00c29a9b7154d8",
+  "now": 1797336000,
+  "env": {
+    "FORGEBENCH_GATEWAY_MODELS": "{\"public-alias\": \"bedrock/us.anthropic.claude-sonnet-4-5-20250929-v1:0\"}",
+    "FORGEBENCH_GATEWAY_TOKEN": "golden-gateway-token",
+    "BEDROCK_API_KEY": "golden-key-bedrock",
+    "BEDROCK_REGION": "us-east-1"
+  },
+  "accounting": "policy",
+  "policy": {
+    "version": 1,
+    "key_db": "${STATE}/keys.db",
+    "budget_db": "${STATE}/spend.db",
+    "client_budgets": {"client-a": {"daily": 1000000000000000}},
+    "model_prices": {
+      "bedrock": {
+        "us.anthropic.claude-sonnet-4-5-20250929-v1:0": {"text": {"input_per_token": 3, "output_per_token": 15}, "embeddings_input_per_token": 2}
+      }
+    }
+  },
+  "clients": [{"key": "golden-client-key", "client": "client-a", "models": ["public-alias"], "operations": null}],
+  "request": {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "headers": [["content-type", "application/json"], ["authorization", "Bearer golden-client-key"]],
+    "body": "{\"model\":\"public-alias\",\"messages\":[{\"role\":\"user\",\"content\":\"Say hello.\"}],\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+  },
+  "provider": [
+    {
+      "expect": {
+        "method": "POST",
+        "url": "https://bedrock-runtime.us-east-1.amazonaws.com/model/us.anthropic.claude-sonnet-4-5-20250929-v1%3A0/converse-stream",
+        "headers": [
+          ["accept-encoding", "gzip, deflate"],
+          ["user-agent", "python-httpx/0.28.1"],
+          ["authorization", "Bearer golden-key-bedrock"],
+          ["content-type", "application/json"],
+          ["accept", "application/vnd.amazon.eventstream"]
+        ],
+        "body": "{\"messages\": [{\"role\": \"user\", \"content\": [{\"text\": \"Say hello.\"}]}], \"inferenceConfig\": {}}"
+      },
+      "reply": {
+        "status": 200,
+        "headers": [["content-type", "application/vnd.amazon.eventstream"]],
+        "chunks": [
+          {
+            "base64": "AAAAdgAAAFKW1freCzpldmVudC10eXBlBwAMbWVzc2FnZVN0YXJ0DTpjb250ZW50LXR5cGUHABBhcHBsaWNhdGlvbi9qc29uDTptZXNzYWdlLXR5cGUHAAVldmVudHsicm9sZSI6ImFzc2lzdGFudCJ9b6jFmQ=="
+          },
+          {
+            "base64": "AAAAlwAAAFfzC+A+CzpldmVudC10eXBlBwARY29udGVudEJsb2NrRGVsdGENOmNvbnRlbnQtdHlwZQcAEGFwcGxpY2F0aW9uL2pzb24NOm1lc3NhZ2UtdHlwZQcABWV2ZW50eyJjb250ZW50QmxvY2tJbmRleCI6MCwiZGVsdGEiOnsidGV4dCI6IkhlbGxvIn19Z2I4MQ=="
+          },
+          {
+            "base64": "AAAAmQAAAFdMO15fCzpldmVudC10eXBlBwARY29udGVudEJsb2NrRGVsdGENOmNvbnRlbnQtdHlwZQcAEGFwcGxpY2F0aW9uL2pzb24NOm1lc3NhZ2UtdHlwZQcABWV2ZW50eyJjb250ZW50QmxvY2tJbmRleCI6MCwiZGVsdGEiOnsidGV4dCI6IiB3w7ZybGQifX2lLVoK"
+          },
+          {
+            "base64": "AAAAqwAAAFeX2rW5CzpldmVudC10eXBlBwARY29udGVudEJsb2NrRGVsdGENOmNvbnRlbnQtdHlwZQcAEGFwcGxpY2F0aW9uL2pzb24NOm1lc3NhZ2UtdHlwZQcABWV2ZW50eyJjb250ZW50QmxvY2tJbmRleCI6MCwiZGVsdGEiOnsidGV4dCI6IiDwn4yNXG5cInF1b3RlZFwiIFxcIGRvbmUifX3PzQDf"
+          },
+          {
+            "base64": "AAAAfQAAAFbmaA/WCzpldmVudC10eXBlBwAQY29udGVudEJsb2NrU3RvcA06Y29udGVudC10eXBlBwAQYXBwbGljYXRpb24vanNvbg06bWVzc2FnZS10eXBlBwAFZXZlbnR7ImNvbnRlbnRCbG9ja0luZGV4IjowfbMuTTQ="
+          },
+          {
+            "base64": "AAAAegAAAFHKLEZlCzpldmVudC10eXBlBwALbWVzc2FnZVN0b3ANOmNvbnRlbnQtdHlwZQcAEGFwcGxpY2F0aW9uL2pzb24NOm1lc3NhZ2UtdHlwZQcABWV2ZW50eyJzdG9wUmVhc29uIjoiZW5kX3R1cm4ifV+/Cfw="
+          }
+        ],
+        "end": "clean"
+      }
+    }
+  ],
+  "response": {
+    "status": 200,
+    "headers": [["content-type", "text/event-stream; charset=utf-8"], ["x-request-id", "<gen:0:hex32>"]],
+    "writes": [
+      "data: {\"id\": \"chatcmpl-<gen:1:hex32>\", \"object\": \"chat.completion.chunk\", \"model\": \"public-alias\", \"created\": 1797336000, \"choices\": [{\"index\": 0, \"delta\": {\"role\": \"assistant\"}, \"finish_reason\": null}]}\n\n",
+      "data: {\"id\": \"chatcmpl-<gen:1:hex32>\", \"object\": \"chat.completion.chunk\", \"model\": \"public-alias\", \"created\": 1797336000, \"choices\": [{\"index\": 0, \"delta\": {\"content\": \"Hello\"}, \"finish_reason\": null}]}\n\n",
+      "data: {\"id\": \"chatcmpl-<gen:1:hex32>\", \"object\": \"chat.completion.chunk\", \"model\": \"public-alias\", \"created\": 1797336000, \"choices\": [{\"index\": 0, \"delta\": {\"content\": \" w\\u00f6rld\"}, \"finish_reason\": null}]}\n\n",
+      "data: {\"id\": \"chatcmpl-<gen:1:hex32>\", \"object\": \"chat.completion.chunk\", \"model\": \"public-alias\", \"created\": 1797336000, \"choices\": [{\"index\": 0, \"delta\": {\"content\": \" \\ud83c\\udf0d\\n\\\"quoted\\\" \\\\ done\"}, \"finish_reason\": null}]}\n\n"
+    ],
+    "end": "cut"
+  },
+  "call": {
+    "op": "chat",
+    "alias": "public-alias",
+    "family": "bedrock",
+    "upstream_model": "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+    "stream": true,
+    "prompt_tokens": 3,
+    "completion_tokens": 16,
+    "bound": {"text": 46, "unbounded": false, "cache_writes": false, "has_media": false},
+    "requested_output": null,
+    "python": {"max_output_tokens": null, "prompt_bound": {"text": 46}}
+  },
+  "held": 249,
+  "outcome": {
+    "state": "interrupted",
+    "status": 200,
+    "proof": "unknown",
+    "python": {"state": "interrupted", "status": 200}
+  },
+  "charged": null
+}

@@ -1,0 +1,32 @@
+[package]
+name = "gw-grant-feed"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Client grants that a trusted control plane keeps current over a private listener"
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bytes.workspace = true
+gw-types.workspace = true
+httparse.workspace = true
+rand.workspace = true
+rustix = { workspace = true, features = ["process", "std"] }
+rustls = { workspace = true, features = ["std"] }
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+sha2.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+tokio-rustls.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+gw-http-server.workspace = true
+gw-store-sqlite.workspace = true
+mimalloc.workspace = true
+rusqlite = { workspace = true, features = ["bundled"] }
+rcgen = { workspace = true, features = ["aws_lc_rs", "pem"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,27 @@
+[package]
+name = "gw-http-client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Provider HTTP client of the ForgeBench gateway"
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+gw-types.workspace = true
+base64.workspace = true
+bytes.workspace = true
+flate2.workspace = true
+httparse.workspace = true
+rustls = { workspace = true, features = ["aws_lc_rs", "std", "tls12"] }
+rustls-native-certs.workspace = true
+socket2 = { workspace = true, features = ["all"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+tokio-rustls = { workspace = true, features = ["aws_lc_rs", "tls12"] }
+
+[dev-dependencies]
+rcgen = { workspace = true, features = ["aws_lc_rs", "pem"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }
+
+[lints]
+workspace = true

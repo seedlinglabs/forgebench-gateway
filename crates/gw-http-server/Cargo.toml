@@ -1,0 +1,27 @@
+[package]
+name = "gw-http-server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "HTTP/1.1 server: strict framing, TLS, limits, graceful stop and the bridge to the Python gateway"
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bytes.workspace = true
+gw-types.workspace = true
+httparse.workspace = true
+memchr.workspace = true
+rand.workspace = true
+rustix = { workspace = true, default-features = true, features = ["process"] }
+rustls = { workspace = true, features = ["aws_lc_rs", "logging", "std", "tls12"] }
+socket2 = { workspace = true, features = ["all"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "net", "time", "sync", "signal", "io-util", "macros"] }
+tokio-rustls.workspace = true
+
+[dev-dependencies]
+rcgen = { workspace = true, features = ["aws_lc_rs", "pem"] }
+mimalloc.workspace = true
+
+[lints]
+workspace = true

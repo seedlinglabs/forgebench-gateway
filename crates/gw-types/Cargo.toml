@@ -1,0 +1,21 @@
+[package]
+name = "gw-types"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Shared types and traits of the ForgeBench gateway"
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+gw-json.workspace = true
+bytes.workspace = true
+simdutf8.workspace = true
+tokio = { workspace = true, features = ["rt", "time"] }
+
+[dev-dependencies]
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "test-util"] }
+
+[lints]
+workspace = true

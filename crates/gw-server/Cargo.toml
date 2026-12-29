@@ -1,0 +1,64 @@
+[package]
+name = "gw-server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "The native ForgeBench gateway: routes, authentication, request checks and dispatch"
+license.workspace = true
+publish.workspace = true
+
+[features]
+# `forgebench-gateway lab CONFIG.json`: every provider is one plain HTTP address. For tests/conform
+# and benchmarks with synthetic keys only. Never in a release.
+lab = ["dep:rusqlite", "dep:serde", "dep:serde_json"]
+
+[dependencies]
+bytes.workspace = true
+gw-attempts.workspace = true
+gw-batches.workspace = true
+gw-bridges.workspace = true
+gw-cli.workspace = true
+gw-discovery.workspace = true
+gw-grant-feed.workspace = true
+gw-http-client.workspace = true
+gw-http-server.workspace = true
+gw-policy-config.workspace = true
+gw-policy-rules.workspace = true
+gw-prov-claude-chat.workspace = true
+gw-prov-cloud.workspace = true
+gw-prov-gemini.workspace = true
+gw-prov-media.workspace = true
+gw-prov-messages.workspace = true
+gw-prov-openai.workspace = true
+gw-prov-responses.workspace = true
+gw-prov-units.workspace = true
+gw-size.workspace = true
+gw-store-local.workspace = true
+gw-store-sqlite.workspace = true
+gw-store-valkey-limits.workspace = true
+gw-store-valkey-money.workspace = true
+gw-stored-responses.workspace = true
+gw-types.workspace = true
+memchr.workspace = true
+mimalloc.workspace = true
+rusqlite = { workspace = true, features = ["bundled"], optional = true }
+serde = { workspace = true, features = ["derive"], optional = true }
+serde_json = { workspace = true, optional = true }
+sha2.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+
+[dev-dependencies]
+gw-golden.workspace = true
+rcgen = { workspace = true, features = ["aws_lc_rs", "pem"] }
+rusqlite = { workspace = true, features = ["bundled"] }
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+socket2 = { workspace = true, features = ["all"] }
+tokio = { workspace = true, features = ["io-util", "test-util"] }
+tokio-rustls = { workspace = true, features = ["aws_lc_rs", "tls12"] }
+
+[[bin]]
+name = "forgebench-gateway"
+path = "src/main.rs"
+
+[lints]
+workspace = true

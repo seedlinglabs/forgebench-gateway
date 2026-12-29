@@ -1,0 +1,14 @@
+[build-system]
+requires = ["maturin>=1.9,<2"]
+build-backend = "maturin"
+
+[project]
+name = "forgebench-gateway-native"
+description = "Provider senders of the native ForgeBench gateway"
+requires-python = ">=3.11"
+classifiers = ["Private :: Do Not Upload"]
+dynamic = ["version"]
+
+[tool.maturin]
+features = ["extension-module"]
+profile = "extension"

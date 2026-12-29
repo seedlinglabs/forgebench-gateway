@@ -1,0 +1,23 @@
+[package]
+name = "gw-prov-responses"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "The OpenAI Responses API for six provider families: requests, replies, streams, compaction and counting"
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bytes.workspace = true
+gw-size.workspace = true
+gw-types.workspace = true
+gw-wire.workspace = true
+memchr.workspace = true
+
+[dev-dependencies]
+base64.workspace = true
+gw-golden.workspace = true
+gw-http-client.workspace = true
+
+[lints]
+workspace = true

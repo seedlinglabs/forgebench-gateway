@@ -1,0 +1,75 @@
+{
+  "id": "cohere/embeddings/reply/reply-duplicate-key",
+  "python": "2a92e11563d11b9b06efae61feec25b6f2d7952135634e6a6e00c29a9b7154d8",
+  "now": 1797336000,
+  "env": {
+    "FORGEBENCH_GATEWAY_MODELS": "{\"public-alias\": \"cohere/embed-v4.0\"}",
+    "FORGEBENCH_GATEWAY_TOKEN": "golden-gateway-token",
+    "COHERE_API_KEY": "golden-key-cohere"
+  },
+  "accounting": "policy",
+  "policy": {
+    "version": 1,
+    "key_db": "${STATE}/keys.db",
+    "budget_db": "${STATE}/spend.db",
+    "client_budgets": {"client-a": {"daily": 1000000000000000}},
+    "model_prices": {
+      "cohere": {
+        "embed-v4.0": {"text": {"input_per_token": 3, "output_per_token": 15}, "embeddings_input_per_token": 2}
+      }
+    }
+  },
+  "clients": [{"key": "golden-client-key", "client": "client-a", "models": ["public-alias"], "operations": null}],
+  "request": {
+    "method": "POST",
+    "path": "/v1/embeddings",
+    "headers": [["content-type", "application/json"], ["authorization", "Bearer golden-client-key"]],
+    "body": "{\"model\":\"public-alias\",\"input\":\"hello world\"}"
+  },
+  "provider": [
+    {
+      "expect": {
+        "method": "POST",
+        "url": "https://api.cohere.ai/v2/embed",
+        "headers": [
+          ["accept", "*/*"],
+          ["accept-encoding", "gzip, deflate"],
+          ["user-agent", "python-httpx/0.28.1"],
+          ["authorization", "Bearer golden-key-cohere"],
+          ["content-type", "application/json"]
+        ],
+        "body": "{\"model\": \"embed-v4.0\", \"texts\": [\"hello world\"], \"input_type\": \"search_document\"}"
+      },
+      "reply": {
+        "status": 200,
+        "headers": [["content-type", "application/json"]],
+        "chunks": [
+          "{\"usage\":1,\"id\":\"emb-up1\",\"embeddings\":{\"float\":[[0.25,-0.5,1]]},\"texts\":[\"hello world\"],\"meta\":{\"api_version\":{\"version\":\"2\"},\"billed_units\":{\"input_tokens\":3}}}"
+        ],
+        "end": "clean"
+      }
+    }
+  ],
+  "response": {
+    "status": 200,
+    "headers": [["content-type", "application/json"], ["x-request-id", "<gen:0:hex32>"]],
+    "body": "{\"object\":\"list\",\"model\":\"public-alias\",\"data\":[{\"object\":\"embedding\",\"index\":0,\"embedding\":[0.25,-0.5,1]}],\"usage\":{\"prompt_tokens\":3,\"total_tokens\":3}}"
+  },
+  "call": {
+    "op": "embeddings",
+    "alias": "public-alias",
+    "family": "cohere",
+    "upstream_model": "embed-v4.0",
+    "stream": false,
+    "units": ["tokens", "3"],
+    "python": {"n_documents": null}
+  },
+  "held": 6,
+  "outcome": {
+    "state": "complete",
+    "status": 200,
+    "proof": {"final": {"prompt": 3, "completion": 0}},
+    "python": {"state": "complete", "status": 200, "actual_quantity": "3", "prompt_tokens": 3, "total_tokens": 3}
+  },
+  "charged": 6
+}

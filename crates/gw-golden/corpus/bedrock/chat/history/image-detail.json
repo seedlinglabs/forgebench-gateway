@@ -1,0 +1,44 @@
+{
+  "id": "bedrock/chat/history/image-detail",
+  "python": "2a92e11563d11b9b06efae61feec25b6f2d7952135634e6a6e00c29a9b7154d8",
+  "now": 1797336000,
+  "env": {
+    "FORGEBENCH_GATEWAY_MODELS": "{\"public-alias\": \"bedrock/us.anthropic.claude-sonnet-4-5-20250929-v1:0\"}",
+    "FORGEBENCH_GATEWAY_TOKEN": "golden-gateway-token",
+    "BEDROCK_API_KEY": "golden-key-bedrock",
+    "BEDROCK_REGION": "us-east-1"
+  },
+  "accounting": "hooks",
+  "policy": null,
+  "clients": [],
+  "request": {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "headers": [["content-type", "application/json"], ["authorization", "Bearer golden-gateway-token"]],
+    "body": "{\"model\":\"public-alias\",\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"What is this?\"},{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==\",\"detail\":\"low\"}}]}]}"
+  },
+  "provider": [],
+  "response": {
+    "status": 400,
+    "headers": [["content-type", "application/json"], ["x-request-id", "<gen:0:hex32>"]],
+    "body": "{\"error\":{\"message\":\"Invalid or unsupported Bedrock Converse request\"}}"
+  },
+  "call": {
+    "op": "chat",
+    "alias": "public-alias",
+    "family": "bedrock",
+    "upstream_model": "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+    "stream": false,
+    "prompt_tokens": 1503,
+    "completion_tokens": 751,
+    "bound": {"text": 49, "unbounded": false, "cache_writes": false, "has_media": true},
+    "requested_output": null,
+    "python": {
+      "max_output_tokens": null,
+      "prompt_bound": {"text": 49, "images": 1, "low_detail_images": 1, "image_dims": [[1, 1]]}
+    }
+  },
+  "held": null,
+  "outcome": {"state": "failed", "status": 400, "proof": "unknown", "python": {"state": "failed", "status": 400}},
+  "charged": null
+}

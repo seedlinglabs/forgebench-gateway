@@ -1,0 +1,21 @@
+[package]
+name = "gw-wire"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Stream framing, usage observers, sizing views, uploads and the reply contract"
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bytes.workspace = true
+crc32fast.workspace = true
+gw-types.workspace = true
+memchr.workspace = true
+unicode-ident.workspace = true
+
+[dev-dependencies]
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+
+[lints]
+workspace = true

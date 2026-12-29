@@ -1,2 +1,0 @@
-# Optional AWS EventStream decoder for standalone Bedrock Converse streaming.
-botocore==1.44.23
