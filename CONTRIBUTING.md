@@ -25,6 +25,10 @@ python -m unittest discover -s tests/sdk -v
 These checks also run offline. The client libraries are optional and are
 excluded from the gateway's runtime dependencies.
 
+To drive Claude Code, Codex, the OpenAI SDKs and LangChain through a live
+HTTP gateway and write a pass or fail report, follow
+[the client suite](tests/clients/README.md).
+
 ## Keep the runtime portable
 
 Some hosts embed the runtime under another package name on Python 3.11.
