@@ -28,6 +28,7 @@ fn number(name: &str, default: u64) -> u64 {
 }
 
 #[test]
+#[ignore = "needs the Python gateway"]
 fn tables_match_python() {
     let root = env!("CARGO_MANIFEST_DIR");
     let ours = std::fs::read(format!("{root}/data/tables.json")).unwrap();
@@ -68,6 +69,7 @@ fn from_a_store(message: &str) -> bool {
 }
 
 #[test]
+#[ignore = "needs the Python gateway"]
 fn configurations_match_python() {
     let (count, seed) = (number("GW_CASES", 5000), number("GW_SEED", 1));
     // Two processes, because Python needs most of the time.

@@ -1,7 +1,7 @@
 //! Compares every step with the Python gateway: upload, refusal, size, provider request, reply.
 //!
-//! `oracle.py` writes the cases when PYTHONPATH points at the Python source. MEDIA_CASES and
-//! MEDIA_SEED choose how many and which. Without Python there is nothing to compare.
+//! `oracle.py` writes the cases, with the gateway on PYTHONPATH. MEDIA_CASES and MEDIA_SEED choose
+//! how many and which.
 #![allow(clippy::unwrap_used)]
 
 use base64::Engine;
@@ -311,11 +311,8 @@ fn replace(text: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
 }
 
 #[test]
+#[ignore = "needs the Python gateway"]
 fn like_python() {
-    if std::env::var_os("PYTHONPATH").is_none() {
-        println!("PYTHONPATH is not set: nothing compared");
-        return;
-    }
     let env = |name: &str, default: &str| {
         std::env::var(name).ok().filter(|v| !v.is_empty()).unwrap_or_else(|| default.to_owned())
     };

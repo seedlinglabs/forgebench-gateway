@@ -120,7 +120,8 @@ fn a_missing_or_foreign_price_is_never_free() {
     let mut book = PriceBook::default();
     let flat = TextPrice::Flat(TextRates::flat(3, 5));
     book.text.insert(("openai".into(), "m".into()), flat);
-    book.embeddings.insert(("openai".into(), "e".into()), EmbeddingPrice { per_token: 2, strict: false });
+    book.embeddings
+        .insert(("openai".into(), "e".into()), EmbeddingPrice { per_token: 2, strict: false });
     book.speech.insert(("openai".into(), "s".into()), SpeechPrice(2));
     use Operation::*;
     let all = [

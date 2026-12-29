@@ -1,7 +1,7 @@
 //! The commands against the Python gateway, and the few things Python doesn't have.
 //!
 //! Needs Python with the gateway on PYTHONPATH, and `valkey-server`. GW_CASES
-//! sets the cases per section and GW_SEED the sample. GW_SKIP_DIFFERENTIAL=1 skips those tests.
+//! sets the cases per section and GW_SEED the sample.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 
 use std::process::{Command, Output};
@@ -9,18 +9,14 @@ use std::process::{Command, Output};
 const BINARY: &str = env!("CARGO_BIN_EXE_forgebench-gateway");
 const MODELS: &str = r#"{"b":"openai/gpt-4o-mini","a":"openai/gpt-4o"}"#;
 
-fn skipped() -> bool {
-    std::env::var("GW_SKIP_DIFFERENTIAL").is_ok_and(|value| value == "1")
-}
+const DEMO: &str = "Without a token 401\nBuffered reply Echo from gpt-4o-mini: Say hello.\n\
+    Streamed reply Echo from gpt-4o-mini: Say hello.\n";
 
 fn text(bytes: &[u8]) -> String {
     String::from_utf8(bytes.to_vec()).unwrap()
 }
 
 fn differential(section: &str) {
-    if skipped() {
-        return;
-    }
     let setting = |name, default: &str| std::env::var(name).unwrap_or(default.to_owned());
     let output = Command::new("python3")
         .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/differential.py"))
@@ -32,21 +28,25 @@ fn differential(section: &str) {
 }
 
 #[test]
+#[ignore = "needs the Python gateway"]
 fn keys_match_python() {
     differential("keys");
 }
 
 #[test]
+#[ignore = "needs the Python gateway"]
 fn sqlite_ledgers_match_python() {
     differential("ledger");
 }
 
 #[test]
+#[ignore = "needs the Python gateway and valkey-server"]
 fn valkey_ledgers_match_python() {
     differential("valkey");
 }
 
 #[test]
+#[ignore = "needs the Python gateway"]
 fn checks_match_python() {
     differential("check");
 }
@@ -64,27 +64,24 @@ fn run(args: &[&str], env: &[(&str, &str)]) -> Output {
 }
 
 #[test]
-fn demo_prints_what_python_prints() {
+fn demo_needs_nothing_from_outside() {
     // The caller's own settings must not matter.
     let ours = run(&["demo"], &[("FORGEBENCH_GATEWAY_MODELS", "{"), ("OPENAI_API_KEY", "sk-real")]);
     assert_eq!(ours.status.code(), Some(0), "{}", text(&ours.stderr));
-    assert_eq!(
-        text(&ours.stdout),
-        "Without a token 401\nBuffered reply Echo from gpt-4o-mini: Say hello.\n\
-         Streamed reply Echo from gpt-4o-mini: Say hello.\n"
-    );
-    if !skipped() {
-        let python =
-            Command::new("python3").args(["-m", "forgebench_gateway.standalone_demo"]).output();
-        assert_eq!(text(&python.unwrap().stdout), text(&ours.stdout));
-    }
+    assert_eq!(text(&ours.stdout), DEMO);
 }
 
 #[test]
+#[ignore = "needs the Python gateway"]
+fn demo_prints_what_python_prints() {
+    let python =
+        Command::new("python3").args(["-m", "forgebench_gateway.standalone_demo"]).output();
+    assert_eq!(text(&python.unwrap().stdout), DEMO);
+}
+
+#[test]
+#[ignore = "needs the Python gateway"]
 fn compares_a_configuration_with_python() {
-    if skipped() {
-        return;
-    }
     let good = [
         ("FORGEBENCH_GATEWAY_MODELS", MODELS),
         ("FORGEBENCH_GATEWAY_TOKEN", "synthetic-gateway-token"),
@@ -114,10 +111,8 @@ fn compares_a_configuration_with_python() {
 }
 
 #[test]
+#[ignore = "needs the Python gateway and valkey-server"]
 fn compares_shared_fingerprints_with_python() {
-    if skipped() {
-        return;
-    }
     let folder = std::env::temp_dir().join(format!("gw-cli-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir(&folder).unwrap();

@@ -607,6 +607,7 @@ fn sqlite_keeps_what_is_not_proven() {
 }
 
 #[test]
+#[ignore = "needs valkey-server"]
 fn valkey_keeps_what_is_not_proven() {
     let root = directory("valkey");
     let (_server, url) = valkey(&root);

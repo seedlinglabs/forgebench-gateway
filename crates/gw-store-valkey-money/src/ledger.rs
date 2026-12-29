@@ -708,8 +708,14 @@ mod tests {
     fn scripts_are_pinned() {
         // tests/interop.py also compares them with the Python source.
         assert_eq!(Script::new(BUDGET_SCRIPT).digest, "b3edb688f56caad12928620d3039b0fb00db9932");
-        assert_eq!((BUDGET_SCRIPT.matches(REFUSES).count(), BUDGET_SCRIPT.matches(CHECKS).count()), (1, 1));
-        assert_eq!(BUDGET.source.replacen(REFUSAL, REFUSES, 1).replacen(DAY, CHECKS, 1), BUDGET_SCRIPT);
+        assert_eq!(
+            (BUDGET_SCRIPT.matches(REFUSES).count(), BUDGET_SCRIPT.matches(CHECKS).count()),
+            (1, 1)
+        );
+        assert_eq!(
+            BUDGET.source.replacen(REFUSAL, REFUSES, 1).replacen(DAY, CHECKS, 1),
+            BUDGET_SCRIPT
+        );
         assert_eq!(SPLIT.digest, "b5914be903ca03f48de3205aa3d5700bcc3762e6");
     }
 

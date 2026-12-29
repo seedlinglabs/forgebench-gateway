@@ -8,7 +8,9 @@ use rand::{Rng, SeedableRng};
 
 use super::*;
 use crate::client::{Lost, Transport};
-use crate::ledger::{BUDGET_SCRIPT, CHECKS, DAY, Limits, SPLIT_SCRIPT, provision_month, seal_month};
+use crate::ledger::{
+    BUDGET_SCRIPT, CHECKS, DAY, Limits, SPLIT_SCRIPT, provision_month, seal_month,
+};
 use crate::resp::Reply;
 use gw_types::BoxFuture;
 
@@ -75,8 +77,9 @@ impl Ledger {
         let redis = lua.create_table().unwrap();
         redis.set("call", call).unwrap();
         lua.globals().set("redis", redis).unwrap();
-        let compiled = [BUDGET_SCRIPT.replacen(CHECKS, DAY, 1), SPLIT_SCRIPT.into()]
-            .map(|text| lua.load(format!("return function(KEYS, ARGV) {text} end")).eval().unwrap());
+        let compiled = [BUDGET_SCRIPT.replacen(CHECKS, DAY, 1), SPLIT_SCRIPT.into()].map(|text| {
+            lua.load(format!("return function(KEYS, ARGV) {text} end")).eval().unwrap()
+        });
         Self { lua, scripts: compiled.into(), data, now }
     }
 
@@ -1280,7 +1283,10 @@ fn the_wrong_day_is_named() {
     let start = midnight("2026-06-01") - 100.0;
     scenario(start, MILLION, async |s| {
         let exact = s.budget.0.exact.clone();
-        let on = |day: &str| Attempt { id: CalendarBudget::attempt_on(UtcDay::parse(day).unwrap(), ""), estimate: 5 };
+        let on = |day: &str| Attempt {
+            id: CalendarBudget::attempt_on(UtcDay::parse(day).unwrap(), ""),
+            estimate: 5,
+        };
         let wrong = |now: f64| Err(MoneyError::WrongDay(now as u64));
         let now = start.floor();
         let kept = on("2026-05-31");

@@ -15,13 +15,20 @@ cargo test --workspace
 scripts/check-config-docs.sh
 ```
 
+`gw-python` links Python's shared library. Without one, add `--exclude gw-python`.
+
 More tests compare this gateway with the Python one: same answers, same rows, same keys in Valkey. They
-need Python 3.12, `valkey-server` and the Python gateway:
+are marked `ignore` and need Linux, Python 3.12, `valkey-server`, a C compiler and the Python gateway with its
+packages. One of them is about time and runs alone:
 
 ```sh
-export PYTHONPATH=/path/to/python-gateway INTEROP_REQUIRED=1
-cargo test --workspace --features gw-batches/oracle -- --include-ignored
+export PYTHONPATH=/path/to/python-gateway
+cargo test --workspace --features gw-batches/oracle -- --include-ignored --exact --skip refusals
+cargo test -p gw-store-valkey-money --test interop -- --ignored --exact refusals
 ```
+
+`release/Dockerfile.tests` is an image with all of that. The whole gateway has two suites of its own: the black-box
+suite in [tests/conform](tests/conform/README.md), and `crates/gw-server/system.sh` for faults and restarts.
 
 Run them when you change money, access, stored data or a translator. CI runs them for every pull request.
 

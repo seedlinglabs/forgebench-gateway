@@ -365,31 +365,37 @@ fn compare(kind: &str, count: u64) {
 }
 
 #[test]
+#[ignore = "needs the Python gateway"]
 fn schemas() {
     compare("schema", 12_000);
 }
 
 #[test]
+#[ignore = "needs the Python gateway"]
 fn requests() {
     compare("request", 20_000);
 }
 
 #[test]
+#[ignore = "needs the Python gateway"]
 fn replies() {
     compare("reply", 10_000);
 }
 
 #[test]
+#[ignore = "needs the Python gateway"]
 fn streams() {
     compare("stream", 10_000);
 }
 
 #[test]
+#[ignore = "needs the Python gateway"]
 fn embeddings() {
     compare("embedding", 5_000);
 }
 
 #[test]
+#[ignore = "needs the Python gateway"]
 fn history() {
     let mut tally = Tally::default();
     oracle("history", 10_000, |line| {
@@ -414,6 +420,7 @@ fn history() {
 }
 
 #[test]
+#[ignore = "needs the Python gateway"]
 fn options() {
     let mut seen = 0;
     oracle("options", 1, |line| {

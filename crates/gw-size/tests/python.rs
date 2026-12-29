@@ -1,17 +1,13 @@
 //! A short differential run against the Python gateway, with overflow checks on. It needs
-//! `python3` with the gateway on PYTHONPATH and says so if there is none. The long run is
+//! `python3` with the gateway on PYTHONPATH. The long run is
 //! `tests/differential.py`.
 
 use std::path::Path;
 use std::process::Command;
 
 #[test]
+#[ignore = "needs the Python gateway"]
 fn agrees_with_python() {
-    let has = Command::new("python3").args(["-c", "import forgebench_gateway, tinytag"]).output();
-    if !has.is_ok_and(|out| out.status.success()) {
-        eprintln!("skipped: no Python gateway here");
-        return;
-    }
     // Cargo builds the examples next to the tests.
     let test = std::env::current_exe().expect("own path");
     let binary = test.ancestors().nth(2).map(|dir| dir.join("examples/gwsize")).expect("target");

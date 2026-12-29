@@ -24,30 +24,37 @@ fn python(script: &str, args: &[&str]) {
 }
 
 #[test]
+#[ignore = "needs the Python gateway"]
 fn same_answers_calls_and_rows() {
     python("routes.py", &["twin", "1", "5"]);
 }
 #[test]
+#[ignore = "needs the Python gateway"]
 fn both_languages_on_one_database() {
     python("routes.py", &["shared", "1", "5"]);
 }
 #[test]
+#[ignore = "needs the Python gateway"]
 fn same_checks() {
     python("checks.py", &["1", "15"]);
 }
 #[test]
+#[ignore = "needs the Python gateway"]
 fn three_processes_at_once() {
     python("race.py", &["1", "15"]);
 }
 #[test]
+#[ignore = "needs the Python gateway"]
 fn killed_while_submitting() {
     python("kill.py", &["230", "290", "torn"]);
 }
 #[test]
+#[ignore = "needs the Python gateway"]
 fn single_cases() {
     python("cases.py", &[]);
 }
 #[test]
+#[ignore = "needs the Python gateway"]
 fn outages() {
     python("outages.py", &[]);
 }

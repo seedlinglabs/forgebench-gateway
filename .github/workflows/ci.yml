@@ -30,6 +30,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      # gw-python links it.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - run: rustup toolchain install 1.93 --profile minimal && rustup default 1.93
       - run: cargo test --workspace --locked
       - run: cargo run --locked -- demo
@@ -49,9 +53,12 @@ jobs:
       - run: pip install './python-gateway[bedrock,metrics,stored,tokenizer,transport,valkey]'
       - run: sudo apt-get update && sudo apt-get install -y valkey-server
       - run: rustup toolchain install 1.93 --profile minimal && rustup default 1.93
-      - run: cargo test --workspace --locked --features gw-batches/oracle -- --include-ignored
+      - run: cargo test --workspace --locked --features gw-batches/oracle -- --include-ignored --exact --skip refusals
         env:
-          INTEROP_REQUIRED: 1
+          PYTHONPATH: ${{ github.workspace }}/python-gateway
+      # A test of time. It needs the machine for itself.
+      - run: cargo test -p gw-store-valkey-money --locked --test interop -- --ignored --exact refusals
+        env:
           PYTHONPATH: ${{ github.workspace }}/python-gateway
 
   licences:

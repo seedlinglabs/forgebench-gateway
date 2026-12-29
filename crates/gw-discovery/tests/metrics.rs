@@ -90,6 +90,7 @@ fn scrape(row: &Value) {
 }
 
 #[test]
+#[ignore = "needs the Python gateway"]
 fn output_matches_python() {
     let (count, seed) = (number("GW_CASES", 300) * 2, number("GW_SEED", 1));
     let (mut histories, mut scrapes) = (0, 0);

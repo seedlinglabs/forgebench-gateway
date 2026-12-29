@@ -730,6 +730,7 @@ fn runtime() -> tokio::runtime::Runtime {
 }
 
 #[test]
+#[ignore = "needs the Python gateway"]
 fn sqlite() {
     let (all, root) = (scenarios(), directory("sqlite"));
     let expected = python("sqlite", None, &all);
@@ -741,6 +742,7 @@ fn sqlite() {
 }
 
 #[test]
+#[ignore = "needs the Python gateway and valkey-server"]
 fn valkey() {
     let (all, root) = (scenarios(), directory("valkey"));
     let server = Server::start(&root);

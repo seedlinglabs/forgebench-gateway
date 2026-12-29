@@ -151,18 +151,22 @@ async fn differential(seed: u64, total: u64) {
 }
 
 #[tokio::test]
+#[ignore = "needs the Python gateway"]
 async fn same_as_python_1() {
     differential(1, steps(30_000)).await;
 }
 #[tokio::test]
+#[ignore = "needs the Python gateway"]
 async fn same_as_python_2() {
     differential(2, steps(30_000)).await;
 }
 #[tokio::test]
+#[ignore = "needs the Python gateway"]
 async fn same_as_python_3() {
     differential(3, steps(30_000)).await;
 }
 #[tokio::test]
+#[ignore = "needs the Python gateway"]
 async fn same_as_python_4() {
     differential(4, steps(30_000)).await;
 }
@@ -174,6 +178,7 @@ fn one_client(rpm: u64, tpm: u64) -> MinuteLimits {
 
 /// Three Python processes and 16 native tasks in two stores share one file on real clocks.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs the Python gateway"]
 async fn both_languages_at_once_reach_the_cap_exactly() {
     for (rpm, tpm, tokens, most) in [(300, 1_000_000, 3, 300), (10_000, 1_000, 3, 333)] {
         let directory = Directory::new(&format!("race-{rpm}"));
@@ -305,6 +310,7 @@ async fn fails_closed() {
 
 /// A policy that Python refuses is refused here, and the other way round.
 #[tokio::test]
+#[ignore = "needs the Python gateway"]
 async fn refuses_the_same_policies() {
     let mut oracle = Oracle::start();
     let b = || Bounds { rpm: Some(1), tpm: None };

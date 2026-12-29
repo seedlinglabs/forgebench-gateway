@@ -144,6 +144,7 @@ fn runtime() -> tokio::runtime::Runtime {
 const PING: &[u8] = b"*1\r\n$4\r\nPING\r\n";
 
 #[test]
+#[ignore = "needs valkey-server"]
 fn a_connection_fails_with_the_runtime_that_ran_it() {
     let server = Valkey::start("runtime");
     let client = Arc::new(server.client());
@@ -295,6 +296,7 @@ impl Drop for Valkey {
 /// Four threads, three clients of one team, callers that vanish at any await, and connections
 /// cut under load. Afterwards every unit is where it belongs and nothing is held.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs valkey-server"]
 async fn every_unit_is_accounted_for() {
     let server = Arc::new(Valkey::start("stress"));
     let client = Arc::new(server.client());
@@ -419,6 +421,7 @@ async fn every_unit_is_accounted_for() {
 
 /// Two gateways, or one before and after a restart, that disagree about a limit.
 #[tokio::test]
+#[ignore = "needs valkey-server"]
 async fn a_changed_limit_changes_nothing() {
     let server = Valkey::start("limits");
     let client = Arc::new(server.client());

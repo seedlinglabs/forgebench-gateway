@@ -110,6 +110,7 @@ fn answer(
 }
 
 #[test]
+#[ignore = "needs the Python gateway"]
 fn answers_match_python() {
     let folder = std::env::temp_dir().join(format!("gw-discovery-{}", std::process::id()));
     std::fs::create_dir(&folder).unwrap();

@@ -11,6 +11,7 @@ use std::os::unix::fs::DirBuilderExt;
 type Caps = Option<BTreeMap<String, u64>>;
 
 #[test]
+#[ignore = "needs the Python gateway"]
 fn recognises_pythons_policy() {
     let directory = Directory::new("slots");
     let mut oracle = Oracle::start();

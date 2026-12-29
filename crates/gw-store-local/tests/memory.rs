@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 #[tokio::test]
+#[ignore = "needs the Python gateway"]
 async fn same_decisions_as_python() {
     let total = steps(200_000);
     let mut oracle = Oracle::start();
@@ -78,6 +79,7 @@ async fn same_decisions_as_python() {
 }
 
 #[test]
+#[ignore = "needs the Python gateway"]
 fn same_headers_as_python() {
     let mut oracle = Oracle::start();
     let mut random = Random(5);

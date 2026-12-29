@@ -146,6 +146,7 @@ fn config(json: &Json) -> PoolConfig {
 }
 
 #[test]
+#[ignore = "needs the Python gateway"]
 fn pool_configurations() {
     let (mut accepted, mut refused) = (0, 0);
     replay("configs", 20_000, |case| {
@@ -176,6 +177,7 @@ fn pool_configurations() {
 }
 
 #[test]
+#[ignore = "needs the Python gateway"]
 fn pool_schedules() {
     let mut seen: BTreeMap<String, u64> = BTreeMap::new();
     replay("pools", 600, |case| {
@@ -242,6 +244,7 @@ fn pool_schedules() {
 }
 
 #[test]
+#[ignore = "needs the Python gateway"]
 fn team_groups() {
     let mut accepted = 0;
     replay("groups", 10_000, |case| {
@@ -362,6 +365,7 @@ fn call(path: &str, provider: &str) -> Call {
 }
 
 #[test]
+#[ignore = "needs the Python gateway"]
 fn text_prices() {
     let mut money = Money::default();
     replay("text", 200_000, |case| {
@@ -464,6 +468,7 @@ fn counter(json: &Json) -> Counter {
 }
 
 #[test]
+#[ignore = "needs the Python gateway"]
 fn unit_prices() {
     let mut money = Money::default();
     replay("units", 200_000, |case| {
@@ -542,6 +547,7 @@ fn names(json: &Json) -> BTreeSet<String> {
 }
 
 #[test]
+#[ignore = "needs the Python gateway"]
 fn tool_permissions() {
     let mut seen = [0u64; 6];
     replay("tools", 200_000, |case| {
@@ -577,6 +583,7 @@ fn sorted(json: &Json) -> Json {
 }
 
 #[test]
+#[ignore = "needs the Python gateway"]
 fn provider_state() {
     let mut bound = 0u64;
     let cases = replay("state", 200_000, |case| {
@@ -592,6 +599,7 @@ fn provider_state() {
 // Estimates
 
 #[test]
+#[ignore = "needs the Python gateway"]
 fn cost_estimates() {
     let mut seen = [0u64; 3];
     replay("estimates", 200_000, |case| {
@@ -657,6 +665,7 @@ fn cost_estimates() {
 }
 
 #[test]
+#[ignore = "needs the Python gateway"]
 fn printable_characters() {
     replay("printable", 1, |line| {
         let theirs = line.as_str().unwrap().as_bytes();
@@ -677,6 +686,7 @@ fn printable_characters() {
 // Evidence
 
 #[test]
+#[ignore = "needs the Python gateway"]
 fn request_id_evidence() {
     let mut found = 0u64;
     let cases = replay("evidence", 100_000, |ops| {

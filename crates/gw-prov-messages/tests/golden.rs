@@ -375,7 +375,7 @@ fn recorded_cases_replay() {
     }
     for (why, ids) in &skipped {
         println!("skipped {}: {why}", ids.len());
-        if std::env::var_os("P16_SKIPPED").is_some() {
+        if std::env::var_os("SHOW_SKIPPED").is_some() {
             println!("  {}", ids.join("\n  "));
         }
     }

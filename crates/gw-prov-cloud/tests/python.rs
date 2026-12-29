@@ -1,7 +1,7 @@
 //! Compares with the Python gateway on generated input. It needs botocore and
 //! the Python gateway on PYTHONPATH.
 //!
-//! `P20_COUNT` is the number of cases of each kind, `P20_SEED` the first seed.
+//! `COUNT` is the number of cases of each kind, `SEED` the first seed.
 
 mod common;
 
@@ -27,7 +27,7 @@ fn oracle(args: &[&str]) -> Vec<String> {
 }
 
 fn compare(kind: &str) {
-    let (seed, count) = (setting("P20_SEED", 1), setting("P20_COUNT", 10_000));
+    let (seed, count) = (setting("SEED", 1), setting("COUNT", 10_000));
     let lines = oracle(&[kind, &seed.to_string(), &count.to_string()]);
     let (mut cases, mut crashed) = (Vec::new(), 0);
     for line in &lines {

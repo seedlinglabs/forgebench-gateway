@@ -393,7 +393,7 @@ expect = { "outcome.proof" = "unsent", charged = "0" }
 
 [[exception]]
 id = "busy-is-free"
-reason = "The provider said in a complete 429 or 529 without usage that it is too busy, and bills nothing for that. Each case was checked against rule 9 of blood/SPEC.md."
+reason = "The provider said in a complete 429 or 529 without usage that it is too busy, and bills nothing for that. Each case was checked against rule 9 of tests/conform."
 cases = [
     "anthropic/chat/error/429-stream",
     "anthropic/chat/error/429",

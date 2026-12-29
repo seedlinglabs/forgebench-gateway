@@ -33,6 +33,7 @@ fn python(arguments: &[&str]) -> String {
 }
 
 #[test]
+#[ignore = "needs the Python gateway"]
 fn random_sequences_equal_python() {
     let seed = std::env::var("STORED_SEED").unwrap_or("1".into());
     let count = std::env::var("STORED_SEQUENCES").unwrap_or("300".into());

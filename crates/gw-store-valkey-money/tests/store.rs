@@ -87,8 +87,11 @@ async fn every_answer_is_certain_or_unavailable() {
     let sent = fake.sent.lock().unwrap().len();
     assert_eq!(sent, 22); // One command per call, with no retry.
     // The store's clock names the next ID, not this gateway's.
-    for (now, label) in [(1_778_803_199, "2026-05:14:"), (1_778_803_200, "2026-05:15:"), (1_780_272_000, "2026-06:01:")]
-    {
+    for (now, label) in [
+        (1_778_803_199, "2026-05:14:"),
+        (1_778_803_200, "2026-05:15:"),
+        (1_780_272_000, "2026-06:01:"),
+    ] {
         assert!(store.new_attempt_at(now).0.starts_with(label));
     }
 }

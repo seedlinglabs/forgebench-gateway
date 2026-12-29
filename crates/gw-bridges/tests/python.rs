@@ -1,7 +1,6 @@
 //! Compares every function with the Python gateway. See `oracle.py`.
 //!
-//! `CASES` cases of each kind (default 2,000) with the seed `SEED`. Skipped without
-//! `PYTHONPATH`.
+//! `CASES` cases of each kind (default 2,000) with the seed `SEED`.
 
 use bytes::Bytes;
 use gw_bridges::google::{self, Credential, Method};
@@ -235,11 +234,8 @@ fn answer(case: &Value, random: &mut Random) -> Value {
 }
 
 #[test]
+#[ignore = "needs the Python gateway"]
 fn agrees_with_python() {
-    if std::env::var_os("PYTHONPATH").is_none() {
-        eprintln!("skipped: set PYTHONPATH to the Python gateway");
-        return;
-    }
     let setting = |name, default: &str| std::env::var(name).unwrap_or_else(|_| default.to_owned());
     let shown = setting("SHOW", "3").parse().unwrap();
     let mut python = Command::new("python3")

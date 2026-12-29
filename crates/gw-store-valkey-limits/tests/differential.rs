@@ -18,34 +18,42 @@ fn section(name: &str) {
 }
 
 #[test]
+#[ignore = "needs the Python gateway and valkey-server"]
 fn scripts_and_text() {
     section("text");
 }
 #[test]
+#[ignore = "needs the Python gateway and valkey-server"]
 fn configurations() {
     section("config");
 }
 #[test]
+#[ignore = "needs the Python gateway and valkey-server"]
 fn minute_schedules() {
     section("minutes");
 }
 #[test]
+#[ignore = "needs the Python gateway and valkey-server"]
 fn slot_schedules() {
     section("slots");
 }
 #[test]
+#[ignore = "needs the Python gateway and valkey-server"]
 fn replay_schedules() {
     section("replay");
 }
 #[test]
+#[ignore = "needs the Python gateway and valkey-server"]
 fn memory_schedules() {
     section("memory");
 }
 #[test]
+#[ignore = "needs the Python gateway and valkey-server"]
 fn mixed_load() {
     section("load");
 }
 #[test]
+#[ignore = "needs the Python gateway and valkey-server"]
 fn crashes() {
     section("crash");
 }
