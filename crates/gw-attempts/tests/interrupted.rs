@@ -295,6 +295,32 @@ fn output_that_the_client_left_unread_is_charged_too() {
 }
 
 #[test]
+fn an_impossible_count_charges_nothing_and_keeps_the_hold() {
+    let wrong = START.replace("\"input_tokens\":9,", "\"input_tokens\":2147483648,");
+    let endless = event(
+        "message_delta",
+        r#""delta":{"stop_reason":null,"stop_sequence":null},"usage":{"output_tokens":2147483648}"#,
+    );
+    for events in [vec![wrong.clone()], vec![wrong, say("Hi")], vec![START.into(), endless]] {
+        paused(async {
+            let world = world(acts(&events, Last::Hang), Hooks::default(), ReadOn::default());
+            let job = job(Operation::Messages, "anthropic", "claude-sonnet-5-6");
+            assert_eq!(world.leave(job, FOREVER).await, None);
+        });
+    }
+}
+
+#[test]
+fn our_own_count_stops_at_the_limit_of_the_reply() {
+    paused(async {
+        let events = [chat(&long(700))];
+        let world = world(acts(&events, Last::Hang), Hooks::default(), ReadOn::default());
+        let charged = world.leave(job(Operation::Chat, "openai", "gpt-4o-mini"), FOREVER).await;
+        assert_eq!(charged, Some(IN * world.input() + OUT * 500));
+    });
+}
+
+#[test]
 fn usage_that_the_provider_sent_wins() {
     paused(async {
         let events = [chat("Hi"), CHAT_END.to_owned()];

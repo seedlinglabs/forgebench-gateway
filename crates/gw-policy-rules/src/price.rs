@@ -662,7 +662,11 @@ impl Price for TextPrice {
         let usage = match outcome.proof {
             Proof::Unsent | Proof::LocalReplay { .. } => return FREE,
             Proof::Final(usage) => usage,
-            Proof::Estimated(usage) => return settled(self.arrived(call, &usage)),
+            // The provider's own counts are in here, and one that can't be true proves nothing.
+            Proof::Estimated(usage) if self.possible(call, usage.prompt, usage.completion) => {
+                return settled(self.arrived(call, &usage));
+            }
+            Proof::Estimated(_) => return Charge::Pending,
             Proof::FinalUnits(_) | Proof::Unknown => return Charge::Pending,
         };
         let (prompt, completion) = (usage.prompt, usage.completion);

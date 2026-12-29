@@ -51,6 +51,7 @@ A user presses Esc, or a client times out. The gateway charges what the provider
 | Before the first event | The input |
 | In the middle | The input and the output that had arrived. The provider's own counts win. Without them, the input is the estimate made before the call, and the output is all text, reasoning and tool arguments, with at least one token for each event that carried any |
 | The provider's final usage had arrived | That usage |
+| The provider's count can't be true, such as more input than the model can read | Unknown, so the hold stays |
 | Bedrock Chat | Bedrock keeps generating after a disconnect. The gateway reads its stream to the end in the background and charges the real usage. At most 100 streams at once and 10 minutes each. Past that, what arrived |
 | The provider broke the stream off, or sent an error in it | Unknown, so the hold stays |
 | The gateway stops | Unknown, so the hold stays |
