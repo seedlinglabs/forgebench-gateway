@@ -176,15 +176,18 @@ impl Partial {
     /// output is all text that arrived, at least a token for each event that had any. Reasoning
     /// counts by its text or by its encrypted copy, whichever is longer. Found pages
     /// count by their encrypted copy. OpenAI doesn't show what it found, so that part is missing.
+    /// Our own count of the output stops at the client's limit, because the reply does too.
     pub fn usage(&self, call: &Call) -> TokenUsage {
         // Base64 has 3 bytes in 4 characters, and a token has about 4 bytes.
         let sealed = self.sealed.saturating_mul(3) / 16;
         let thought = self.thought.written_tokens().max(sealed);
         let since = self.text.written_tokens().saturating_add(thought).max(self.events);
+        let output = self.output.unwrap_or(0);
+        let left = call.requested_output.map_or(u64::MAX, |most| most.saturating_sub(output));
         let found = self.found.saturating_mul(3) / 16;
         TokenUsage {
             prompt: self.input.unwrap_or(call.prompt_tokens).saturating_add(found),
-            completion: self.output.unwrap_or(0).saturating_add(since).max(self.opening),
+            completion: output.saturating_add(since.min(left)).max(self.opening),
             cache_read: self.cache[0],
             cache_write: self.cache[1],
             cache_write_long: self.cache[2],
