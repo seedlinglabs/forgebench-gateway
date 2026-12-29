@@ -19,11 +19,12 @@ scripts/check-config-docs.sh
 
 More tests compare this gateway with the Python one: same answers, same rows, same keys in Valkey. They
 are marked `ignore` and need Linux, Python 3.12, `valkey-server`, a C compiler and the Python gateway with its
-packages. One of them is about time and runs alone:
+packages. One of them is about time and runs alone. Two more need few open files or a silent resolver, see their comments:
 
 ```sh
 export PYTHONPATH=/path/to/python-gateway
-cargo test --workspace --features gw-batches/oracle -- --include-ignored --exact --skip refusals
+cargo test --workspace --features gw-batches/oracle -- --include-ignored --exact \
+  --skip refusals --skip no_files_left --skip one_dead_name_leaves_threads_for_others
 cargo test -p gw-store-valkey-money --test interop -- --ignored --exact refusals
 ```
 

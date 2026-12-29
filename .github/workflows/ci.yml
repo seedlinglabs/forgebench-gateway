@@ -53,10 +53,11 @@ jobs:
       - run: pip install './python-gateway[bedrock,metrics,stored,tokenizer,transport,valkey]'
       - run: sudo apt-get update && sudo apt-get install -y valkey-server
       - run: rustup toolchain install 1.93 --profile minimal && rustup default 1.93
-      - run: cargo test --workspace --locked --features gw-batches/oracle -- --include-ignored --exact --skip refusals
+      # The three left out need the machine for themselves, few open files, or a silent resolver.
+      - run: cargo test --workspace --locked --features gw-batches/oracle -- --include-ignored --exact --skip refusals --skip no_files_left --skip one_dead_name_leaves_threads_for_others
         env:
           PYTHONPATH: ${{ github.workspace }}/python-gateway
-      # A test of time. It needs the machine for itself.
+      # A test of time.
       - run: cargo test -p gw-store-valkey-money --locked --test interop -- --ignored --exact refusals
         env:
           PYTHONPATH: ${{ github.workspace }}/python-gateway
