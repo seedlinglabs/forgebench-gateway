@@ -13,7 +13,7 @@ use gw_golden::case::{Accounting, End};
 use gw_golden::replay::Finding;
 use gw_golden::{
     Attempt, Call as GoldenCall, Case, Observed, Options, Outcome as GoldenOutcome,
-    Proof as GoldenProof, Reply, Response, Rulings, Sent, TokenCall, load_all, replay,
+    Proof as GoldenProof, Reply, Response, Exceptions, Sent, TokenCall, load_all, replay,
 };
 use gw_http_client::provider_error;
 use gw_prov_messages as p16;
@@ -37,11 +37,11 @@ const HUGE: &str = "anthropic/messages/reply/usage-huge-count";
 /// content type, so the recorder didn't try other cuts. With one it marks them all.
 const ARRIVAL: [&str; 6] = [
     "anthropic_compatible/messages/stream/bad-utf8",
-    "anthropic_compatible/messages/hosted/customer-messages-invalid-stream-cannot-settle.3",
-    "anthropic_compatible/messages/hosted/customer-messages-invalid-stream-cannot-settle.4",
-    "anthropic_compatible/messages/hosted/customer-messages-invalid-stream-cannot-settle.5",
-    "anthropic_compatible/messages/hosted/customer-messages-invalid-stream-cannot-settle.6",
-    "anthropic_compatible/messages/hosted/customer-messages-invalid-stream-cannot-settle.7",
+    "anthropic_compatible/messages/collected/customer-messages-invalid-stream-cannot-settle.3",
+    "anthropic_compatible/messages/collected/customer-messages-invalid-stream-cannot-settle.4",
+    "anthropic_compatible/messages/collected/customer-messages-invalid-stream-cannot-settle.5",
+    "anthropic_compatible/messages/collected/customer-messages-invalid-stream-cannot-settle.6",
+    "anthropic_compatible/messages/collected/customer-messages-invalid-stream-cannot-settle.7",
 ];
 
 /// A difference that stays. It covers only the parts named here, never the call or the money.
@@ -379,8 +379,8 @@ fn recorded_cases_replay() {
             println!("  {}", ids.join("\n  "));
         }
     }
-    let rulings = Rulings::load(&root.join("rulings.toml")).unwrap_or_default().without_runner();
-    let report = replay(&cases, &mut run, &rulings, &Options::default());
+    let exceptions = Exceptions::load(&root.join("exceptions.toml")).unwrap_or_default().without_runner();
+    let report = replay(&cases, &mut run, &exceptions, &Options::default());
     println!("{total} recorded\n{}", report.text(200));
     let count = cases.iter().filter(|case| unscripted(case)).count();
     println!("{count} cases lack a recorded reply. What comes before it is compared.");
@@ -448,7 +448,7 @@ fn recorded_chat_streams_replay() {
         (response.body, response.clean) = (body.into_bytes(), done.clean);
         Ok(Observed { provider: None, response: Some(response), attempts: None })
     };
-    let report = replay(&cases, &mut run, &Rulings::default(), &Options::default());
+    let report = replay(&cases, &mut run, &Exceptions::default(), &Options::default());
     println!("{recorded} recorded\n{}", report.text(200));
     assert!(report.passed());
 }

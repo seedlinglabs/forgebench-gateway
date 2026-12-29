@@ -5,7 +5,7 @@ mod common;
 
 use common::{elsewhere, run, unscripted};
 use gw_golden::case::{End, Sensitive};
-use gw_golden::{Case, Options, Rulings};
+use gw_golden::{Case, Options, Exceptions};
 use gw_types::{Destination, Family, Secret, Target};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -24,7 +24,7 @@ fn root() -> PathBuf {
 #[test]
 fn golden_corpus() {
     let root = root();
-    let rulings = Rulings::load(&root.join("rulings.toml")).unwrap().without_runner();
+    let exceptions = Exceptions::load(&root.join("exceptions.toml")).unwrap().without_runner();
     let now = i64::try_from(
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs(),
     )
@@ -40,7 +40,7 @@ fn golden_corpus() {
         for message in cases.iter().filter_map(elsewhere) {
             *others.entry(message).or_default() += 1;
         }
-        let report = gw_golden::replay(&cases, &mut run, &rulings, &options);
+        let report = gw_golden::replay(&cases, &mut run, &exceptions, &options);
         println!("== {family}\n{}Decided elsewhere: {others:?}", report.text(4));
         println!("Recorded without a reply, only the admission is compared: {bare}\n");
         let depends = |id: &str| {

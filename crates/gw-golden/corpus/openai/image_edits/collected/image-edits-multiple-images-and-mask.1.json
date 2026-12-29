@@ -1,0 +1,32 @@
+{
+  "id": "openai/image_edits/collected/image-edits-multiple-images-and-mask.1",
+  "python": "2a92e11563d11b9b06efae61feec25b6f2d7952135634e6a6e00c29a9b7154d8",
+  "now": 1797336000,
+  "env": {
+    "FORGEBENCH_GATEWAY_MODELS": "{\"public-alias\": \"openai/gpt-image-1\"}",
+    "FORGEBENCH_GATEWAY_TOKEN": "golden-gateway-token",
+    "OPENAI_API_KEY": "golden-key-openai"
+  },
+  "accounting": "hooks",
+  "policy": null,
+  "clients": [],
+  "request": {
+    "method": "POST",
+    "path": "/v1/images/edits",
+    "headers": [
+      ["content-type", "multipart/form-data; boundary=golden-boundary"],
+      ["authorization", "Bearer golden-gateway-token"]
+    ],
+    "body": "--golden-boundary\r\ncontent-disposition: form-data; name=\"model\"\r\n\r\npublic-alias\r\n--golden-boundary\r\ncontent-disposition: form-data; name=\"prompt\"\r\n\r\nA café\r\n--golden-boundary\r\ncontent-disposition: form-data; name=\"image\"; filename=\"source.png\"\r\ncontent-type: image/png\r\n\r\n\u0000source\r\n--golden-boundary\r\ncontent-disposition: form-data; name=\"image\"; filename=\"second.jpg\"\r\ncontent-type: image/jpeg\r\n\r\nsecond\r\n--golden-boundary\r\ncontent-disposition: form-data; name=\"mask\"; filename=\"mask.png\"\r\ncontent-type: image/png\r\n\r\nmask\r\n--golden-boundary\r\ncontent-disposition: form-data; name=\"stream\"\r\n\r\nfalse\r\n--golden-boundary\r\ncontent-disposition: form-data; name=\"quality\"\r\n\r\nhigh\r\n--golden-boundary\r\ncontent-disposition: form-data; name=\"background\"\r\n\r\ntransparent\r\n--golden-boundary\r\ncontent-disposition: form-data; name=\"input_fidelity\"\r\n\r\nhigh\r\n--golden-boundary\r\ncontent-disposition: form-data; name=\"size\"\r\n\r\n1536x1024\r\n--golden-boundary\r\ncontent-disposition: form-data; name=\"output_format\"\r\n\r\nwebp\r\n--golden-boundary\r\ncontent-disposition: form-data; name=\"output_compression\"\r\n\r\n80\r\n--golden-boundary\r\ncontent-disposition: form-data; name=\"n\"\r\n\r\n1\r\n--golden-boundary\r\ncontent-disposition: form-data; name=\"user\"\r\n\r\nabc\r\n--golden-boundary--\r\n"
+  },
+  "provider": [],
+  "response": {
+    "status": 400,
+    "headers": [["content-type", "application/json"], ["x-request-id", "<gen:0:hex32>"]],
+    "body": "{\"error\":{\"message\":\"Invalid stream option\"}}"
+  },
+  "call": null,
+  "held": null,
+  "outcome": null,
+  "charged": null
+}

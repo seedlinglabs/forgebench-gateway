@@ -1,0 +1,40 @@
+{
+  "id": "openai/transcriptions/collected/mixed-9.2",
+  "python": "2a92e11563d11b9b06efae61feec25b6f2d7952135634e6a6e00c29a9b7154d8",
+  "now": 1797336000,
+  "env": {
+    "FORGEBENCH_GATEWAY_MODELS": "{\"public-alias\": \"openai/whisper-1\"}",
+    "FORGEBENCH_GATEWAY_TOKEN": "golden-gateway-token",
+    "OPENAI_API_KEY": "golden-key-openai"
+  },
+  "accounting": "hooks",
+  "policy": null,
+  "clients": [],
+  "request": {
+    "method": "POST",
+    "path": "/v1/audio/transcriptions",
+    "headers": [
+      ["content-type", "multipart/form-data; boundary=golden-boundary"],
+      ["authorization", "Bearer golden-gateway-token"]
+    ],
+    "body": {"file": "blobs/9ee902315bdd50b97bf68fc4afaa09ef103f5883.bin"}
+  },
+  "provider": [],
+  "response": {
+    "status": 400,
+    "headers": [["content-type", "application/json"], ["x-request-id", "<gen:0:hex32>"]],
+    "body": "{\"error\":{\"message\":\"Invalid transcription language\"}}"
+  },
+  "call": {
+    "op": "transcriptions",
+    "alias": "public-alias",
+    "family": "openai",
+    "upstream_model": "whisper-1",
+    "stream": false,
+    "units": ["audio_seconds", "2.0"],
+    "python": {"n_documents": null}
+  },
+  "held": null,
+  "outcome": {"state": "failed", "status": 400, "proof": "unknown", "python": {"state": "failed", "status": 400}},
+  "charged": null
+}

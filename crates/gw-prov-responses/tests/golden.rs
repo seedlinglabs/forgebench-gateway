@@ -5,7 +5,7 @@ mod common;
 
 use common::{End, run};
 use gw_golden::case::{self, Accounting};
-use gw_golden::{Attempt, Case, Observed, Options, Reply, Rulings, load_all, replay};
+use gw_golden::{Attempt, Case, Observed, Options, Reply, Exceptions, load_all, replay};
 use gw_prov_responses::{PAIRS, Responses};
 use gw_types::{
     Destination, Dialect, Family, JsonText, Operation, Proof, ReplyHead, Secret, State, Target,
@@ -276,7 +276,7 @@ fn recorded_cases() {
         case.response.headers.retain(|(name, _)| name != "x-litellm-response-cost");
     }
     println!("ruled: {ruled:?}");
-    let report = replay(&cases, &mut subject, &Rulings::default(), &Options::default());
+    let report = replay(&cases, &mut subject, &Exceptions::default(), &Options::default());
     println!("{total} recorded, refused outside the translator: {skipped:?}\n{}", report.text(4));
     assert!(report.passed());
 }

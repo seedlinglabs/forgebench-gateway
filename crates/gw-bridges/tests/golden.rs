@@ -9,7 +9,7 @@ use gw_bridges::google::{
 };
 use gw_bridges::{Broken, Client, Convert, messages_error, messages_to_chat, require_preserved};
 use gw_golden::case::{Accounting, Attempt, Case, End, Outcome as Settled, Reply, Response, Sent};
-use gw_golden::{Observed, Options, Rulings, TokenCall, load_all, replay};
+use gw_golden::{Observed, Options, Exceptions, TokenCall, load_all, replay};
 use gw_prov_claude_chat::AnthropicChat;
 use gw_prov_gemini::{Chat, Host};
 use gw_prov_openai::OpenAiChat;
@@ -426,7 +426,7 @@ fn run(case: &Case, replies: &[Reply]) -> Result<Observed, String> {
 fn every_recorded_case() {
     let root = std::env::var_os("GW_GOLDEN")
         .map_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../gw-golden"), PathBuf::from);
-    let rulings = Rulings::load(&root.join("rulings.toml")).unwrap().without_runner();
+    let exceptions = Exceptions::load(&root.join("exceptions.toml")).unwrap().without_runner();
     let mut failed = 0;
     for operation in [
         "messages_via_chat",
@@ -440,7 +440,7 @@ fn every_recorded_case() {
             .into_iter()
             .filter(|case| !ELSEWHERE.iter().any(|part| case.id.contains(part)))
             .collect();
-        let report = replay(&cases, &mut run, &rulings, &Options::default());
+        let report = replay(&cases, &mut run, &exceptions, &Options::default());
         println!("{operation}: {recorded} recorded, {} replayed", cases.len());
         println!("{}", report.text(3));
         failed += report.failed;

@@ -10,7 +10,7 @@ mod support;
 use bytes::Bytes;
 use gw_attempts::*;
 use gw_golden::case::{Accounting, End, header};
-use gw_golden::{Case, Observed, Options, Reply, Response, Rulings, load_all, replay};
+use gw_golden::{Case, Observed, Options, Reply, Response, Exceptions, load_all, replay};
 use gw_policy_rules::{PoolConfig, Replica, Strategy, SystemClock as PoolClock, SystemRandom};
 use gw_types::*;
 use std::collections::BTreeMap;
@@ -396,14 +396,14 @@ fn recorded_cases_settle_alike() {
         .build()
         .unwrap();
     let mut subject = |case: &Case, replies: &[Reply]| runtime.block_on(run(case, replies));
-    let rulings = Rulings::load(&root.join("rulings.toml")).unwrap_or_default();
+    let exceptions = Exceptions::load(&root.join("exceptions.toml")).unwrap_or_default();
     // Some translators read the real clock for `created`.
     let now = i64::try_from(
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs(),
     )
     .unwrap();
     let options = Options { random_splits: 3, clock: Some(now..=now + 3600) };
-    let report = replay(&cases, &mut subject, &rulings, &options);
+    let report = replay(&cases, &mut subject, &exceptions, &options);
     println!("{}", report.text(4));
     let known: Vec<&str> =
         include_str!("known.txt").lines().filter(|l| !l.starts_with('#')).collect();

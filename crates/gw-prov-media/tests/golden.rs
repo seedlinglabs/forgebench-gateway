@@ -6,7 +6,7 @@
 #![allow(clippy::unwrap_used)]
 
 use bytes::Bytes;
-use gw_golden::{Attempt, Call, Case, Observed, Options, Outcome, Proof, Reply, Response, Rulings};
+use gw_golden::{Attempt, Call, Case, Observed, Options, Outcome, Proof, Reply, Response, Exceptions};
 use gw_golden::{case::End, load_all, replay};
 use gw_prov_media::{PAIRS, Settings, quantity, register, upload};
 use gw_types::{
@@ -265,7 +265,7 @@ fn root() -> PathBuf {
 #[test]
 fn golden() {
     let corpus = root().join("corpus");
-    let rulings = Rulings::load(&corpus.join("../rulings.toml")).unwrap().without_runner();
+    let exceptions = Exceptions::load(&corpus.join("../exceptions.toml")).unwrap().without_runner();
     let mut failures = 0;
     for (family, op) in PAIRS {
         let name = match op {
@@ -279,7 +279,7 @@ fn golden() {
         assert!(!cases.is_empty() || std::env::var_os("GW_GOLDEN").is_some());
         let mut counts = Counts::default();
         let mut subject = |case: &Case, replies: &[Reply]| run(case, replies, &mut counts);
-        let report = replay(&cases, &mut subject, &rulings, &Options::default());
+        let report = replay(&cases, &mut subject, &exceptions, &Options::default());
         println!("== {family}/{name}\n{}", report.text(4));
         println!(
             "Refused before admission instead of after: {}. No reply to read: {}. Recorded \

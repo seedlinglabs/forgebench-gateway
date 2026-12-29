@@ -1,0 +1,84 @@
+{
+  "id": "vertex/chat/collected/vertex-chat-partner-chat.8",
+  "python": "2a92e11563d11b9b06efae61feec25b6f2d7952135634e6a6e00c29a9b7154d8",
+  "now": 1797336000,
+  "env": {
+    "FORGEBENCH_GATEWAY_MODELS": "{\"public-alias\": \"vertex/claude-opus-4-5@20251101\"}",
+    "FORGEBENCH_GATEWAY_TOKEN": "golden-gateway-token",
+    "VERTEX_ACCESS_TOKEN": "golden-key-vertex-access-token",
+    "VERTEX_PROJECT": "golden-project",
+    "VERTEX_LOCATION": "us-central1"
+  },
+  "accounting": "policy",
+  "policy": {
+    "version": 1,
+    "key_db": "${STATE}/keys.db",
+    "budget_db": "${STATE}/spend.db",
+    "client_budgets": {"client-a": {"daily": 1000000000000000}},
+    "model_prices": {
+      "vertex": {
+        "claude-opus-4-5@20251101": {"text": {"input_per_token": 3, "output_per_token": 15}, "embeddings_input_per_token": 2}
+      }
+    }
+  },
+  "clients": [{"key": "golden-client-key", "client": "client-a", "models": ["public-alias"], "operations": null}],
+  "request": {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "headers": [["content-type", "application/json"], ["authorization", "Bearer golden-client-key"]],
+    "body": "{\"model\":\"public-alias\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}"
+  },
+  "provider": [
+    {
+      "expect": {
+        "method": "POST",
+        "url": "https://us-central1-aiplatform.googleapis.com/v1/projects/golden-project/locations/us-central1/publishers/anthropic/models/claude-opus-4-5@20251101:rawPredict",
+        "headers": [
+          ["accept-encoding", "gzip, deflate"],
+          ["user-agent", "python-httpx/0.28.1"],
+          ["authorization", "Bearer golden-key-vertex-access-token"],
+          ["content-type", "application/json"],
+          ["accept", "application/json"]
+        ],
+        "body": "{\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"hi\"}]}],\"max_tokens\":4096,\"anthropic_version\":\"vertex-2023-10-16\"}"
+      },
+      "reply": {
+        "status": 200,
+        "headers": [["content-type", "application/json"]],
+        "chunks": [
+          "{\"id\":\"msg_1\",\"content\":[{\"type\":\"text\",\"text\":\"ok\"}],\"stop_reason\":\"end_turn\",\"usage\":{\"input_tokens\":2,\"output_tokens\":1}}"
+        ],
+        "end": "clean"
+      }
+    }
+  ],
+  "response": {
+    "status": 200,
+    "headers": [["content-type", "application/json"], ["x-request-id", "<gen:0:hex32>"]],
+    "body": "{\"id\":\"msg_1\",\"object\":\"chat.completion\",\"created\":1797336000,\"model\":\"public-alias\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"ok\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":2,\"completion_tokens\":1,\"total_tokens\":3}}"
+  },
+  "call": {
+    "op": "chat",
+    "alias": "public-alias",
+    "family": "vertex",
+    "upstream_model": "claude-opus-4-5@20251101",
+    "stream": false,
+    "prompt_tokens": 1,
+    "completion_tokens": 16,
+    "bound": {"text": 38, "unbounded": false, "cache_writes": false, "has_media": false},
+    "requested_output": 4096,
+    "python": {"max_output_tokens": 4096, "prompt_bound": {"text": 38}}
+  },
+  "held": 243,
+  "outcome": {
+    "state": "complete",
+    "status": 200,
+    "proof": {"final": {"prompt": 2, "completion": 1}},
+    "python": {
+      "state": "complete",
+      "usage": {"prompt_tokens": 2, "completion_tokens": 1, "total_tokens": 3},
+      "status": 200
+    }
+  },
+  "charged": 21
+}

@@ -1,0 +1,82 @@
+{
+  "id": "anthropic/messages/collected/deployment-retry-retries-once-on-the-other-replica-with-its-own-admis.4",
+  "python": "2a92e11563d11b9b06efae61feec25b6f2d7952135634e6a6e00c29a9b7154d8",
+  "now": 1797336000,
+  "env": {
+    "FORGEBENCH_GATEWAY_MODELS": "{\"public-alias\": \"anthropic/claude-opus-4-8\"}",
+    "FORGEBENCH_GATEWAY_TOKEN": "golden-gateway-token",
+    "ANTHROPIC_API_KEY": "golden-key-anthropic"
+  },
+  "accounting": "policy",
+  "policy": {
+    "version": 1,
+    "key_db": "${STATE}/keys.db",
+    "budget_db": "${STATE}/spend.db",
+    "client_budgets": {"client-a": {"daily": 1000000000000000}},
+    "model_prices": {
+      "anthropic": {
+        "claude-opus-4-8": {"text": {"input_per_token": 3, "output_per_token": 15}, "embeddings_input_per_token": 2}
+      }
+    }
+  },
+  "clients": [{"key": "golden-client-key", "client": "client-a", "models": ["public-alias"], "operations": null}],
+  "request": {
+    "method": "POST",
+    "path": "/v1/messages",
+    "headers": [["content-type", "application/json"], ["authorization", "Bearer golden-client-key"]],
+    "body": "{\"model\":\"public-alias\",\"messages\":[{\"role\":\"user\",\"content\":\"hello\"}],\"max_tokens\":8,\"stream\":true}"
+  },
+  "provider": [
+    {
+      "expect": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "headers": [
+          ["accept", "*/*"],
+          ["accept-encoding", "gzip, deflate"],
+          ["user-agent", "python-httpx/0.28.1"],
+          ["anthropic-version", "2023-06-01"],
+          ["content-type", "application/json"],
+          ["x-api-key", "golden-key-anthropic"]
+        ],
+        "body": "{\"model\":\"claude-opus-4-8\",\"messages\":[{\"role\":\"user\",\"content\":\"hello\"}],\"max_tokens\":8,\"stream\":true}"
+      },
+      "reply": {
+        "status": 200,
+        "headers": [],
+        "chunks": ["data: {\"type\":\"message_stop\"}\n\ndata: [DONE]\n\n"],
+        "end": "clean"
+      }
+    }
+  ],
+  "response": {
+    "status": 200,
+    "headers": [
+      ["content-type", "text/event-stream; charset=utf-8"],
+      ["x-request-id", "<gen:0:hex32>"],
+      ["request-id", "<gen:0:hex32>"]
+    ],
+    "writes": ["data: {\"type\":\"message_stop\"}\n\ndata: [DONE]\n\n"],
+    "end": "clean"
+  },
+  "call": {
+    "op": "messages",
+    "alias": "public-alias",
+    "family": "anthropic",
+    "upstream_model": "claude-opus-4-8",
+    "stream": true,
+    "prompt_tokens": 2,
+    "completion_tokens": 8,
+    "bound": {"text": 41, "unbounded": false, "cache_writes": false, "has_media": false},
+    "requested_output": 8,
+    "python": {"max_output_tokens": 8, "prompt_bound": {"text": 41}}
+  },
+  "held": 126,
+  "outcome": {
+    "state": "complete",
+    "status": 200,
+    "proof": "unknown",
+    "python": {"state": "complete", "status": 200}
+  },
+  "charged": null
+}

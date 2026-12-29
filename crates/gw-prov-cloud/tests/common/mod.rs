@@ -401,7 +401,7 @@ pub fn run(case: &Case, replies: &[Reply]) -> Result<Observed, String> {
                 provider: Some(Vec::new()),
                 response: Some(response(&refusal(&error))),
                 // Python admits these first. Its hook-only recordings show no proof, so no
-                // ruling covers them.
+                // exception covers them.
                 attempts: (case.accounting != Accounting::Hooks).then(Vec::new),
             });
         }

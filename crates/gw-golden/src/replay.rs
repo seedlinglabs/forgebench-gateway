@@ -2,7 +2,7 @@
 
 use crate::case::{Accounting, Attempt, Case, Reply, Response, Sensitive, Sent};
 use crate::compare::{Comparison, Difference};
-use crate::rulings::{Compared, Rulings};
+use crate::exceptions::{Compared, Exceptions};
 use crate::split::{self, Split};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -61,15 +61,15 @@ pub struct Report {
     pub responses: usize,
     pub attempts: usize,
     pub findings: Vec<Finding>,
-    /// Ruling ID to the number of cases it applied to.
-    pub rulings: BTreeMap<String, usize>,
+    /// Exception ID to the number of cases it applied to.
+    pub exceptions: BTreeMap<String, usize>,
 }
 
 /// Compare one observation with the recording. Translator tests can call this directly.
 pub fn compare(
     case: &Case,
     seen: &Observed,
-    rulings: &Rulings,
+    exceptions: &Exceptions,
     options: &Options,
 ) -> (Vec<Difference>, Vec<String>) {
     let mut comparison = Comparison::new(case, options.clock.clone());
@@ -88,7 +88,7 @@ pub fn compare(
         response: seen.response.is_some(),
         attempts: seen.attempts.is_some(),
     };
-    let applied = rulings.apply(case, compared, &mut found);
+    let applied = exceptions.apply(case, compared, &mut found);
     found.retain(|difference| !crate::advice::is_added(case, difference));
     (found, applied)
 }
@@ -98,7 +98,7 @@ pub fn compare(
 pub fn replay(
     cases: &[Case],
     subject: &mut dyn Subject,
-    rulings: &Rulings,
+    exceptions: &Exceptions,
     options: &Options,
 ) -> Report {
     let mut report = Report::default();
@@ -111,13 +111,13 @@ pub fn replay(
             report.runs += 1;
             let differences = match subject.run(case, &split.replies(&recorded)) {
                 Ok(seen) => {
-                    let (differences, applied) = compare(case, &seen, rulings, options);
+                    let (differences, applied) = compare(case, &seen, exceptions, options);
                     if round == 0 {
                         report.provider += usize::from(seen.provider.is_some());
                         report.responses += usize::from(seen.response.is_some());
                         report.attempts += usize::from(seen.attempts.is_some());
                         for id in applied {
-                            *report.rulings.entry(id).or_default() += 1;
+                            *report.exceptions.entry(id).or_default() += 1;
                         }
                     }
                     differences
@@ -164,13 +164,13 @@ impl Report {
         self.findings.is_empty()
     }
 
-    /// Rulings that no replayed case needed. Meaningful only for the whole corpus.
-    pub fn unused<'a>(&self, rulings: &'a Rulings) -> Vec<&'a str> {
-        rulings
+    /// Exceptions that no replayed case needed. Meaningful only for the whole corpus.
+    pub fn unused<'a>(&self, exceptions: &'a Exceptions) -> Vec<&'a str> {
+        exceptions
             .list
             .iter()
             .map(|r| r.id.as_str())
-            .filter(|id| !self.rulings.contains_key(*id))
+            .filter(|id| !self.exceptions.contains_key(*id))
             .collect()
     }
 
@@ -190,8 +190,8 @@ impl Report {
             "Compared: {} provider requests, {} responses, {} admissions.",
             self.provider, self.responses, self.attempts
         );
-        for (id, count) in &self.rulings {
-            let _ = writeln!(out, "Ruling {id}: {count} cases");
+        for (id, count) in &self.exceptions {
+            let _ = writeln!(out, "Exception {id}: {count} cases");
         }
         let mut kinds: BTreeMap<String, Vec<&Finding>> = BTreeMap::new();
         for finding in &self.findings {

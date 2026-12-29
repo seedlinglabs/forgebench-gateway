@@ -10,7 +10,7 @@ mod common;
 use bytes::Bytes;
 use gw_golden::case::{Accounting, Attempt, Case, End, Outcome as Settled, Reply, Response, Sent};
 use gw_golden::replay::Finding;
-use gw_golden::{Observed, Options, Rulings, TokenCall, load_all, replay};
+use gw_golden::{Observed, Options, Exceptions, TokenCall, load_all, replay};
 use gw_prov_openai::{HideUsage, OpenAiChat, families, searches_the_web};
 use gw_types::{
     ApiRequest, Destination, Dialect, ErrorKind, Family, GatewayError, JsonText, Operation,
@@ -83,11 +83,11 @@ const ROUTING: [&str; 39] = [
 /// pipeline `failed`, because the error can't say which it was. The hold stays pending in both.
 const KNOWN: [(&str, &str); 2] = [
     (
-        "openai/chat/hosted/standalone-error-metadata-rejected-provider-success-discourages-sdk-retries.4",
+        "openai/chat/collected/error-metadata-rejected-provider-success-discourages-sdk-retries.4",
         "outcome.state",
     ),
     (
-        "openai/chat/hosted/standalone-error-metadata-rejected-provider-success-discourages-sdk-retries.4",
+        "openai/chat/collected/error-metadata-rejected-provider-success-discourages-sdk-retries.4",
         "outcome.status",
     ),
 ];
@@ -100,20 +100,20 @@ fn unscripted(case: &Case) -> bool {
         && case.response.body == b"Internal Server Error"
 }
 
-/// The ruling on failed connections, for collected cases too. Their names don't say how the
-/// provider answered, so `rulings.toml` can't list them.
-fn free_connections(mut rulings: Rulings, cases: &[Case]) -> Rulings {
+/// The exception on failed connections, for collected cases too. Their names don't say how the
+/// provider answered, so `exceptions.toml` can't list them.
+fn free_connections(mut exceptions: Exceptions, cases: &[Case]) -> Exceptions {
     let refused = |case: &&Case| {
-        group(case) == "hosted"
+        group(case) == "collected"
             && matches!(&case.replies()[..], [Reply::Fail(kind)] if kind.starts_with("connect"))
     };
     let ids: Vec<String> = cases.iter().filter(refused).map(|case| case.id.clone()).collect();
-    for ruling in &mut rulings.list {
-        if ruling.id.starts_with("connect-failure-is-free") {
-            ruling.cases.extend(ids.iter().cloned());
+    for exception in &mut exceptions.list {
+        if exception.id.starts_with("connect-failure-is-free") {
+            exception.cases.extend(ids.iter().cloned());
         }
     }
-    rulings
+    exceptions
 }
 
 fn group(case: &Case) -> &str {
@@ -364,7 +364,7 @@ fn run(case: &Case, replies: &[Reply], parse: bool) -> Result<Observed, String> 
     };
     let (response, outcome) = seen.unzip();
     let expected = case.attempts.first();
-    // The provider client proves that nothing was sent. See rulings.toml.
+    // The provider client proves that nothing was sent. See exceptions.toml.
     let unsent = matches!(replies, [Reply::Fail(kind)] if kind.starts_with("connect"));
     let attempt = Attempt {
         call,
@@ -393,7 +393,7 @@ fn every_recorded_chat_case() {
         || Path::new(env!("CARGO_MANIFEST_DIR")).join("../gw-golden"),
         std::path::PathBuf::from,
     );
-    let rulings = Rulings::load(&root.join("rulings.toml")).unwrap().without_runner();
+    let exceptions = Exceptions::load(&root.join("exceptions.toml")).unwrap().without_runner();
     let mut cases = Vec::new();
     let mut elsewhere = 0;
     for Family(family) in families() {
@@ -408,12 +408,12 @@ fn every_recorded_chat_case() {
         }));
         elsewhere += before - cases.len();
     }
-    let rulings = free_connections(rulings, &cases);
+    let exceptions = free_connections(exceptions, &cases);
     let unscripted = cases.iter().filter(|case| unscripted(case)).count();
     println!("{unscripted} cases have no recorded reply. Only their admission is compared.");
     for parse in [false, true] {
         let mut subject = |case: &Case, replies: &[Reply]| run(case, replies, parse);
-        let report = replay(&cases, &mut subject, &rulings, &Options::default());
+        let report = replay(&cases, &mut subject, &exceptions, &Options::default());
         println!("always parse: {parse}. {elsewhere} cases belong to the pipeline.");
         println!("{}", report.text(200));
         let known = |f: &Finding| KNOWN.contains(&(&*f.case, &*f.difference.part));

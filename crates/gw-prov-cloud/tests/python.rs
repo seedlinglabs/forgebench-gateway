@@ -5,7 +5,7 @@
 
 mod common;
 
-use gw_golden::{Options, Rulings};
+use gw_golden::{Options, Exceptions};
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -46,8 +46,8 @@ fn compare(kind: &str) {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
     let now = i64::try_from(now.as_secs()).unwrap();
     let options = Options { clock: Some(now..=now + 3600), random_splits: 2 };
-    let rulings = Rulings::load(Path::new("../gw-golden/rulings.toml")).unwrap().without_runner();
-    let mut report = gw_golden::replay(&cases, &mut common::run, &rulings, &options);
+    let exceptions = Exceptions::load(Path::new("../gw-golden/exceptions.toml")).unwrap().without_runner();
+    let mut report = gw_golden::replay(&cases, &mut common::run, &exceptions, &options);
     // An error text with an unpaired surrogate shows U+FFFD instead of an escape.
     let all = report.findings.len();
     report.findings.retain(|finding| {

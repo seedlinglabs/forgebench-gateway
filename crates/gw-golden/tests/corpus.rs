@@ -3,10 +3,10 @@
 
 use gw_golden::case::{Accounting, Outcome, Sensitive};
 use gw_golden::{
-    Case, Observed, Options, Proof, Reply, Rulings, load_all, replay, scan, source, split,
+    Case, Observed, Options, Proof, Reply, Exceptions, load_all, replay, scan, source, split,
 };
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 fn root() -> PathBuf {
@@ -16,8 +16,8 @@ fn root() -> PathBuf {
 static CASES: LazyLock<Vec<Case>> =
     LazyLock::new(|| load_all(&root().join("corpus"), "*").expect("the corpus loads"));
 
-fn rulings() -> Rulings {
-    Rulings::load(&root().join("rulings.toml")).expect("the rulings load")
+fn exceptions() -> Exceptions {
+    Exceptions::load(&root().join("exceptions.toml")).expect("the exceptions load")
 }
 
 /// A subject that does exactly what was recorded.
@@ -31,7 +31,7 @@ fn echo(case: &Case) -> Observed {
 
 fn check(
     cases: &[Case],
-    rulings: &Rulings,
+    exceptions: &Exceptions,
     change: impl Fn(&Case, &mut Observed),
 ) -> gw_golden::Report {
     let mut subject = |case: &Case, _: &[Reply]| {
@@ -39,7 +39,7 @@ fn check(
         change(case, &mut seen);
         Ok(seen)
     };
-    replay(cases, &mut subject, rulings, &Options { random_splits: 1, clock: None })
+    replay(cases, &mut subject, exceptions, &Options { random_splits: 1, clock: None })
 }
 
 #[test]
@@ -79,7 +79,7 @@ fn every_pair_has_a_buffered_and_a_streamed_case() {
 
 #[test]
 fn the_recording_agrees_with_itself() {
-    let report = check(&CASES, &Rulings::default(), |_, _| {});
+    let report = check(&CASES, &Exceptions::default(), |_, _| {});
     assert!(report.passed(), "{}", report.text(3));
     assert_eq!(report.cases, CASES.len());
 }
@@ -99,7 +99,7 @@ fn one_changed_byte_is_always_found() {
     let expect_all =
         |name: &str, applies: &dyn Fn(&Case) -> bool, change: &dyn Fn(&mut Observed)| {
             let cases: Vec<Case> = cases.iter().filter(|c| applies(c)).cloned().collect();
-            let report = check(&cases, &Rulings::default(), |_, seen| change(seen));
+            let report = check(&cases, &Exceptions::default(), |_, seen| change(seen));
             let failed: BTreeSet<&str> = report.findings.iter().map(|f| f.case.as_str()).collect();
             let missed: Vec<&str> =
                 cases.iter().map(|c| c.id.as_str()).filter(|id| !failed.contains(id)).collect();
@@ -145,13 +145,13 @@ fn one_changed_byte_is_always_found() {
 }
 
 #[test]
-fn rulings_demand_the_ruled_behaviour() {
-    let rulings = rulings();
-    // Python's own behaviour breaks every ruling that applies, and nothing else.
-    let python = check(&CASES, &rulings, |_, _| {});
+fn exceptions_demand_their_behaviour() {
+    let exceptions = exceptions();
+    // Python's own behaviour breaks every exception that applies, and nothing else.
+    let python = check(&CASES, &exceptions, |_, _| {});
     let ruled: BTreeSet<&str> = CASES
         .iter()
-        .filter(|c| rulings.applying(c).iter().any(|r| !r.expect.is_empty()))
+        .filter(|c| exceptions.applying(c).iter().any(|r| !r.expect.is_empty()))
         .map(|c| c.id.as_str())
         .collect();
     let failed: BTreeSet<&str> = python.findings.iter().map(|f| f.case.as_str()).collect();
@@ -160,12 +160,12 @@ fn rulings_demand_the_ruled_behaviour() {
         "{:?}",
         failed.difference(&ruled).take(5).collect::<Vec<_>>()
     );
-    assert_eq!(python.unused(&rulings), Vec::<&str>::new());
+    assert_eq!(python.unused(&exceptions), Vec::<&str>::new());
 
-    // A gateway that follows the rulings passes.
-    let native = check(&CASES, &rulings, |case, seen| {
-        for ruling in rulings.applying(case) {
-            for (part, value) in &ruling.expect {
+    // A gateway that follows the exceptions passes.
+    let native = check(&CASES, &exceptions, |case, seen| {
+        for exception in exceptions.applying(case) {
+            for (part, value) in &exception.expect {
                 let attempts = seen.attempts.as_mut().unwrap();
                 // A part of one of several attempts names it, as in `attempts[1].charged`.
                 let named = part.strip_prefix("attempts[").and_then(|rest| rest.split_once("]."));
@@ -214,12 +214,12 @@ fn a_subject_that_depends_on_the_splits_is_caught() {
     };
     let options = Options::default();
     let normal = of(|c| c.split_sensitive == Sensitive::No && c.id.ends_with("/stream/clean"));
-    let report = replay(&normal, &mut subject, &Rulings::default(), &options);
+    let report = replay(&normal, &mut subject, &Exceptions::default(), &options);
     assert_eq!((report.failed, report.runs), (normal.len(), normal.len() * 23));
     // Where Python varies too, the same subject passes, but only outside the recorded chunks.
     let broken = of(|c| c.split_sensitive >= Sensitive::Response);
     assert!(!broken.is_empty());
-    assert!(replay(&broken, &mut subject, &Rulings::default(), &options).passed());
+    assert!(replay(&broken, &mut subject, &Exceptions::default(), &options).passed());
     let clean: Vec<&str> = CASES
         .iter()
         .filter(|c| c.split_sensitive != Sensitive::No && c.id.ends_with("/stream/clean"))
@@ -290,7 +290,7 @@ fn only_the_envelope_may_be_added_to_a_bare_refusal() {
         text.replacen(r#"{"error":{"message":""#, start, 1).into_bytes()
     };
     let with = |start: &str| {
-        check(&cases, &Rulings::default(), |case, seen| {
+        check(&cases, &Exceptions::default(), |case, seen| {
             seen.response.as_mut().unwrap().body = wrapped(case, start);
         })
         .failed
@@ -308,7 +308,7 @@ fn only_the_envelope_may_be_added_to_a_bare_refusal() {
         .filter(|case| case.response.body.starts_with(br#"{"error":{"message":""#))
         .cloned()
         .collect();
-    let elsewhere = check(&other, &Rulings::default(), |case, seen| {
+    let elsewhere = check(&other, &Exceptions::default(), |case, seen| {
         seen.response.as_mut().unwrap().body = wrapped(case, WRAPPED);
     });
     assert!(!other.is_empty() && elsewhere.failed == other.len());

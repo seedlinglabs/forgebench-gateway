@@ -4,7 +4,7 @@ About 19,500 recorded cases: a client's request, what the provider received and 
 and what happened to the money. They were recorded from the Python gateway with made-up keys, prompts and replies.
 A translator, or the whole gateway, passes when it does the same. [FORMAT.md](FORMAT.md) describes a file.
 
-`rulings.toml` lists where this gateway differs on purpose, with the reason. A case it covers fails if the gateway
+`exceptions.toml` lists where this gateway differs on purpose, with the reason. A case it covers fails if the gateway
 still behaves like the recording, and an entry that no case needs fails the tests of this crate.
 
 ## What is compared

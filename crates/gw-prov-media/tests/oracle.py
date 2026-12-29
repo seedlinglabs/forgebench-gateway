@@ -405,7 +405,7 @@ def b64(data):
 
 
 def odd_json(raw):
-    """True for replies that json.loads takes and the native parser refuses by a ruling."""
+    """True for replies that json.loads takes and the native parser refuses by an exception."""
     def constant(_):
         raise ValueError
     try:
