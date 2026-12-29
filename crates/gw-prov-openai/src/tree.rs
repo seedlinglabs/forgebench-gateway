@@ -1,9 +1,9 @@
 //! Edits of parsed messages and tools. Each function says whether it changed anything, because
 //! only changed parts are written again.
 
-use crate::regex::{self, Bad};
 use crate::request::{Checked, Refusal};
 use gw_types::Value;
+use gw_wire::regex::{self, Bad};
 
 pub(crate) const CACHE: &str = "cache_control";
 const ROLES: [&str; 5] = ["system", "user", "assistant", "tool", "developer"];
@@ -246,7 +246,11 @@ pub(crate) const COMBINATORS: [&str; 6] = ["oneOf", "anyOf", "allOf", "enum", "c
 pub(crate) const MAX_SCHEMA_DEPTH: usize = 128;
 
 fn valid_pattern(value: &str) -> Checked<bool> {
-    match regex::check(value) {
+    let verdict = regex::check(value);
+    if verdict.names_a_character {
+        return Err(Refusal::Unsupported);
+    }
+    match verdict.result {
         Ok(()) => Ok(true),
         Err(Bad::Pattern) => Ok(false),
         Err(Bad::Other) => Err(Refusal::Unsupported),

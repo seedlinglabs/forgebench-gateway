@@ -2,7 +2,6 @@
 //! `providers/azure_chat.py`, as `providers/vertex_chat.py` uses them.
 
 use crate::json::{self, Kind, Node, comma, quote};
-use crate::regex::{self, Check};
 use crate::reply::{Context, NOT_ENCODABLE};
 use crate::request::{named_choice, positive};
 use crate::text::is_name;
@@ -12,6 +11,7 @@ use gw_types::{
     BufferedReply, ErrorKind, GatewayError, Outcome, Proof, ReplyHead, ReplyReader, State,
     StreamStage, mask,
 };
+use gw_wire::regex::{self, Bad};
 use gw_wire::sse::{SseEvents, SseFrame};
 use std::collections::HashSet;
 
@@ -226,10 +226,10 @@ fn clean_tool(tool: &mut Node<'_>) -> Option<(String, bool)> {
 
 /// False for a pattern that Python can't compile. An error where it gives up altogether.
 fn is_pattern(text: &str) -> Result<bool, ()> {
-    match regex::check(text) {
-        Check::Fine => Ok(true),
-        Check::Bad => Ok(false),
-        Check::TooManyRepeats => Err(()),
+    match regex::check(text).result {
+        Ok(()) => Ok(true),
+        Err(Bad::Pattern) => Ok(false),
+        Err(Bad::Other) => Err(()),
     }
 }
 

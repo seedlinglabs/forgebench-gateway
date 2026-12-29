@@ -93,7 +93,7 @@ fn is_integer(value: &OsStr) -> bool {
 
 /// Python's `int(text)`, for ASCII digits. `Some(None)` is a number that SQLite can't store.
 fn integer(text: &str) -> Option<Option<i64>> {
-    let text = text.trim_matches(|c: char| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c));
+    let text = gw_types::text::strip(text);
     let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
     let whole = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
     if !digits.split('_').all(whole) || digits.bytes().filter(|b| *b != b'_').count() > 4300 {

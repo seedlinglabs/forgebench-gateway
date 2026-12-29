@@ -7,7 +7,7 @@
 //! because Python refuses them only when a value that holds one is written again. [`Doc`] says
 //! whether there are any.
 
-use crate::closing::closing_quote;
+use gw_wire::text::string_end;
 use memchr::memchr2;
 use std::borrow::Cow;
 
@@ -192,11 +192,10 @@ impl<'a> Parser<'a> {
         self.at += 1;
         let start = self.at;
         if self.checked {
-            let end = closing_quote(self.b, start)?;
-            self.at = end + 1;
-            let raw = self.text.get(start..end)?;
-            let escaped = memchr::memchr(b'\\', raw.as_bytes()).is_some();
-            return Some(Str { raw, escaped, lone: false });
+            let end = string_end(self.b, start)?;
+            self.at = end.quote + 1;
+            let raw = self.text.get(start..end.quote)?;
+            return Some(Str { raw, escaped: end.escaped, lone: false });
         }
         let (mut escaped, mut lone) = (false, false);
         loop {
@@ -410,7 +409,7 @@ impl<'a> Str<'a> {
 
     /// Python's `not text.strip()`. Most texts answer with their first character.
     pub fn blank(&self) -> bool {
-        Points(self.raw).all(|c| char::from_u32(c).is_some_and(crate::text::is_space))
+        Points(self.raw).all(|c| char::from_u32(c).is_some_and(gw_types::text::is_space))
     }
 
     pub fn starts_with(&self, text: &str) -> bool {
@@ -755,7 +754,7 @@ impl Str<'_> {
                 Some('\r') => out.push_str("\\r"),
                 Some('\t') => out.push_str("\\t"),
                 Some(c) if c == '\\' || c == quote => out.extend(['\\', c]),
-                Some(c) if crate::text::printable(c) => out.push(c),
+                Some(c) if gw_types::text::printable(c) => out.push(c),
                 _ if c < 0x100 => out.push_str(&format!("\\x{c:02x}")),
                 _ if c < 0x10000 => out.push_str(&format!("\\u{c:04x}")),
                 _ => out.push_str(&format!("\\U{c:08x}")),

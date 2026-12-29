@@ -17,6 +17,7 @@ pub mod contract;
 mod markers;
 pub mod multipart;
 pub mod observe;
+pub mod regex;
 mod scan;
 pub mod searches;
 pub mod sse;

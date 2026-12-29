@@ -114,7 +114,6 @@ dependencies = [
  "gw-wire",
  "memchr",
  "simdutf8",
- "unicode-ident",
 ]
 
 [[package]]
@@ -144,6 +143,7 @@ dependencies = [
  "crc32fast",
  "gw-types",
  "memchr",
+ "unicode-ident",
 ]
 
 [[package]]

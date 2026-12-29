@@ -21,7 +21,6 @@ mod models;
 mod modes;
 mod query;
 mod reply;
-mod text;
 mod usage;
 
 pub use cache::{

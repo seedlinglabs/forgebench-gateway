@@ -255,10 +255,10 @@ fn is_plain_rejection(body: &[u8]) -> bool {
             error.as_object().is_some_and(|members| {
                 known(&["type", "message", "code", "param"], members)
                     && members.iter().all(|(_, v)| v.is_null() || v.as_str().is_some())
-            }) && error.get("message").and_then(Value::as_str).is_some_and(|m| {
-                !m.trim_matches(|c: char| c.is_whitespace() || ('\x1c'..='\x1f').contains(&c))
-                    .is_empty()
-            })
+            }) && error
+                .get("message")
+                .and_then(Value::as_str)
+                .is_some_and(|m| !gw_types::text::strip(m).is_empty())
         })
 }
 

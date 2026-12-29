@@ -1,21 +1,11 @@
 //! Text checks as Python makes them.
 
-use crate::unicode;
+use gw_types::text::{is_blank, is_word};
 use gw_types::{PyStyle, Secret, Value, py_dumps};
-
-/// `str.isspace`. Rust leaves out the four separators below the space.
-fn space(c: char) -> bool {
-    c.is_whitespace() || ('\x1c'..='\x1f').contains(&c)
-}
-
-/// `str.strip()`.
-pub(crate) fn strip(text: &str) -> &str {
-    text.trim_matches(space)
-}
 
 /// `bool(text.strip())`.
 pub(crate) fn visible(text: &str) -> bool {
-    text.chars().any(|c| !space(c))
+    !is_blank(text)
 }
 
 /// `_text(value, limit)` of `transcription.py`. The limit is in characters.
@@ -34,7 +24,7 @@ pub(crate) fn extension(name: &str) -> Option<&str> {
     let (stem, extension) = name.rsplit_once('.')?;
     let mut chars = stem.chars();
     let first = chars.next()?;
-    let part = |c: char| c == ' ' || c == '-' || unicode::word(c);
+    let part = |c: char| c == ' ' || c == '-' || is_word(c);
     (name.len() <= 255
         && part(first)
         && chars.clone().count() <= 248
@@ -109,7 +99,6 @@ mod tests {
         assert!(!audio_type("audio/wav; codecs=1") && deepgram_type("audio/_"));
         assert!(!audio_type("audioé") && !visible("\x1f\u{85}\u{3000}"));
         assert!(short("éé", 2) && !short("ééé", 2) && !short("a\0", 9));
-        assert_eq!(strip("\x1c a \u{2028}"), "a");
         assert_eq!(quoted("a\"\n€"), r#""a\"\n€""#);
     }
 }

@@ -15,7 +15,6 @@ mod operations;
 mod request;
 mod rerank;
 mod text;
-mod unprintable;
 mod vectors;
 
 pub use cache_key::cache_key;
@@ -113,7 +112,7 @@ impl Translator for Units {
     fn supports(&self, model: &str) -> bool {
         match self.family.0 {
             _ if model.is_empty() || !text::is_stripped(model) => false,
-            CUSTOMER => text::is_printable(model),
+            CUSTOMER => gw_types::text::is_printable(model),
             "azure" => openai::is_deployment(model),
             _ => true,
         }

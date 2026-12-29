@@ -1,9 +1,9 @@
 //! An operator's UTC balances in one read-only transaction, as `valkey_report.py` reads them.
-use crate::blank;
 use crate::client::Transport;
 use crate::date::UtcDay;
 use crate::ledger::{MoneyError, Snapshot, integer, month_key};
 use crate::resp::{Reply, command};
+use gw_types::text::is_blank;
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct CalendarReport {
@@ -38,7 +38,7 @@ pub async fn read_calendar_report(
     if !(1..=2048).contains(&(daily.len() + monthly.len())) {
         return Err(MoneyError::Invalid("Expected 1 to 2,048 budget scopes"));
     }
-    if blank(namespace) || daily.iter().chain(monthly).any(|name| blank(name)) {
+    if is_blank(namespace) || daily.iter().chain(monthly).any(|name| is_blank(name)) {
         return Err(MoneyError::Invalid("Expected a nonempty ledger or scope name"));
     }
     let key = month_key(namespace, &day.month());

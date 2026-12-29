@@ -16,7 +16,9 @@ mod mask;
 mod policy;
 mod shortage;
 mod store;
+pub mod text;
 mod translate;
+mod unicode;
 
 pub use crate::admission::*;
 pub use crate::call::*;

@@ -3,7 +3,7 @@
 
 use crate::token_count::count_tokens;
 use crate::tokenizer::{OfflineTokenizers, VocabularyError};
-use crate::unicode::is_printable;
+use gw_types::text::printable;
 use gw_types::{JsonText, PyStyle, Value, py_dumps};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -52,7 +52,7 @@ impl CountRequest {
         let alias = body.get("model").and_then(Value::as_str).filter(|model| {
             // The space is the only white space that is printable.
             model.chars().any(|c| c != ' ')
-                && model.chars().all(is_printable)
+                && model.chars().all(printable)
                 && model.chars().count() <= 512
         });
         let Some(alias) = alias.map(str::to_owned) else {

@@ -5,7 +5,6 @@
 //! event.
 
 use crate::alias::Alias;
-use crate::closing::closing_quote;
 use crate::hide::{Errors, hidden, reports};
 use crate::json::{Kind, Node, parse, quoted, strict};
 use crate::sizing::Scan;
@@ -17,6 +16,7 @@ use gw_types::{
     StreamStage, Target, Translator, Value, py_dumps,
 };
 use gw_wire::observe::{Ending, Evidence, UsageObserver, buffered, usage_value};
+use gw_wire::text::string_end;
 use std::sync::Arc;
 
 pub(crate) const FAMILY: Family = Family("anthropic");
@@ -79,10 +79,10 @@ fn is_list_of_objects(raw: &[u8]) -> bool {
         match c {
             b' ' | b'\n' | b'\r' | b'\t' => continue,
             b'"' => {
-                let Some(end) = closing_quote(raw, at).filter(|_| depth > 1) else {
+                let Some(end) = string_end(raw, at).filter(|_| depth > 1) else {
                     return false;
                 };
-                at = end + 1;
+                at = end.quote + 1;
             }
             b'[' if depth == 0 => (depth, fresh) = (1, true),
             b'{' if depth == 1 && fresh => (depth, fresh, found) = (2, false, true),
@@ -106,7 +106,7 @@ pub(crate) fn with_model(text: &JsonText, model: &str) -> Result<Body, GatewayEr
 
 impl Translator for AnthropicMessages {
     fn supports(&self, model: &str) -> bool {
-        !model.is_empty() && model == model.trim_matches(crate::json::is_space)
+        !model.is_empty() && model == model.trim_matches(gw_types::text::is_space)
     }
 
     fn prepare(&self, req: &ApiRequest, target: &Target) -> Result<Prepared, GatewayError> {

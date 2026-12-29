@@ -20,7 +20,6 @@ mod quantity;
 mod reply;
 mod speech;
 mod text;
-mod unicode;
 pub mod upload;
 
 pub use quantity::{Quantity, quantity};
@@ -88,7 +87,7 @@ struct Request {
 impl Translator for Media {
     /// Which Groq models exist is checked with the catalog, when the configuration is loaded.
     fn supports(&self, model: &str) -> bool {
-        !model.is_empty() && text::strip(model) == model
+        !model.is_empty() && gw_types::text::strip(model) == model
     }
 
     fn prepare(&self, req: &ApiRequest, target: &Target) -> Result<Prepared, GatewayError> {

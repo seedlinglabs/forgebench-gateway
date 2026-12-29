@@ -14,7 +14,6 @@ gw-types = { path = "../gw-types" }
 gw-wire = { path = "../gw-wire" }
 memchr = "2"
 simdutf8 = "0.1"
-unicode-ident = "1"
 
 [dev-dependencies]
 gw-golden = { path = "../gw-golden" }

@@ -2,7 +2,7 @@
 //! transaction that the caller opened with `BEGIN IMMEDIATE`, or `BEGIN` for reads.
 
 use crate::files::{ensure_attempt_kind, has_attempt_kind, has_group_schema};
-use crate::text::{blank, dump_list, py_int, valid_request_id};
+use crate::text::{dump_list, is_blank, py_int, valid_request_id};
 use gw_types::{Balance, PyStyle, Shortage, StoreError, Units};
 use rusqlite::{Connection, OptionalExtension, Row, params, types::ValueRef};
 use std::collections::BTreeSet;
@@ -79,7 +79,7 @@ pub(crate) struct Attempt<'a> {
 }
 impl<'a> Attempt<'a> {
     pub(crate) fn new(id: &'a str, estimate: Units) -> Result<Self> {
-        if blank(id) {
+        if is_blank(id) {
             return Err(LedgerError::Invalid("Expected a nonempty attempt ID"));
         }
         Ok(Self { id, estimate: amount(estimate)? })

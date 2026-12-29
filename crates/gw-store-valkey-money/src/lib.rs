@@ -58,12 +58,3 @@ pub fn stderr_log() -> Log {
         let _ = writeln!(std::io::stderr(), "{level:?}: {message}");
     })
 }
-
-/// Whitespace as Python's `str.isspace` sees it.
-fn py_space(c: char) -> bool {
-    c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
-}
-
-fn blank(text: &str) -> bool {
-    text.chars().all(py_space)
-}

@@ -4,11 +4,12 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use sha1::{Digest, Sha1};
 
+use crate::Clock;
 use crate::client::{Lost, Transport};
 use crate::date::{UtcDay, month_days};
 use crate::resp::{Reply, put_bulk, put_count};
 use crate::running::Running;
-use crate::{Clock, blank};
+use gw_types::text::is_blank;
 use gw_types::{Shortage, Units};
 
 /// The Python source text, byte for byte. Its SHA-1 names it on the server.
@@ -300,7 +301,7 @@ impl CalendarBudget {
         clock: Clock,
     ) -> Result<Self, MoneyError> {
         let all = || limits.daily.iter().chain(&limits.monthly);
-        if blank(namespace) || all().any(|(scope, _)| blank(scope)) {
+        if is_blank(namespace) || all().any(|(scope, _)| is_blank(scope)) {
             return Err(MoneyError::Invalid("Expected a nonempty ledger or scope name"));
         }
         // Bound script work and stay well within Lua's unpack stack limit.
@@ -360,7 +361,7 @@ impl CalendarBudget {
     fn original(&self, attempt: &str) -> Result<Arc<Day>, MoneyError> {
         {
             let days = self.days.lock().unwrap_or_else(PoisonError::into_inner);
-            let known = |day: &&Arc<Day>| attempt.strip_prefix(&*day.label).is_some_and(|rest| !blank(rest));
+            let known = |day: &&Arc<Day>| attempt.strip_prefix(&*day.label).is_some_and(|rest| !is_blank(rest));
             if let Some(day) = days.iter().find(known) {
                 return Ok(day.clone());
             }
@@ -585,7 +586,7 @@ pub enum MonthError {
 
 async fn manage(transport: &dyn Transport, namespace: &str, month: &str, op: &str) -> Result<String, MonthError> {
     let (first, last) = month_days(month).ok_or(MonthError::Invalid)?;
-    if blank(namespace) {
+    if is_blank(namespace) {
         return Err(MonthError::Invalid);
     }
     let key = month_key(namespace, month);

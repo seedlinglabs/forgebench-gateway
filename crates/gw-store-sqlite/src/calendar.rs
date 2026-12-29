@@ -1,6 +1,6 @@
 //! Scope names per UTC day and month, as `calendar_budgets.py` writes them.
 
-use crate::text::{blank, dump_list, parse_list, string_list};
+use crate::text::{dump_list, is_blank, parse_list, string_list};
 use gw_types::{JsonText, PyStyle, Value};
 
 pub const CLIENT_NAMESPACE: &str = "standalone-policy-client";
@@ -80,7 +80,7 @@ pub fn parse_scope(scope: &str) -> Option<ScopeParts> {
     };
     let known = version == "calendar-v1"
         && (namespace == CLIENT_NAMESPACE || namespace == TEAM_NAMESPACE)
-        && !blank(&owner)
+        && !is_blank(&owner)
         && valid_label(period, &label)
         && scope_name(&namespace, &owner, period, &label) == scope;
     known.then_some(ScopeParts { namespace, owner, period, label })

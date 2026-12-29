@@ -1,8 +1,9 @@
 //! What every request builder shares.
 
 use crate::node::Node;
-use crate::text::{is_filled, is_printable, quoted};
+use crate::text::{is_filled, quoted};
 use bytes::Bytes;
+use gw_types::text::is_printable;
 use gw_types::{
     ApiRequest, AuthStyle, Body, Destination, GatewayError, Outbound, ReplyHead, Splice, Target,
 };

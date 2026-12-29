@@ -90,7 +90,7 @@ fn speech_type(head: &ReplyHead) -> Option<&'static str> {
         .map(|(_, value)| &**value)
         .collect();
     let joined = values.join(", ");
-    let mime = crate::text::strip(joined.split(';').next().unwrap_or_default()).to_lowercase();
+    let mime = gw_types::text::strip(joined.split(';').next().unwrap_or_default()).to_lowercase();
     if mime == OCTETS {
         return Some(OCTETS);
     }

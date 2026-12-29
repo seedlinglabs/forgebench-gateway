@@ -4,7 +4,7 @@
 //! all of that and the gateway mostly passes it on, so this reader accepts it too and notes it in
 //! [`Cursor::seen`]. Errors have the text that Python shows to clients.
 
-use crate::closing::closing_quote;
+use gw_wire::text::string_end;
 use std::borrow::Cow;
 use std::ops::Range;
 
@@ -259,14 +259,11 @@ impl<'a, const CHECK: bool> Cursor<'a, CHECK> {
     /// The end of a valid string.
     #[inline]
     fn closing_quote(&mut self, start: usize) -> Read<Text> {
-        let Some(end) = closing_quote(self.b, start) else {
+        let Some(end) = string_end(self.b, start) else {
             return self.fail(start - 1, Why::Unterminated);
         };
-        self.at = end + 1;
-        // Only names are asked about this, and names are short.
-        let inner = self.b.get(start..end).unwrap_or_default();
-        let escaped = inner.len() >= 256 || inner.contains(&b'\\');
-        Ok(Text { inner: start..end, escaped })
+        self.at = end.quote + 1;
+        Ok(Text { inner: start..end.quote, escaped: end.escaped })
     }
 
     fn escape(&mut self, i: usize, begin: usize) -> Read<usize> {

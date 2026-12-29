@@ -97,20 +97,3 @@ fn options() {
         assert_eq!(expected[family], serde_json::json!(translator.chat_options(model)), "{family}");
     }
 }
-
-/// Patterns recorded for the Blood port of the same checks.
-#[test]
-#[ignore = "needs ../blood/translate"]
-fn patterns() {
-    let file = "../../../blood/translate/fixtures/regex.jsonl";
-    let text = std::fs::read_to_string(file).unwrap();
-    let mut count = 0;
-    for line in text.lines() {
-        let case: serde_json::Value = serde_json::from_str(line).unwrap();
-        let expected = case["expect"].as_str().unwrap();
-        let got = gw_prov_cloud::check_pattern(case["pattern"].as_str().unwrap());
-        assert!(expected == got || expected.starts_with("crash"), "{line}: {got}");
-        count += 1;
-    }
-    println!("{count} patterns");
-}

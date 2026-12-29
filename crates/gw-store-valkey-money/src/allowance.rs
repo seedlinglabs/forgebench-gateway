@@ -146,7 +146,7 @@ impl AllowanceBudget {
                 && i128::from(attempt.estimate) <= allowance.free
                 && allowance.count < OPEN
                 && Instant::now() < allowance.until
-                && attempt.id.strip_prefix(&*allowance.label).is_some_and(|rest| !crate::blank(rest))
+                && attempt.id.strip_prefix(&*allowance.label).is_some_and(|rest| !gw_types::text::is_blank(rest))
             {
                 allowance.free -= i128::from(attempt.estimate);
                 allowance.count += 1;

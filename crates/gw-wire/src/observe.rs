@@ -14,6 +14,7 @@ use crate::usage::{
     message_usage, responses_details, responses_usage, valid_message, valid_message_input,
     verified_response_usage,
 };
+use gw_types::text::is_blank;
 use gw_types::{Family, GatewayError, Operation, Outcome, Proof, State, TokenUsage, Value};
 
 /// Usage as it was reported.
@@ -374,7 +375,7 @@ impl UsageObserver {
             // The opening output count never replaces a missing final one.
             self.usage_final = matches!(self.family.0, "anthropic" | "anthropic_compatible")
                 && self.input_seen
-                && reason.and_then(Value::as_str).is_some_and(|s| !blank(s))
+                && reason.and_then(Value::as_str).is_some_and(|s| !is_blank(s))
                 && usage.get("output_tokens").and_then(Value::as_u64).is_some()
                 && valid_message_input(&merged);
         } else {
@@ -496,11 +497,6 @@ fn same(a: &Value, b: &Value) -> bool {
             _ => a == b,
         },
     }
-}
-
-/// Python's `not text.strip()`. It also strips four separators Rust doesn't call whitespace.
-fn blank(text: &str) -> bool {
-    text.chars().all(|c| c.is_whitespace() || matches!(c, '\u{1c}'..='\u{1f}'))
 }
 
 /// The `usage` member of a buffered reply, from its raw text. Like Python it accepts `NaN`, infinities

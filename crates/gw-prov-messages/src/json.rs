@@ -5,8 +5,8 @@
 //! the client sees them. Text need not be UTF-8: [`strict`] checks that, and the alias rewrite
 //! must work without it.
 
-use crate::closing::closing_quote;
 use gw_types::Value;
+use gw_wire::text::string_end;
 use std::borrow::Cow;
 use std::collections::HashMap;
 
@@ -242,10 +242,10 @@ impl<'a> Parser<'a> {
     fn string(&mut self) -> Result<bool, Problem> {
         let start = self.at;
         if self.checked
-            && let Some(end) = closing_quote(self.b, start + 1)
+            && let Some(end) = string_end(self.b, start + 1)
         {
-            self.at = end + 1;
-            return Ok(memchr::memchr(b'\\', &self.b[start..end]).is_some());
+            self.at = end.quote + 1;
+            return Ok(end.escaped);
         }
         let open = Err(Problem::At(start, "Unterminated string starting at"));
         self.at += 1;
@@ -594,16 +594,6 @@ pub(crate) fn quoted(text: &str) -> Vec<u8> {
     let value = Value::from(text);
     // Only depth and numbers can make this fail.
     gw_types::py_dumps(&value, gw_types::PyStyle::CompactUnicode).unwrap_or_default().into_bytes()
-}
-
-/// `not text.strip()`. Python also strips the four ASCII separators.
-pub(crate) fn blank(text: &str) -> bool {
-    text.chars().all(is_space)
-}
-
-/// `str.isspace` for one character.
-pub(crate) fn is_space(c: char) -> bool {
-    c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
 }
 
 #[cfg(test)]

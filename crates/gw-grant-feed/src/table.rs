@@ -6,6 +6,7 @@
 use crate::grants::Refusal;
 use crate::wire::{Change, RawGrant};
 use gw_types::Caller;
+use gw_types::text::is_blank;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -99,14 +100,9 @@ impl Sets {
     }
 }
 
-/// `str.isspace`, which `str.strip` uses.
-fn blank(text: &str) -> bool {
-    text.chars().all(|c| c.is_whitespace() || ('\x1c'..='\x1f').contains(&c))
-}
-
 fn entry(raw: RawGrant, sets: &mut Sets) -> Result<Entry, &'static str> {
     let RawGrant { digest, client_id, models, operations, expires_at } = raw;
-    if blank(&client_id) {
+    if is_blank(&client_id) {
         return Err("client_id is blank");
     }
     if models.0.iter().any(String::is_empty) {

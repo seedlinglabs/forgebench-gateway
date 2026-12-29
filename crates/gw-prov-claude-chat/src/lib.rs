@@ -7,16 +7,11 @@
 //! Text and images of a request are copied as they were written, never decoded and encoded again.
 
 mod anthropic;
-mod closing;
-#[cfg(test)]
-mod fixtures;
 mod json;
 mod partner;
-mod regex;
 mod reply;
 mod request;
 mod size;
-mod tables;
 mod text;
 mod usage;
 mod vertex;

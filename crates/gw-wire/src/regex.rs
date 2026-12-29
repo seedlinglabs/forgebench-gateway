@@ -1,15 +1,15 @@
 //! Whether Python's `re.compile` accepts a pattern.
 //!
-//! OpenAI refuses tool schemas with patterns it can't compile, so the gateway drops a `pattern`
+//! Providers refuse tool schemas with patterns they can't compile, so the gateway drops a `pattern`
 //! that Python can't compile either. This follows `re/_parser.py` of Python 3.12 closely, token
 //! by token, but keeps only what decides about validity: the kind and the width of each item.
 
 /// Why `re.compile` raises.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum Bad {
-    /// `re.error`: the pattern is dropped.
+pub enum Bad {
+    /// `re.error`: not a pattern.
     Pattern,
-    /// Another exception, such as a repetition count that is too large. The request is refused.
+    /// Another exception, such as a repetition count that is too large.
     Other,
 }
 
@@ -97,9 +97,20 @@ struct Parser {
     /// A look-behind has no fixed width. Python notices after parsing.
     loose: bool,
     repeats: bool,
+    named: bool,
 }
 
-pub(crate) fn check(pattern: &str) -> Result<(), Bad> {
+/// The answer for one pattern.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Verdict {
+    /// Whether `re.compile` accepts it.
+    pub result: Result<(), Bad>,
+    /// It holds `\\N{NAME}`. This crate doesn't know all names, so it only checks the characters.
+    pub names_a_character: bool,
+}
+
+/// Judge a pattern without compiling it.
+pub fn check(pattern: &str) -> Verdict {
     let mut p = Parser {
         text: pattern.chars().collect(),
         index: 0,
@@ -111,20 +122,26 @@ pub(crate) fn check(pattern: &str) -> Result<(), Bad> {
         look_behind: None,
         loose: false,
         repeats: false,
+        named: false,
     };
-    p.advance()?;
-    p.alternatives(false, 0)?;
-    if p.flags & ASCII != 0 && p.flags & UNICODE != 0 {
-        return Err(Bad::Other);
-    }
-    let template = p.flags & TEMPLATE != 0 && p.repeats;
-    if p.next.is_some() || p.condition >= p.widths.len() || p.loose || template {
-        return Err(Bad::Pattern);
-    }
-    Ok(())
+    let result = p.whole();
+    Verdict { result, names_a_character: p.named }
 }
 
 impl Parser {
+    fn whole(&mut self) -> Parse<()> {
+        self.advance()?;
+        self.alternatives(false, 0)?;
+        if self.flags & ASCII != 0 && self.flags & UNICODE != 0 {
+            return Err(Bad::Other);
+        }
+        let template = self.flags & TEMPLATE != 0 && self.repeats;
+        if self.next.is_some() || self.condition >= self.widths.len() || self.loose || template {
+            return Err(Bad::Pattern);
+        }
+        Ok(())
+    }
+
     fn advance(&mut self) -> Parse<()> {
         let Some(&c) = self.text.get(self.index) else {
             self.next = None;
@@ -232,9 +249,13 @@ impl Parser {
                 if !self.accept('{')? {
                     return Err(Bad::Pattern);
                 }
-                self.until('}')?;
-                // This needs the table of all character names. Refuse instead of guessing.
-                Err(Bad::Other)
+                let name = self.until('}')?;
+                self.named = true;
+                if name.chars().all(|c| c.is_ascii_alphanumeric() || c == ' ' || c == '-') {
+                    literal(0xfffd)
+                } else {
+                    Err(Bad::Pattern)
+                }
             }
             '0'..='7' if in_set => {
                 let first = c.to_digit(8).unwrap_or_default();
@@ -624,7 +645,7 @@ mod tests {
             "a{1",
             r"\/",
         ] {
-            assert_eq!(check(good), Ok(()), "{good}");
+            assert_eq!(check(good).result, Ok(()), "{good}");
         }
         for bad in [
             "(",
@@ -658,9 +679,20 @@ mod tests {
             r"\z",
             r"[\8]",
         ] {
-            assert_eq!(check(bad), Err(Bad::Pattern), "{bad}");
+            assert_eq!(check(bad).result, Err(Bad::Pattern), "{bad}");
         }
-        assert_eq!(check("a{4294967295}"), Err(Bad::Other));
-        assert_eq!(check(&"(".repeat(100_000)), Err(Bad::Pattern));
+        assert_eq!(check("a{4294967295}").result, Err(Bad::Other));
+        assert_eq!(check(&"(".repeat(100_000)).result, Err(Bad::Pattern));
+    }
+    #[test]
+    fn odd_flags_names_and_characters() {
+        for good in ["(?t)a", "(?P<\u{2118}>a)", "(?P<\u{2177}>a)(?P=\u{2177})"] {
+            assert_eq!(check(good).result, Ok(()), "{good}");
+        }
+        assert_eq!(check("(?a)(?u)").result, Err(Bad::Other));
+        let named = check(r"\N{BULLET}+");
+        assert!(named.names_a_character && named.result.is_ok());
+        let broken = check(r"\N{BULLET");
+        assert!(!broken.names_a_character && broken.result == Err(Bad::Pattern));
     }
 }

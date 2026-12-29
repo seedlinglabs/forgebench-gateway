@@ -74,7 +74,8 @@ impl UtcDay {
     /// The day in an attempt ID, if it is in its one valid form with a nonblank rest.
     pub fn of_attempt(attempt: &str) -> Option<Self> {
         let b = attempt.as_bytes();
-        if b.len() < 12 || b[4] != b'-' || b[7] != b':' || b[10] != b':' || crate::blank(attempt.get(11..)?) {
+        if b.len() < 12 || b[4] != b'-' || b[7] != b':' || b[10] != b':' || gw_types::text::is_blank(attempt.get(11..)?)
+        {
             return None;
         }
         Self::new(digits(&b[..4])?, digits(&b[5..7])?, digits(&b[8..10])?)

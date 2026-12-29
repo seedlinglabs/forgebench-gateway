@@ -1,7 +1,7 @@
 //! Inline documents (`gateway_core/document_probe.py`).
 
 use crate::base64::decode_padded;
-use crate::unicode::is_word;
+use gw_types::text::is_word;
 use memchr::memmem;
 
 /// The bytes of a `data:<mime>;base64,...` URI.

@@ -52,6 +52,7 @@ dependencies = [
  "gw-types",
  "memchr",
  "serde_json",
+ "unicode-ident",
 ]
 
 [[package]]

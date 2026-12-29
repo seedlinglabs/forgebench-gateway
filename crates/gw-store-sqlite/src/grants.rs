@@ -2,7 +2,7 @@
 //! Ported from `client_keys.py`.
 
 use crate::KeyError;
-use crate::text::blank;
+use crate::text::is_blank;
 use gw_types::{BoxFuture, Caller, KeyStore, StoreError};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -22,7 +22,7 @@ pub struct ClientAccess {
 }
 impl ClientAccess {
     pub fn check(&self) -> Result<(), KeyError> {
-        if blank(&self.client_id) {
+        if is_blank(&self.client_id) {
             return Err(KeyError::Invalid("Expected a client identifier"));
         }
         if self.models.iter().any(String::is_empty) {

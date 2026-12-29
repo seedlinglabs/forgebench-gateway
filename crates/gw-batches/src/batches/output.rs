@@ -8,7 +8,7 @@
 use crate::batches::pricing::{Quote, count, verify_totals};
 use crate::error::{EVIDENCE, Result, evidence};
 use crate::files::input::{Endpoint, width};
-use crate::text::{blank, digest, get, is_model, object};
+use crate::text::{digest, get, is_blank, is_model, object};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use bytes::Bytes;
@@ -52,7 +52,7 @@ pub(crate) fn project(raw: &[u8], kind: &str, quote: &Quote<'_>, keep: bool) -> 
         evidence(line.len() <= MAX_LINE)?;
         let row = JsonText::client(Bytes::copy_from_slice(line)).map_err(|_| EVIDENCE)?.value();
         let id = row.get("custom_id").and_then(Value::as_str).ok_or(EVIDENCE)?;
-        evidence(!blank(id) && id.chars().count() <= 128)?;
+        evidence(!is_blank(id) && id.chars().count() <= 128)?;
         let key = digest(id.as_bytes());
         // Unknown and repeated rows both end here.
         let cap = remaining.remove(&*key).ok_or(EVIDENCE)?;
@@ -228,7 +228,7 @@ fn failure(row: &Value) -> Result<(Value, Value)> {
         Some(value) => value.as_str().ok_or(EVIDENCE),
     };
     let (code, message) = (text("code")?, text("message")?);
-    evidence(!blank(code) || !blank(message))?;
+    evidence(!is_blank(code) || !is_blank(message))?;
     let code = match code {
         "batch_expired" | "batch_cancelled" => code,
         _ => "batch_request_failed",

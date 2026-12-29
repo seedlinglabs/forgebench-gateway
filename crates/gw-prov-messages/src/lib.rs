@@ -32,7 +32,6 @@ mod checked;
 mod checked_chat;
 mod checked_messages;
 mod checked_responses;
-mod closing;
 mod customer;
 mod encoding;
 mod headers;
@@ -40,7 +39,6 @@ mod hide;
 mod json;
 mod native;
 mod sizing;
-mod unprintable;
 
 pub use checked_chat::{check_chat_reply, check_chat_stream, check_customer_chat_reply};
 pub use checked_messages::{

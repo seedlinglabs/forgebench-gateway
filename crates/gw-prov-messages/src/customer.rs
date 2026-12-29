@@ -4,12 +4,12 @@
 //! follow a closed list: anything not named here is refused, and the final counters are held
 //! back until the stream has ended properly.
 
-use crate::json::{Node, blank, client, compact, quoted, strict};
+use crate::json::{Node, client, compact, quoted, strict};
 use crate::native::{Usage, validate, with_model};
 use crate::sizing::Scan;
-use crate::unprintable::printable;
 use crate::{headers, sizing};
 use bytes::Bytes;
+use gw_types::text::{is_blank, is_printable, is_space};
 use gw_types::{
     ApiRequest, AuthStyle, BufferedReply, Destination, Family, GatewayError, Operation, Outbound,
     Outcome, Prepared, ReplyHead, ReplyReader, Secret, StreamStage, Target, Translator, Value,
@@ -59,7 +59,7 @@ fn has_text(node: &Node<'_>) -> bool {
     let plain = |b: &u8| b.is_ascii_graphic() && *b != b'\\';
     node.is_text()
         && (node.inner().first().is_some_and(plain)
-            || node.string().is_some_and(|text| !blank(&text)))
+            || node.string().is_some_and(|text| !is_blank(&text)))
 }
 
 /// A text, or a list of plain text blocks.
@@ -89,7 +89,7 @@ fn check_request(req: &ApiRequest, target: &Target) -> Option<(String, u64)> {
     let body = client(&req.text)?;
     require(body.only(&REQUEST))?;
     let model = body.get("model")?.string()?;
-    require(!blank(&model) && model.chars().all(printable))?;
+    require(!is_blank(&model) && is_printable(&model))?;
     let turns = body.get("messages")?.array()?;
     require(
         !turns.is_empty()
@@ -133,9 +133,7 @@ fn valid_host(host: &str) -> bool {
 
 impl Translator for CustomerMessages {
     fn supports(&self, model: &str) -> bool {
-        !model.is_empty()
-            && model == model.trim_matches(crate::json::is_space)
-            && model.chars().all(printable)
+        !model.is_empty() && model == model.trim_matches(is_space) && is_printable(model)
     }
 
     /// Python also hides the customer's host and model.

@@ -45,7 +45,7 @@ impl Endpoint {
 
     /// `redis://`, `rediss://` with optional credentials, port and database, or `unix:///path`.
     pub fn parse(url: &str) -> Option<Self> {
-        if url.chars().any(|c| crate::py_space(c) || c < ' ') {
+        if url.chars().any(|c| gw_types::text::is_space(c) || c < ' ') {
             return None;
         }
         let (scheme, rest) = url.split_once(':')?;

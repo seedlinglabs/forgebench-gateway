@@ -114,7 +114,7 @@ fn repr_str_len(text: &str) -> u64 {
         .map(|c| match c {
             '\'' if !double => 2,
             '\\' | '\n' | '\r' | '\t' => 2,
-            _ if crate::unicode::is_printable(c) => c.len_utf8() as u64,
+            _ if gw_types::text::printable(c) => c.len_utf8() as u64,
             '\0'..='\u{ff}' => 4,
             '\0'..='\u{ffff}' => 6,
             _ => 10,

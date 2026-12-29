@@ -1,8 +1,6 @@
 //! Text that Python would have made.
 
-use crate::unprintable::printable;
-use gw_types::{Number, Value};
-use std::fmt::Write as _;
+use gw_types::{Number, Value, text};
 
 /// Python's `str(value)`.
 pub(crate) fn str_of(value: &Value) -> String {
@@ -23,7 +21,7 @@ fn repr(value: &Value, out: &mut String) {
         Value::Bool(true) => out.push_str("True"),
         Value::Bool(false) => out.push_str("False"),
         Value::Number(number) => repr_number(number, out),
-        Value::String(text) => repr_str(text, out),
+        Value::String(value) => text::repr(value, out),
         Value::Array(items) => {
             out.push('[');
             for (i, item) in items.iter().enumerate() {
@@ -36,7 +34,7 @@ fn repr(value: &Value, out: &mut String) {
             out.push('{');
             for (i, (name, item)) in members.iter().enumerate() {
                 out.push_str(if i > 0 { ", " } else { "" });
-                repr_str(name, out);
+                text::repr(name, out);
                 out.push_str(": ");
                 repr(item, out);
             }
@@ -54,30 +52,6 @@ fn repr_number(number: &Number, out: &mut String) {
         Some(text) => out.push_str(text.as_str()),
         None => out.push_str(if value > 0.0 { "inf" } else { "-inf" }),
     }
-}
-
-fn repr_str(text: &str, out: &mut String) {
-    let quote = if text.contains('\'') && !text.contains('"') { '"' } else { '\'' };
-    out.push(quote);
-    for c in text.chars() {
-        // Writing to a String can't fail.
-        let _ = match c {
-            '\n' => out.write_str("\\n"),
-            '\r' => out.write_str("\\r"),
-            '\t' => out.write_str("\\t"),
-            _ if c == quote || c == '\\' => write!(out, "\\{c}"),
-            _ if printable(c) => out.write_char(c),
-            '\0'..='\u{ff}' => write!(out, "\\x{:02x}", u32::from(c)),
-            '\0'..='\u{ffff}' => write!(out, "\\u{:04x}", u32::from(c)),
-            _ => write!(out, "\\U{:08x}", u32::from(c)),
-        };
-    }
-    out.push(quote);
-}
-
-/// Python's `str.isspace` for one character.
-pub(crate) fn is_space(c: char) -> bool {
-    c.is_whitespace() || matches!(c, '\u{1c}'..='\u{1f}')
 }
 
 #[cfg(test)]

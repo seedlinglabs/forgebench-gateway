@@ -1,6 +1,6 @@
-//! Character classes as Python and tiktoken see them.
+//! Character classes as tiktoken sees them.
 
-use crate::unicode_tables::{CLASSES, PRINTABLE, WORD};
+use crate::unicode_tables::CLASSES;
 
 /// Letter classes of the tokenizer patterns.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -36,18 +36,4 @@ pub(crate) fn class(c: char) -> Class {
         5 => Class::Number,
         _ => Class::Other,
     }
-}
-
-fn inside(table: &[u32], c: char) -> bool {
-    table.partition_point(|start| *start <= c as u32) % 2 == 1
-}
-
-/// `\w` of a Python `str` pattern.
-pub(crate) fn is_word(c: char) -> bool {
-    if c.is_ascii() { c.is_ascii_alphanumeric() || c == '_' } else { inside(&WORD, c) }
-}
-
-/// `str.isprintable` for one character.
-pub(crate) fn is_printable(c: char) -> bool {
-    if c.is_ascii() { (' '..='~').contains(&c) } else { inside(&PRINTABLE, c) }
 }

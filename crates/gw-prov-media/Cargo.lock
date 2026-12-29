@@ -284,6 +284,7 @@ dependencies = [
  "crc32fast",
  "gw-types",
  "memchr",
+ "unicode-ident",
 ]
 
 [[package]]

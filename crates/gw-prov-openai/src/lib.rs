@@ -6,18 +6,15 @@
 //! Streams are relayed event by event with the client's model name.
 
 mod catalog;
-mod closing;
 mod history;
 mod options;
 mod plain;
 mod pyjson;
 mod pytext;
-mod regex;
 mod relay;
 mod reply;
 mod request;
 mod tree;
-mod unprintable;
 
 pub use crate::history::portable_history;
 pub use crate::relay::HideUsage;
@@ -92,7 +89,7 @@ pub fn searches_the_web(family: Family, model: &str) -> bool {
 
 /// Python: not empty and equal to `model.strip()`.
 fn is_model_name(model: &str) -> bool {
-    let edge = |c: Option<char>| c.is_some_and(|c| !pytext::is_space(c));
+    let edge = |c: Option<char>| c.is_some_and(|c| !gw_types::text::is_space(c));
     edge(model.chars().next()) && edge(model.chars().next_back())
 }
 
