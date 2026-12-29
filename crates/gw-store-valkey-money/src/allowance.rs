@@ -387,7 +387,8 @@ impl Pool {
         cut.0 = None;
         match reply {
             Ok(_) => {}
-            Err(MoneyError::Exceeded(_)) => return false,
+            // Certain, both. With another day, requests reserve individually until the clocks agree.
+            Err(MoneyError::Exceeded(_) | MoneyError::WrongDay(_)) => return false,
             Err(error) => {
                 // It may have committed. Never use it, only release it.
                 self.failed(error, Some(&hold));

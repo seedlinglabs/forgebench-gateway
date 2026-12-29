@@ -80,6 +80,7 @@ impl From<MoneyError> for StoreError {
             MoneyError::Missing => Self::Missing,
             MoneyError::Overflow => Self::Overflow,
             MoneyError::Unavailable | MoneyError::Invalid(_) => Self::Unavailable,
+            MoneyError::WrongDay(now) => Self::WrongDay(now),
         }
     }
 }
@@ -176,6 +177,10 @@ impl From<Snapshot> for Balance {
 impl BudgetStore for ValkeyBudgets {
     fn new_attempt(&self) -> AttemptId {
         AttemptId(CalendarBudget::attempt_on(crate::UtcDay::at((self.shared.options.clock)()), ""))
+    }
+
+    fn new_attempt_at(&self, now: u64) -> AttemptId {
+        AttemptId(CalendarBudget::attempt_on(crate::UtcDay::at(now as f64), ""))
     }
 
     fn reserve<'a>(&'a self, hold: &'a Hold) -> BoxFuture<'a, Result<bool, StoreError>> {

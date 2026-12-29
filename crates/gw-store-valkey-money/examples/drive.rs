@@ -202,6 +202,8 @@ async fn main() -> Result<(), Failure> {
                 Err(error) => match error.downcast_ref::<MoneyError>() {
                     Some(MoneyError::Invalid(_)) => println!("{} err Invalid", args[0]),
                     Some(MoneyError::Exceeded(_)) => println!("{} err Exceeded", args[0]),
+                    // Python has one word for both.
+                    Some(MoneyError::WrongDay(_)) => println!("{} err Unavailable", args[0]),
                     Some(error) => println!("{} err {error:?}", args[0]),
                     None => println!("{} err {error}", args[0]),
                 },

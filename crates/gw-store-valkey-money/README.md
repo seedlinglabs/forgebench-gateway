@@ -20,6 +20,7 @@ Shared spending limits in Valkey for the native gateway (P08). It replaces `valk
 - When a connection fails, the ones that nobody waits for are closed too.
 - `budget.lua` and `split.lua` are copies of the Python text. Never edit them alone. A test compares them with Python.
 - `refusal.lua` takes the place of the one line in `budget.lua` that refuses, so the native gateway runs a script of its own with the same rules. It adds the reason. Requests that fit run exactly Python's lines.
+- `day.lua` takes the place of another line in the same way. It says when only the UTC day in a new ID is wrong, with the store's clock. `gw-attempts` then asks once more with an ID of that day.
 - `watch.lua` keeps notes about running holds in keys of its own, see `src/running.rs`. It never writes to the ledger.
 - Allowances follow `opt6/allowance` (commit 4a58500): an overrun splits the allowance in one atomic step that no limit can refuse.
 - Call `BudgetStore::close` before `Client::close`. Otherwise open allowances stay pending.

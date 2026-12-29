@@ -315,12 +315,14 @@ def random_scope(rng):
 
 
 async def case_wire(rng):
-    """Every command is the same, byte for byte, but for one block in the budget script."""
+    """Every command is the same, byte for byte, but for two blocks in the budget script."""
     seen, missing = [], False
     python = valkey_budget._SCRIPT.encode()
-    line = b"    if exceeded then return 'exceeded' end\n"
-    assert python.count(line) == 1
-    native = python.replace(line, (HERE.parent / "src/scripts/refusal.lua").read_bytes())
+    native = python
+    for name, line in (("refusal", b"    if exceeded then return 'exceeded' end\n"),
+                       ("day", b"if redis.call('PTTL', key) ~= -1 then return 'unavailable' end\n")):
+        assert python.count(line) == 1
+        native = native.replace(line, (HERE.parent / f"src/scripts/{name}.lua").read_bytes())
 
     def common(text):
         for own, reference in ((native, python), *[[hashlib.sha1(s).hexdigest().encode() for s in (native, python)]]):

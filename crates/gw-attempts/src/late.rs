@@ -201,6 +201,8 @@ async fn give_back(tasks: &Tasks, store: &dyn BudgetStore, hold: &Hold) -> bool 
                     Err(StoreError::Exceeded(_)) if tasks.stopping() => return false,
                     // No room for it now. The first one would be refused too, but not later.
                     Ok(_) | Err(StoreError::Exceeded(_) | StoreError::Unavailable) => {}
+                    // The store's day is another one now. The first one may still come in its own.
+                    Err(StoreError::WrongDay(_)) => {}
                     Err(_) => return false,
                 },
                 Err(SettleFailure::Refused(_)) => return false,

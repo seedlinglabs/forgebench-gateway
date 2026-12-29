@@ -14,10 +14,12 @@ use gw_types::{Shortage, Units};
 /// The Python source text, byte for byte. Its SHA-1 names it on the server.
 pub const BUDGET_SCRIPT: &str = include_str!("scripts/budget.lua");
 pub const SPLIT_SCRIPT: &str = include_str!("scripts/split.lua");
-/// The line of the budget script that refuses, and what runs in its place here: the same refusal
+/// Two lines of the budget script that refuse, and what runs in their place here: the same refusal
 /// with its reason. All else is Python's text, so both languages keep one ledger by one rule.
 const REFUSES: &str = "    if exceeded then return 'exceeded' end\n";
 const REFUSAL: &str = include_str!("scripts/refusal.lua");
+pub(crate) const CHECKS: &str = "if redis.call('PTTL', key) ~= -1 then return 'unavailable' end\n";
+pub(crate) const DAY: &str = include_str!("scripts/day.lua");
 /// The largest amount, limit or cumulative spend: 2^53 - 1.
 pub const MAX: u64 = (1 << 53) - 1;
 
@@ -83,7 +85,8 @@ type Command = (Vec<u8>, usize);
 
 static BUDGET: LazyLock<Script> = LazyLock::new(|| {
     // Once per process, and it stays for all of its life.
-    Script::new(Box::leak(BUDGET_SCRIPT.replacen(REFUSES, REFUSAL, 1).into_boxed_str()))
+    let native = BUDGET_SCRIPT.replacen(REFUSES, REFUSAL, 1).replacen(CHECKS, DAY, 1);
+    Script::new(Box::leak(native.into_boxed_str()))
 });
 static SPLIT: LazyLock<Script> = LazyLock::new(|| Script::new(SPLIT_SCRIPT));
 
@@ -101,6 +104,9 @@ pub enum MoneyError {
     Unavailable,
     /// Refused here. Nothing was sent.
     Invalid(&'static str),
+    /// Certain: nothing was held, only because the ID names another UTC day than the store's clock,
+    /// which is here in seconds since 1970.
+    WrongDay(u64),
 }
 impl fmt::Display for MoneyError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -111,6 +117,7 @@ impl fmt::Display for MoneyError {
             Self::Overflow => "Valkey budget committed spend exceeds exact integer range",
             Self::Unavailable => "Gateway budget unavailable",
             Self::Invalid(what) => what,
+            Self::WrongDay(_) => "Budget attempt names another day",
         })
     }
 }
@@ -379,6 +386,9 @@ impl CalendarBudget {
                     None => Err(MoneyError::Unavailable),
                 },
                 b"overflow" => Err(MoneyError::Overflow),
+                [b'd', b'a', b'y', b':', now @ ..] => {
+                    Err(integer(now).map_or(MoneyError::Unavailable, MoneyError::WrongDay))
+                }
                 _ => Ok(text),
             },
             _ => Err(MoneyError::Unavailable),
@@ -612,8 +622,8 @@ mod tests {
     fn scripts_are_pinned() {
         // tests/interop.py also compares them with the Python source.
         assert_eq!(Script::new(BUDGET_SCRIPT).digest, "b3edb688f56caad12928620d3039b0fb00db9932");
-        assert_eq!(BUDGET_SCRIPT.matches(REFUSES).count(), 1);
-        assert_eq!(BUDGET.source.replacen(REFUSAL, REFUSES, 1), BUDGET_SCRIPT);
+        assert_eq!((BUDGET_SCRIPT.matches(REFUSES).count(), BUDGET_SCRIPT.matches(CHECKS).count()), (1, 1));
+        assert_eq!(BUDGET.source.replacen(REFUSAL, REFUSES, 1).replacen(DAY, CHECKS, 1), BUDGET_SCRIPT);
         assert_eq!(SPLIT.digest, "b5914be903ca03f48de3205aa3d5700bcc3762e6");
     }
 

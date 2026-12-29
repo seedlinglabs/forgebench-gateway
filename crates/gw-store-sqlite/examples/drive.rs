@@ -84,6 +84,7 @@ fn store_error(e: StoreError) -> Value {
         StoreError::Missing => "missing",
         StoreError::Overflow => "overflow",
         StoreError::Unavailable => "unavailable",
+        StoreError::WrongDay(_) => "another day",
     }})
 }
 fn key_error(e: KeyError) -> Value {

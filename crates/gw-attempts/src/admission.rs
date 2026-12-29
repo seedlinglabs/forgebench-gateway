@@ -321,13 +321,14 @@ impl Shared {
             Some(view) if text && !call.stream => view,
             _ => &budget.store,
         };
-        let hold = Hold { attempt: store.new_attempt(), estimate, caps };
-        let answer = {
-            let mut unheard = Unheard(Some((&self.log, &hold)));
-            let answer = store.reserve(&hold).await;
-            unheard.0 = None;
-            answer
-        };
+        let mut hold = Hold { attempt: store.new_attempt(), estimate, caps };
+        let mut answer = heard(&self.log, &**store, &hold).await;
+        if let Err(StoreError::WrongDay(now)) = answer {
+            // Midnight passed on the way, or the two clocks differ. Nothing is held under that ID
+            // and nothing was sent, so ask once more with the store's own date.
+            hold.attempt = store.new_attempt_at(now);
+            answer = heard(&self.log, &**store, &hold).await;
+        }
         match answer {
             Ok(true) => Ok(Some(Money { store: store.clone(), hold })),
             Ok(false) | Err(StoreError::Conflict) => Err(GatewayError::local(
@@ -341,6 +342,7 @@ impl Shared {
                 output_limit(call),
                 self.waits.next(&hold.caps),
             )),
+            Err(StoreError::WrongDay(_)) => Err(budget_unavailable()),
             // The hold may exist, now or later. This request is refused, so it can't have cost
             // anything. The exact store, because an allowance never holds what it doesn't know.
             Err(_) => {
@@ -365,6 +367,13 @@ impl Drop for Reserved {
             drop(self.shared.held(self.call.clone(), Some(money), None));
         }
     }
+}
+
+async fn heard(log: &Log, store: &dyn BudgetStore, hold: &Hold) -> Result<bool, StoreError> {
+    let mut unheard = Unheard(Some((log, hold)));
+    let answer = store.reserve(hold).await;
+    unheard.0 = None;
+    answer
 }
 
 /// A reservation without an answer. If nobody waits for it any more, only the log can say so.

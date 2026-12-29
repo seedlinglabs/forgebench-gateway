@@ -54,6 +54,9 @@ async fn every_answer_is_certain_or_unavailable() {
         ("busy:own", Err(StoreError::Exceeded(Shortage::Busy { own: true }))),
         ("large:5", Err(StoreError::Exceeded(Shortage::TooLarge { budget: Units(5) }))),
         ("large:x", Err(StoreError::Unavailable)),
+        ("day:1778803200", Err(StoreError::WrongDay(1_778_803_200))),
+        ("day:", Err(StoreError::Unavailable)),
+        ("day:-1", Err(StoreError::Unavailable)),
         ("conflict", Err(StoreError::Conflict)),
         ("unavailable", Err(StoreError::Unavailable)),
         ("settled", Err(StoreError::Unavailable)),
@@ -76,7 +79,12 @@ async fn every_answer_is_certain_or_unavailable() {
         assert_eq!(store.reserve(&hold).await, Err(StoreError::Unavailable));
     }
     let sent = fake.sent.lock().unwrap().len();
-    assert_eq!(sent, 19); // One command per call, with no retry.
+    assert_eq!(sent, 22); // One command per call, with no retry.
+    // The store's clock names the next ID, not this gateway's.
+    for (now, label) in [(1_778_803_199, "2026-05:14:"), (1_778_803_200, "2026-05:15:"), (1_780_272_000, "2026-06:01:")]
+    {
+        assert!(store.new_attempt_at(now).0.starts_with(label));
+    }
 }
 
 #[tokio::test]

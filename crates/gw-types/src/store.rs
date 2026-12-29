@@ -23,6 +23,10 @@ pub enum StoreError {
     Overflow,
     /// No certain answer. The write may have happened.
     Unavailable,
+    /// Only from [`BudgetStore::reserve`]. Certain: nothing was held, only because the ID names
+    /// another UTC day than the store's clock, which is here in seconds since 1970. An ID from
+    /// [`BudgetStore::new_attempt_at`] fits.
+    WrongDay(u64),
 }
 
 impl fmt::Display for StoreError {
@@ -33,6 +37,7 @@ impl fmt::Display for StoreError {
             Self::Missing => "record not found",
             Self::Overflow => "amount out of range",
             Self::Unavailable => "store unavailable",
+            Self::WrongDay(_) => "attempt of another day",
         })
     }
 }
@@ -91,6 +96,11 @@ pub enum SettleFailure {
 pub trait BudgetStore: Send + Sync {
     /// A fresh ID for one send.
     fn new_attempt(&self) -> AttemptId;
+    /// The same by the store's own clock, after [`StoreError::WrongDay`]. Only for stores whose IDs
+    /// name a day.
+    fn new_attempt_at(&self, _now: u64) -> AttemptId {
+        self.new_attempt()
+    }
     /// `Ok(false)` is a replay of the same terms. Treat it as 409.
     fn reserve<'a>(&'a self, hold: &'a Hold) -> BoxFuture<'a, Result<bool, StoreError>>;
     /// Replace the hold with the actual amount.

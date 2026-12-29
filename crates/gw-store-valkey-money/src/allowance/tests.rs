@@ -8,7 +8,7 @@ use rand::{Rng, SeedableRng};
 
 use super::*;
 use crate::client::{Lost, Transport};
-use crate::ledger::{BUDGET_SCRIPT, Limits, SPLIT_SCRIPT, provision_month, seal_month};
+use crate::ledger::{BUDGET_SCRIPT, CHECKS, DAY, Limits, SPLIT_SCRIPT, provision_month, seal_month};
 use crate::resp::Reply;
 use gw_types::BoxFuture;
 
@@ -21,7 +21,7 @@ type Table = BTreeMap<Vec<u8>, Vec<u8>>;
 /// One in-memory primary that runs the real scripts.
 struct Ledger {
     lua: mlua::Lua,
-    scripts: Vec<(&'static str, mlua::Function)>,
+    scripts: Vec<mlua::Function>,
     data: Arc<Mutex<BTreeMap<Vec<u8>, Table>>>,
     now: Arc<Mutex<f64>>,
 }
@@ -70,8 +70,8 @@ impl Ledger {
         let redis = lua.create_table().unwrap();
         redis.set("call", call).unwrap();
         lua.globals().set("redis", redis).unwrap();
-        let compiled = [BUDGET_SCRIPT, SPLIT_SCRIPT]
-            .map(|text| (text, lua.load(format!("return function(KEYS, ARGV) {text} end")).eval().unwrap()));
+        let compiled = [BUDGET_SCRIPT.replacen(CHECKS, DAY, 1), SPLIT_SCRIPT.into()]
+            .map(|text| lua.load(format!("return function(KEYS, ARGV) {text} end")).eval().unwrap());
         Self { lua, scripts: compiled.into(), data, now }
     }
 
@@ -80,7 +80,7 @@ impl Ledger {
         let text = |value: &[u8]| self.lua.create_string(value).unwrap();
         let keys = self.lua.create_sequence_from([text(key)]).unwrap();
         let args = self.lua.create_sequence_from(args.iter().map(|arg| text(arg))).unwrap();
-        match self.scripts[usize::from(split)].1.call::<mlua::Value>((keys, args)).unwrap() {
+        match self.scripts[usize::from(split)].call::<mlua::Value>((keys, args)).unwrap() {
             mlua::Value::String(reply) => Reply::Text(reply.as_bytes().to_vec()),
             mlua::Value::Table(reply) => {
                 Reply::List(reply.sequence_values::<f64>().map(|n| Reply::Int(n.unwrap() as i64)).collect())
@@ -526,7 +526,7 @@ impl Worker {
             () = cancel.notified() => return,
             reply = reserve => match reply {
                 Ok(fresh) => assert!(fresh, "Unexpected replay"),
-                Err(MoneyError::Exceeded(_) | MoneyError::Unavailable) => return,
+                Err(MoneyError::Exceeded(_) | MoneyError::Unavailable | MoneyError::WrongDay(_)) => return,
                 Err(error) => panic!("{error:?}"),
             },
         }
@@ -1130,6 +1130,42 @@ fn no_allowance_near_midnight() {
         s.budget.settle(&lost, Some(2)).await.unwrap();
         s.budget.close(Duration::from_secs(5)).await;
         assert!(s.pending().is_empty());
+    });
+}
+
+/// Only the day in a new ID is ever named as the reason, and nothing is written then.
+#[test]
+fn the_wrong_day_is_named() {
+    let start = midnight("2026-06-01") - 100.0;
+    scenario(start, MILLION, async |s| {
+        let exact = s.budget.0.exact.clone();
+        let on = |day: &str| Attempt { id: CalendarBudget::attempt_on(UtcDay::parse(day).unwrap(), ""), estimate: 5 };
+        let wrong = |now: f64| Err(MoneyError::WrongDay(now as u64));
+        let now = start.floor();
+        let kept = on("2026-05-31");
+        assert_eq!(exact.reserve(&kept).await, Ok(true));
+        // The next month doesn't exist yet, and the month before never did.
+        for day in ["2026-05-30", "2026-06-01", "2026-04-30", "2027-05-31"] {
+            assert_eq!(exact.reserve(&on(day)).await, wrong(now), "{day}");
+        }
+        provision_month(&*s.link, "test", "2026-06").await.unwrap();
+        assert_eq!(exact.reserve(&on("2026-06-01")).await, wrong(now));
+        // Anything else on the right day is no matter of the day.
+        let other = budget(&s.link, 0, [[MILLION - 1; 3]; 2], &s.clock);
+        assert_eq!(other.reserve(&on("2026-05-31")).await, Err(MoneyError::Unavailable));
+        assert_eq!(s.world.ledger.attempts().len(), 1);
+
+        // What was held before midnight keeps its answers after it, also once the month is closed.
+        pause(100.0).await;
+        assert_eq!(exact.reserve(&kept).await, Ok(false));
+        assert_eq!(exact.settle(&on("2026-05-31"), Some(1)).await, Err(MoneyError::Missing));
+        exact.settle(&kept, Some(3)).await.unwrap();
+        seal_month(&*s.link, "test", "2026-05").await.unwrap();
+        assert_eq!(exact.reserve(&kept).await, Ok(false));
+        assert_eq!(exact.reserve(&on("2026-05-31")).await, wrong(now + 100.0));
+        assert_eq!(exact.reserve(&on("2026-06-01")).await, Ok(true));
+        s.down();
+        assert_eq!(exact.reserve(&on("2026-05-31")).await, Err(MoneyError::Unavailable));
     });
 }
 
