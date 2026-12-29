@@ -25,6 +25,25 @@ One process, one binary. Every crate is in `crates/`.
 Client text is forwarded as it was written where that is possible: only the model name and a few fields are
 replaced in the bytes.
 
+## What each ending does to the hold
+
+| Ending | Hold |
+| --- | --- |
+| Verified usage, also if the client left or the gateway stopped after it | Charged |
+| Nothing was sent: no connection, or the gateway refused | Released |
+| The provider was too busy: a complete 429 or 529, or OpenAI's 503 `server_is_overloaded`, without usage | Released. The idempotency key is free again |
+| Any other provider error | Pending |
+| A buffered reply that broke the reply contract, with usage | Charged |
+| A stream that did | Pending |
+| The client left a stream before its usage | What arrived is charged, the rest released |
+| The gateway stopped before the usage | Pending |
+| Anything else | Pending, with the provider's request ID beside it |
+
+An answer waits for its settlement for 2 seconds. If the store is still away, the log gets a line with the attempt
+and its exact cost, the client gets its answer, and the settlement repeats until the store accepts it. Nothing of
+this is on disk: after a crash, settle by hand with the amount from the log. Other stores hold a client up for 2
+seconds at most too. A store that contradicts the hold fails the call.
+
 ## Crates
 
 | Crate | Holds |

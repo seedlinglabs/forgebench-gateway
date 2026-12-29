@@ -353,7 +353,7 @@ fn the_network_decides_nothing() {
         .start_paused(true)
         .build()
         .unwrap();
-    let only = std::env::var("P13_ONLY").unwrap_or_default();
+    let only = std::env::var("CASES").unwrap_or_default();
     let (mut runs, mut streams, mut charged) = (0, 0, 0);
     let mut wrong: BTreeMap<String, (usize, usize, String)> = BTreeMap::new();
     for pair in PAIRS {

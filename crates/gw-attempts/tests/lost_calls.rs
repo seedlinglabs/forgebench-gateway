@@ -1,4 +1,5 @@
-//! Problems found by the second reader of P13. Each test failed before its fix.
+//! Calls that end at a bad moment: before their minute is committed, while a side store is slow,
+//! or after the stop. None may lose its hold.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 mod support;
@@ -380,7 +381,7 @@ fn locked_side_stores_delay_paid_replies_by_seconds_at_most() {
     use std::os::unix::fs::PermissionsExt as _;
     let runtime =
         tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
-    let root = std::env::temp_dir().join(format!("p13-review-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("gw-attempts-lost-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir(&root).unwrap();
     std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();

@@ -469,7 +469,7 @@ impl Drop for Server {
 
 fn directory(name: &str) -> PathBuf {
     use std::os::unix::fs::PermissionsExt as _;
-    let path = std::env::temp_dir().join(format!("p13-{name}-{}", std::process::id()));
+    let path = std::env::temp_dir().join(format!("gw-attempts-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&path);
     std::fs::create_dir(&path).unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -481,7 +481,6 @@ fn python(store: &str, url: Option<&str>, all: &[Scenario]) -> Vec<Result_> {
     let mut child = Command::new("python3")
         .arg(script)
         .arg(store)
-        .env("PYTHONPATH", std::env::var("P13_PYTHON").unwrap_or_else(|_| "/p/wt-rc5".into()))
         .args(url)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -649,8 +648,7 @@ fn compare(all: &[Scenario], python: &[Result_], native: &[Result_]) {
             (expected.before, expected.sends) = (expected.rows.clone(), 0);
             ruled += 1;
         }
-        // The owner's rule for a client that leaves a stream, which Python doesn't have: it pays
-        // for what arrived. The amounts are in `interrupted.rs`.
+        // A client that leaves a stream pays for what arrived. Python doesn't have this rule. The amounts are in `interrupted.rs`.
         if scenario.stream
             && scenario.last == "hang"
             && native.sends > 0
@@ -666,7 +664,7 @@ fn compare(all: &[Scenario], python: &[Result_], native: &[Result_]) {
                 ruled += 1;
             }
         }
-        // Approved too: nothing was sent, so a reservation whose reply was lost holds nothing in
+        // On purpose too: nothing was sent, so a reservation whose reply was lost holds nothing in
         // the end. Python leaves it. One that never arrived is made and ended by the release.
         if let Some(trouble @ ("reserve-down" | "reserve-lost")) = scenario.trouble {
             assert_eq!((native.sends, native.rows.len(), native.rows[0].1), (0, 1, Some(0)));
@@ -691,7 +689,7 @@ fn compare(all: &[Scenario], python: &[Result_], native: &[Result_]) {
     let charged = native.iter().flat_map(|r| &r.rows).filter(|r| r.1 > Some(0)).count();
     let zero = native.iter().flat_map(|r| &r.rows).filter(|r| r.1 == Some(0)).count();
     println!(
-        "{} scenarios: {charged} charged, {zero} released, {pending} pending, {} without a hold, {ruled} by ruling",
+        "{} scenarios: {charged} charged, {zero} released, {pending} pending, {} without a hold, {ruled} by our own rules",
         all.len(),
         native.iter().filter(|r| r.rows.is_empty()).count()
     );

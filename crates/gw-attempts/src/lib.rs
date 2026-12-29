@@ -2,7 +2,7 @@
 //!
 //! [`Attempts::serve`] is the whole interface for ordinary routes. Its order never changes:
 //! claim, slot, translation, replica, minutes, budget, send, settlement, tool checks and
-//! conversion, answer. See the README for what each failure does to the ledger.
+//! conversion, answer. docs/architecture.md says what each ending does to the hold.
 //!
 //! Three types keep money safe:
 //!

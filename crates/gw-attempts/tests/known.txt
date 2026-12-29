@@ -1,13 +1,12 @@
 # Cases that differ, by cause. Only the first group changes a ledger row. Cases that
-# differ by ruling 9.4 and 9.5 alone (a connection that never opened is free) are recognised by
-# the test.
+# differ only because a connection that never opened is free are recognised by the test.
 
-# A counter above 64 bits. Python charges it, gw-wire keeps the hold (its README).
+# A counter above 64 bits. Python charges it, gw-wire keeps the hold.
 anthropic/chat/reply/usage-huge-count
 anthropic/messages/reply/usage-huge-count
 
-# Good events in front of a bad one are kept, so that the result doesn't depend on the network
-# (READMEs of P16, P20 and P21). The client sees them instead of a plain 502. Same money.
+# Good events in front of a bad one are kept, so that the result doesn't depend on the network.
+# The client sees them instead of a plain 502. Same money.
 anthropic_compatible/messages/stream/bad-utf8
 anthropic_compatible/messages/hosted/customer-messages-invalid-stream-cannot-settle.3
 anthropic_compatible/messages/hosted/customer-messages-invalid-stream-cannot-settle.4
@@ -18,13 +17,13 @@ bedrock/chat/stream/bad-checksum
 openai_compatible_responses/responses/hosted/customer-responses-stream-rejects-ambiguous-or-non-text-events.11
 openai_compatible_responses/responses/stream/bad-utf8
 
-# Signed Gemini history is converted by the application (P14), before the translator.
+# Signed Gemini history is converted by gw-server, before the translator.
 anthropic/chat/history/specific-fields
 azure/chat/history/specific-fields
 mistral/chat/history/specific-fields
 openai/chat/history/specific-fields
 
-# The harvested script has one reply. Both sides send the second body that one refusal allows, and
+# The recording has one reply. Both sides send the second body that one refusal allows, and
 # the recorder answered Python's second send with an error of its own.
 anthropic/messages/hosted/standalone-deployment-state-single-attempt-messages-never-retry-an-upstream-reje.1
 anthropic/messages/hosted/standalone-retries-client-can-only-turn-retries-off.5
@@ -34,7 +33,7 @@ anthropic/messages/hosted/standalone-retries-client-can-only-turn-retries-off.5
 openai/chat/hosted/standalone-error-metadata-only-a-reply-lost-after-acceptance-discourages-sdk-ret.2
 openai/chat/hosted/standalone-error-metadata-only-a-reply-lost-after-acceptance-discourages-sdk-ret.4
 
-# The last event has no blank line. Python prints it compactly, P21 with spaces.
+# The last event has no blank line. Python prints it compactly, this gateway with spaces.
 openai/responses/hosted/provider-responses-stream.1
 openai/responses/hosted/provider-responses-stream.2
 

@@ -1,6 +1,5 @@
-//! Settle late: a paid reply arrives once and no money goes missing. Ported from the tests of
-//! whole requests in Python's `tests/test_settlement.py`. Its tests of the SQLite writer itself
-//! belong to gw-store-sqlite.
+//! Settle late: a paid reply arrives once and no money goes missing. The Python gateway
+//! has the same tests. Those of the SQLite writer itself belong to gw-store-sqlite.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 mod support;
@@ -258,7 +257,7 @@ fn a_locked_sqlite_ledger_delays_only_the_settlement() {
     let runtime =
         tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
     for stream in [false, true] {
-        let root = std::env::temp_dir().join(format!("p13-late-{stream}-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("gw-attempts-late-{stream}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir(&root).unwrap();
         std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
