@@ -1,7 +1,7 @@
-//! The fixtures in `../../../blood/translate/fixtures`, recorded from Python for the Blood port.
-//! Requests and replies go through the native OpenAI translator, as in the gateway.
+//! 1,000 random requests, replies and streams in `recorded.jsonl`, with what the Python gateway made
+//! of them. Requests and replies go through the native OpenAI translator, as in the gateway.
 //!
-//! `P22_SPLIT_STEP=1` cuts each stream at every offset instead of at every 97th.
+//! `SPLIT_STEP=1` cuts each stream at every offset instead of at every 97th.
 
 use bytes::Bytes;
 use gw_bridges::{BridgedReader, Client, messages_error, messages_to_chat, require_preserved};
@@ -149,18 +149,16 @@ fn same(a: &Value, b: &Value) -> bool {
 }
 
 #[test]
-fn agrees_with_the_recorded_fixtures() {
-    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../blood/translate/fixtures");
-    let step = std::env::var("P22_SPLIT_STEP").map_or(97, |step| step.parse().unwrap());
+fn agrees_with_the_recorded_cases() {
+    let step = std::env::var("SPLIT_STEP").map_or(97, |step| step.parse().unwrap());
+    let all: Vec<Value> =
+        include_str!("recorded.jsonl").lines().map(|l| serde_json::from_str(l).unwrap()).collect();
     let mut bad = 0;
     for name in
         ["messages_to_chat", "messages_to_openai", "chat_to_message", "chat_stream_to_messages"]
     {
-        let Ok(text) = std::fs::read_to_string(format!("{root}/{name}.jsonl")) else {
-            eprintln!("{name}: no fixtures");
-            continue;
-        };
-        let cases: Vec<Value> = text.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        let cases: Vec<Value> = all.iter().filter(|case| case["op"] == name).cloned().collect();
+        assert_eq!(cases.len(), 250, "{name}");
         let half = cases.len().div_ceil(2);
         let results: Vec<(&'static str, Option<String>)> = std::thread::scope(|scope| {
             let work = |cases: &[Value]| cases.iter().map(|case| judge(case, step)).collect();
@@ -200,7 +198,7 @@ fn judge(case: &Value, step: usize) -> (&'static str, Option<String>) {
         let message = got["message"].as_str().unwrap();
         let shown = messages_error(&GatewayError::reply_rejected(message));
         let shown = serde_json::from_slice::<Value>(&shown.body).unwrap();
-        // standalone_dispatch.py replaces Python's own text with this one.
+        // The gateway replaces Python's own text with this one.
         if shown["error"]["message"] == "Upstream response could not be converted" {
             return ("equal, with the text that clients see", None);
         }

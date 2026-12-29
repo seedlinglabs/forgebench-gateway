@@ -1,5 +1,4 @@
-//! Google's `v1beta` API in front of a Chat provider: routes, model list and requests. Python's
-//! `providers/gemini/routes.py` and `gemini_formats.py`.
+//! Google's `v1beta` API in front of a Chat provider: routes, model list and requests.
 //!
 //! These routes accept inline text and functions. External files, built-in tools and stateful
 //! resources are refused.

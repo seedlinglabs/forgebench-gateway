@@ -210,7 +210,7 @@ def refusal(exc):
 
 
 def client_text(text):
-    """The Messages routes refuse repeated keys. Google's take the last. The port refuses both (ruling 3.3)."""
+    """The Messages routes refuse repeated keys. Google's take the last. This gateway refuses both."""
     try:
         return strict_json(text.encode())
     except (ValueError, RecursionError):
@@ -354,7 +354,7 @@ def messages_buffered():
         body = None
     try:
         want = {"body": JSONResponse(messages_reply.chat_to_message(body, ALIAS)).body.decode()}
-    except messages_reply.InvalidChatReply:  # standalone_dispatch.py shows this text instead.
+    except messages_reply.InvalidChatReply:  # The gateway shows this text instead.
         want = {"status": 502, "message": "Upstream response could not be converted"}
     except Exception as exc:
         want = {"crash": type(exc).__name__}
