@@ -14,7 +14,7 @@ fn python(arguments: &[&str]) -> String {
     // used if CRYPTOGRAPHY names its folder. The gateway is found by PYTHONPATH.
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let fernet = std::env::var_os("CRYPTOGRAPHY").map(Into::into);
-    let mut paths = vec![fernet.unwrap_or_else(|| root.join("tests/py/shim"))];
+    let mut paths = vec![fernet.unwrap_or_else(|| root.join("../gw-batches/tests/py/shim"))];
     paths.extend(std::env::split_paths(&std::env::var_os("PYTHONPATH").unwrap_or_default()));
     let done = Command::new("python3")
         .env("PYTHONPATH", std::env::join_paths(paths).unwrap())

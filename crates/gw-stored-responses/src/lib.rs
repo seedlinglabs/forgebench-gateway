@@ -7,7 +7,6 @@
 //! [`StoredResponses`] is the whole interface.
 
 mod contract;
-mod fernet;
 mod headers;
 mod history;
 mod json;

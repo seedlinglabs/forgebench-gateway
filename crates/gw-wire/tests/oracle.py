@@ -556,17 +556,6 @@ async def reply_case(rng):
     return case
 
 
-def gemini_case(rng):
-    p, o, t, tools = (rng.choice([0, 0, 3, 9]) for _ in range(4))
-    details = lambda: rng.choice([None, [], [{"modality": "AUDIO", "tokenCount": number(rng, 4)}, {"modality": "TEXT", "tokenCount": 5}, None]])  # noqa: E731
-    pairs = [("promptTokenCount", number(rng, p)), ("candidatesTokenCount", number(rng, o)), ("totalTokenCount", number(rng, rng.choice([p + o, p + o + t, p + o + tools, p + o + t + tools])))]
-    pairs += rng.sample([("thoughtsTokenCount", number(rng, t)), ("toolUsePromptTokenCount", number(rng, tools)), ("cachedContentTokenCount", number(rng, rng.choice([0, p, p + 1]))),
-                         ("cacheTokensDetails", details()), ("promptTokensDetails", details()), ("candidatesTokensDetails", details())], rng.randint(0, 6))
-    grounding = rng.choice([None, {}, {"webSearchQueries": ["q"]}, {"webSearchQueries": []}, {"groundingChunks": [{"maps": {}}]}, {"groundingChunks": [{"web": {}}, None]}])
-    body = members(rng, [("usageMetadata", number(rng, members(rng, pairs))), ("candidates", rng.choice([None, [], [{"groundingMetadata": grounding}, None]]))])
-    return {"kind": "gemini", "body": body, "usage": usage.gemini_usage(body), "valid": usage.valid_gemini_text_usage(body.get("usageMetadata"))}
-
-
 def usage_case(rng):
     kind = rng.choice(["response.completed", "response.failed", "response.incomplete", "x"])
     body = members(rng, [("status", rng.choice(["completed", "failed", "incomplete", 5])), ("error", rng.choice([None, {"a": 1}, "x"])), ("incomplete_details", rng.choice([None, {}])), ("usage", responses_usage(rng))])
@@ -654,7 +643,6 @@ async def main():
             write({"kind": "multipart", "header": header.encode("latin-1").hex(), "raw": raw.hex(), "files": files, "fields": fields, "results": results})
             write(request_case(rng))
             write(await reply_case(rng))
-            write(gemini_case(rng))
             write(usage_case(rng))
 
 

@@ -1,4 +1,5 @@
-//! Fernet tokens, as Python's `cryptography` writes them: AES-128-CBC, then HMAC-SHA256.
+//! Fernet tokens, as Python's `cryptography` writes them: AES-128-CBC, then HMAC-SHA256. Stored
+//! responses and batches encrypt their records with them. `github.com/fernet/spec` describes the format.
 
 use aes::Aes128;
 use base64::Engine;
@@ -18,9 +19,9 @@ const VERSION: u8 = 0x80;
 const HEAD: usize = 1 + 8 + 16;
 const TAG: usize = 32;
 
-/// Never printed.
+/// An encryption key. Never printed.
 #[derive(Clone)]
-pub(crate) struct Fernet {
+pub struct Fernet {
     signing: [u8; 16],
     encryption: [u8; 16],
 }

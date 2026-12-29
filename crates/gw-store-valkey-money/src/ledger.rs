@@ -334,11 +334,6 @@ impl CalendarBudget {
         UtcDay::at((self.clock)())
     }
 
-    /// A fresh ID for today. `tag` replaces the first of its 32 hex digits.
-    pub fn attempt_id(&self, tag: &str) -> String {
-        Self::attempt_on(self.today(), tag)
-    }
-
     pub(crate) fn attempt_on(day: UtcDay, tag: &str) -> String {
         let random = format!("{:032x}", rand::random::<u128>());
         format!("{}{tag}{}", day.label(), random.get(tag.len()..).unwrap_or(""))

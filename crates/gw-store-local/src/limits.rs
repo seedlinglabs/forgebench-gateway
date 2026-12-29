@@ -59,18 +59,6 @@ impl MinuteLimits {
         Ok(())
     }
 
-    /// Every per-model limit must name a configured public alias.
-    pub fn require_known_aliases(&self, known: impl Fn(&str) -> bool) -> Result<(), ConfigError> {
-        for (name, scopes) in
-            [("client_model_limits", &self.client_models), ("team_model_limits", &self.team_models)]
-        {
-            if scopes.keys().any(|(_, alias)| !known(alias)) {
-                return Err(error(&format!("Unknown model alias in {name}")));
-            }
-        }
-        Ok(())
-    }
-
     /// `json.dumps` of the policy, exactly as Python stores and compares it.
     pub(crate) fn stored_text(&self) -> Result<String, ConfigError> {
         let owners = |map: &Option<BTreeMap<String, Bounds>>| {

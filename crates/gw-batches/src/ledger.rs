@@ -5,9 +5,9 @@
 //! batches change rarely, so this costs nothing and needs no thread of its own.
 
 use crate::error::{Error, Result};
-use crate::fernet::Fernet;
 use crate::text::is_hex;
 use gw_store_sqlite::check_ledger;
+use gw_store_sqlite::fernet::Fernet;
 use gw_types::{JsonText, PyStyle, Value, py_dumps};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use std::fs::{File, TryLockError};
@@ -99,14 +99,14 @@ impl Ledger {
     }
 
     pub fn proof(&self) -> Result<Vec<u8>> {
-        self.cipher.encrypt(self.id.as_bytes()).ok_or(Error::Failed)
+        self.cipher.encrypt(self.id.as_bytes()).map(String::into_bytes).ok_or(Error::Failed)
     }
 
     /// `[ledger, kind, ...]`, encrypted.
     pub fn seal(&self, kind: &str, rest: Vec<Value>) -> Result<Vec<u8>> {
         let list = [Value::from(self.id.as_str()), kind.into()].into_iter().chain(rest).collect();
         let text = py_dumps(&Value::Array(list), PyStyle::Compact).map_err(|_| Error::Failed)?;
-        self.cipher.encrypt(text.as_bytes()).ok_or(Error::Failed)
+        self.cipher.encrypt(text.as_bytes()).map(String::into_bytes).ok_or(Error::Failed)
     }
 
     /// The kind and the rest of what [`seal`](Self::seal) made for this ledger.

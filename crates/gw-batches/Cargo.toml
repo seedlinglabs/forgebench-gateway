@@ -8,17 +8,14 @@ description = "Files and batches that belong to one client key, on the Python ga
 publish = false
 
 [dependencies]
-aes = "0.8"
 base64 = "0.22"
 bytes = "1"
-cbc = { version = "0.1", features = ["alloc"] }
 gw-prov-openai = { path = "../gw-prov-openai" }
 gw-size = { path = "../gw-size" }
 gw-store-local = { path = "../gw-store-local" }
 gw-store-sqlite = { path = "../gw-store-sqlite" }
 gw-types = { path = "../gw-types" }
 gw-wire = { path = "../gw-wire" }
-hmac = "0.12"
 rand = "0.9"
 rusqlite = { version = "0.41", features = ["bundled", "fallible_uint"] }
 sha2 = "0.10"

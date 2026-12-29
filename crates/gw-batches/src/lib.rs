@@ -3,7 +3,6 @@
 
 pub mod batches;
 mod error;
-mod fernet;
 pub mod files;
 mod http;
 mod ledger;

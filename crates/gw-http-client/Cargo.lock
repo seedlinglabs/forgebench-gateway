@@ -406,17 +406,14 @@ dependencies = [
 name = "gw-batches"
 version = "0.1.0"
 dependencies = [
- "aes",
  "base64 0.22.1",
  "bytes",
- "cbc",
  "gw-prov-openai",
  "gw-size",
  "gw-store-local",
  "gw-store-sqlite",
  "gw-types",
  "gw-wire",
- "hmac",
  "rand",
  "rusqlite",
  "sha2",
@@ -503,7 +500,11 @@ dependencies = [
 name = "gw-store-sqlite"
 version = "0.1.0"
 dependencies = [
+ "aes",
+ "base64 0.22.1",
+ "cbc",
  "gw-types",
+ "hmac",
  "rand",
  "rusqlite",
  "rustix",
@@ -515,16 +516,13 @@ dependencies = [
 name = "gw-stored-responses"
 version = "0.1.0"
 dependencies = [
- "aes",
  "base64 0.22.1",
  "bytes",
- "cbc",
  "gw-policy-config",
  "gw-size",
  "gw-store-local",
  "gw-store-sqlite",
  "gw-types",
- "hmac",
  "rand",
  "rusqlite",
  "sha2",

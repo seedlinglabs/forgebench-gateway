@@ -3,13 +3,12 @@ use crate::config::Config;
 use crate::conn::{self, Core, Phase};
 use crate::types::Service;
 use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
-use std::future::Future;
 use std::io;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::Ordering;
 use std::time::Duration;
-use tokio::net::{TcpListener, TcpSocket, TcpStream};
+use tokio::net::{TcpListener, TcpSocket};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::{Semaphore, watch};
 use tokio::time::{sleep, timeout};
@@ -77,53 +76,7 @@ impl Server {
     }
 
     /// Serve until `stop` says otherwise, then finish what is open. The port is closed at once.
-    pub async fn serve(self, service: Arc<dyn Service>, stop: watch::Receiver<Stop>) -> Report {
-        self.serve_on(stop, move |core, stream, peer| {
-            let service = service.clone();
-            async move { conn::serve(core, service, stream, peer).await }
-        })
-        .await
-    }
-
-    /// Like `serve`, but every connection stays on the thread that had the fewest when it came.
-    /// Each runtime has one thread and its own service. Only for the comparison in README.md.
-    #[doc(hidden)]
-    pub async fn serve_per_core(
-        self,
-        threads: Vec<(tokio::runtime::Handle, Arc<dyn Service>)>,
-        stop: watch::Receiver<Stop>,
-    ) -> Report {
-        let open: Vec<_> = threads.iter().map(|_| Arc::new(AtomicUsize::new(0))).collect();
-        self.serve_on(stop, move |core, stream, peer| {
-            let least = (0..open.len()).min_by_key(|i| open[*i].load(Ordering::Relaxed));
-            let i = least.unwrap_or(0);
-            let (count, (handle, service)) = (open[i].clone(), threads[i].clone());
-            count.fetch_add(1, Ordering::Relaxed);
-            let task = stream.into_std().map(|stream| {
-                handle.spawn(async move {
-                    if let Ok(stream) = TcpStream::from_std(stream) {
-                        conn::serve(core, service, stream, peer).await;
-                    }
-                    count.fetch_sub(1, Ordering::Relaxed);
-                })
-            });
-            async move {
-                if let Ok(task) = task {
-                    let _ = task.await;
-                }
-            }
-        })
-        .await
-    }
-
-    async fn serve_on<F>(
-        self,
-        mut stop: watch::Receiver<Stop>,
-        connection: impl Fn(Arc<Core>, TcpStream, SocketAddr) -> F,
-    ) -> Report
-    where
-        F: Future<Output = ()> + Send + 'static,
-    {
+    pub async fn serve(self, service: Arc<dyn Service>, mut stop: watch::Receiver<Stop>) -> Report {
         let Self { core, listener, .. } = self;
         let config = &core.config;
         let most = config.max_connections.unwrap_or_else(default_connections);
@@ -153,7 +106,7 @@ impl Server {
             match accepted {
                 Ok((stream, peer)) => {
                     full = false;
-                    let serving = connection(core.clone(), stream, peer);
+                    let serving = conn::serve(core.clone(), service.clone(), stream, peer);
                     tokio::spawn(async move {
                         serving.await;
                         drop(place);

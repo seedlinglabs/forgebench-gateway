@@ -8,7 +8,11 @@ description = "Client keys and budgets in SQLite, on the same files as the Pytho
 publish = false
 
 [dependencies]
+aes = "0.8"
+base64 = "0.22"
+cbc = { version = "0.1", features = ["alloc"] }
 gw-types = { path = "../gw-types" }
+hmac = "0.12"
 rand = "0.9"
 rusqlite = { version = "0.41", features = ["bundled"] }
 rustix = { version = "1", default-features = false, features = ["process", "std"] }

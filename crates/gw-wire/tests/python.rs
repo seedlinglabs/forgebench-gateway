@@ -8,7 +8,7 @@
 use bytes::Bytes;
 use gw_types::{Family, JsonText, Operation, Proof, State, Value as Tree};
 use gw_wire::aws::EventStreamDecoder;
-use gw_wire::contract::{ReplyContract, Verdict, completion_violates, violation_error};
+use gw_wire::contract::{ReplyContract, Verdict, violation_error};
 use gw_wire::observe::{Ending, Evidence, Observed, Usage, UsageObserver, buffered};
 use gw_wire::sse::SseEvents;
 use gw_wire::usage::{CacheSplit, Counts};
@@ -528,37 +528,6 @@ fn agrees_with_python() {
                 let (op, body) = (op(&case["op"]), tree(&case, "body"));
                 let seen = buffered(op, family(&case["family"]), &body);
                 report.outcome(&seen, op, false, &case["outcome"], &show);
-                if op == Operation::Chat {
-                    report.same(
-                        "buffered contracts",
-                        &json!(completion_violates(false, &body)),
-                        &case["violation"],
-                        &show,
-                    );
-                    report.same(
-                        "buffered contracts",
-                        &json!(completion_violates(true, &body)),
-                        &case["with_tools"],
-                        &show,
-                    );
-                }
-            }
-            "gemini" => {
-                let body = tree(&case, "body");
-                let valid = body.get("usageMetadata").is_some_and(usage::valid_gemini_text_usage);
-                if beyond_u64(&case.json.to_string()) {
-                    // A counter above u64 is not one here.
-                    report.count("usage with a counter above u64, skipped");
-                    assert!(!valid || case["valid"] == true);
-                    continue;
-                }
-                report.same(
-                    "gemini usage",
-                    &json!(usage::gemini_usage(&body).as_ref().map(plain)),
-                    &case["usage"],
-                    &show,
-                );
-                report.same("gemini validity", &json!(valid), &case["valid"], &show);
             }
             _ => {
                 if beyond_u64(&case.json.to_string()) {

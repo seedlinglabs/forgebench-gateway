@@ -3,8 +3,8 @@
 //!
 //! Every change that goes with money is an [`OperationWrite`] and commits with it.
 
-use crate::fernet::Fernet;
 use crate::json::{fingerprint, is_handle};
+use gw_store_sqlite::fernet::Fernet;
 use gw_store_sqlite::{OperationWrite, check_ledger};
 use gw_types::{JsonText, Number, PyStyle, Value, py_dumps};
 use rand::TryRngCore;

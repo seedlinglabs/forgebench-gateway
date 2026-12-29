@@ -3,6 +3,7 @@
 
 mod budget;
 pub mod calendar;
+pub mod fernet;
 mod files;
 mod grants;
 mod keys;

@@ -8,16 +8,13 @@ license = "LicenseRef-Proprietary"
 publish = false
 
 [dependencies]
-aes = "0.8"
 base64 = "0.22"
 bytes = "1"
-cbc = { version = "0.1", features = ["alloc"] }
 gw-policy-config = { path = "../gw-policy-config" }
 gw-size = { path = "../gw-size" }
 gw-store-local = { path = "../gw-store-local" }
 gw-store-sqlite = { path = "../gw-store-sqlite" }
 gw-types = { path = "../gw-types" }
-hmac = "0.12"
 rand = "0.9"
 rusqlite = { version = "0.41", features = ["bundled"] }
 sha2 = "0.10"

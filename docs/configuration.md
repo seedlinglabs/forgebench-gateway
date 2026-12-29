@@ -26,7 +26,6 @@ sending anything to a provider. A message names the setting and never shows its 
 | `FORGEBENCH_BATCH_POLL_SECONDS` | How often to ask about open batches: 10 to 3600, or 0 for never | 60 |
 | `BATCH_FILE_MAX_BYTES`, `BATCH_MAX_LINES` | Lower limits for a batch file | 4 MiB, 1000 |
 | `VOICE_MAX_UPLOAD_BYTES`, `VOICE_MAX_AUDIO_SECONDS` | Limits for an audio upload | 25 MiB, 600 |
-| `GATEWAY_RESPONSE_CONTRACT` | `enforce` checks that a Chat reply fits the request. `observe`, `off` | `enforce` |
 | `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY` | Proxy for providers, also in lowercase | |
 | `SSL_CERT_FILE`, `SSL_CERT_DIR` | CA certificates in place of the system's | |
 
@@ -36,7 +35,8 @@ Settings of the [grant feed](../crates/gw-grant-feed/README.md), which replaces 
 
 These choose between packages of the Python gateway. Here they are checked and do nothing:
 `FORGEBENCH_GATEWAY_HTTP_TRANSPORT`, `FORGEBENCH_GATEWAY_JSON_DECODER`, `FORGEBENCH_GATEWAY_TEXT_COUNTER` and
-`FORGEBENCH_GATEWAY_REQUEST_ENGINE`. `FORGEBENCH_BATCH_API_KEY` belongs to a batch mode that only Python has.
+`FORGEBENCH_GATEWAY_REQUEST_ENGINE`. `GATEWAY_RESPONSE_CONTRACT` does nothing either: a reply that calls a tool
+nobody offered is always refused. `FORGEBENCH_BATCH_API_KEY` belongs to a batch mode that only Python has.
 
 `forgebench-gateway serve --help` lists the options for addresses, threads, TLS, memory and stopping.
 

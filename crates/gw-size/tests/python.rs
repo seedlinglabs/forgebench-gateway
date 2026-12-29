@@ -1,6 +1,6 @@
 //! A short differential run against the Python gateway, with overflow checks on. It needs
-//! `python3` with the gateway on PYTHONPATH and says so if there is none. The long runs are in
-//! README.md.
+//! `python3` with the gateway on PYTHONPATH and says so if there is none. The long run is
+//! `tests/differential.py`.
 
 use std::path::Path;
 use std::process::Command;

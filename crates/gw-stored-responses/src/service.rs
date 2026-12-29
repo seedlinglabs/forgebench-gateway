@@ -11,7 +11,6 @@
 //! | Settle | `active` | Charged | Done. The client never learned the handle, and the row expires |
 
 use crate::contract::{self, Wire};
-use crate::fernet::Fernet;
 use crate::headers;
 use crate::history::{self, Replay};
 use crate::json::{encode, fingerprint, text};
@@ -21,6 +20,7 @@ use crate::upstream::{Failed, StoredClient, Upstream};
 use bytes::Bytes;
 use gw_policy_config::{AccessPolicy, StoredConfig, StoredRoute};
 use gw_store_local::RateHeaders;
+use gw_store_sqlite::fernet::Fernet;
 use gw_store_sqlite::{OperationWrite, SqliteBudget, SqliteKeys};
 use gw_types::{
     BudgetStore, Caller, Cap, GatewayError, Hold, HttpRequest, MinuteAnswer, MinuteReceipt,

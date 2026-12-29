@@ -5,7 +5,7 @@
 //! | [`sse`] | Splits an event stream, cut anywhere, into whole events |
 //! | [`aws`] | AWS binary event streams |
 //! | [`observe`] | How a reply ended, and whether its usage may be charged |
-//! | [`usage`] | Counters of Messages, Responses and Gemini |
+//! | [`usage`] | Counters of Messages and Responses |
 //! | [`contract`] | Holds a Chat stream back until it has content the client asked for |
 //! | [`views`] | The text of a Messages or Responses request, for sizing |
 //! | [`multipart`] | Uploads. Files are slices of the body |

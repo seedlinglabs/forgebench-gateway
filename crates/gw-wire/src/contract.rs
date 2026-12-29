@@ -46,15 +46,6 @@ pub fn declares_tools(request: &Value) -> bool {
     truthy(request.get("tools")) || truthy(request.get("functions"))
 }
 
-/// True if a buffered Chat reply calls a tool although the request declared none.
-pub fn completion_violates(tools_declared: bool, body: &Value) -> bool {
-    let choices = body.get("choices").and_then(Value::as_array).unwrap_or_default();
-    !tools_declared
-        && choices.iter().filter_map(|choice| choice.get("message")).any(|message| {
-            truthy(message.get("tool_calls")) || truthy(message.get("function_call"))
-        })
-}
-
 /// The 502 for a broken contract. It says nothing about the health of the provider, and it
 /// never quotes the reply: a tool name can echo private input.
 pub fn violation_error() -> GatewayError {

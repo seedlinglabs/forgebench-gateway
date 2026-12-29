@@ -113,7 +113,6 @@ pub struct MemoryReplay {
 
 impl MemoryReplay {
     pub const DEFAULT_MAX_ENTRIES: usize = 10_000;
-    pub const DEFAULT_MAX_REPLAY_BYTES: usize = 32 << 20;
 
     pub fn new(
         clock: Arc<dyn Clock>,

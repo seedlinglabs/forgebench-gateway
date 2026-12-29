@@ -240,7 +240,11 @@ dependencies = [
 name = "gw-store-sqlite"
 version = "0.1.0"
 dependencies = [
+ "aes",
+ "base64",
+ "cbc",
  "gw-types",
+ "hmac",
  "rand",
  "rusqlite",
  "rustix",
@@ -252,16 +256,13 @@ dependencies = [
 name = "gw-stored-responses"
 version = "0.1.0"
 dependencies = [
- "aes",
  "base64",
  "bytes",
- "cbc",
  "gw-policy-config",
  "gw-size",
  "gw-store-local",
  "gw-store-sqlite",
  "gw-types",
- "hmac",
  "rand",
  "rusqlite",
  "serde_json",
