@@ -1,0 +1,2 @@
+# Optional YAML reader for the LiteLLM migration converter.
+PyYAML==6.0.3

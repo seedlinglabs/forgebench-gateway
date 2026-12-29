@@ -12,6 +12,9 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy --workspace --lib --bins -- -D clippy::unwrap_used -D clippy::expect_used -D clippy::panic
 cargo test --workspace
+cargo build --locked -p gw-server
+python3 -m pip install -r tools/requirements-migrate.txt
+python3 -m unittest tools.test_migrate_litellm -v
 scripts/check-config-docs.sh
 ```
 

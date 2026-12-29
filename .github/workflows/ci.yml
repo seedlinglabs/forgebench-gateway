@@ -36,6 +36,9 @@ jobs:
       # The tests of gw-server open more connections than there are ports, unless the kernel lets go of closed ones.
       - run: sudo sysctl -w net.ipv4.tcp_max_tw_buckets=2048
       - run: cargo test --workspace --locked
+      - run: cargo build --locked -p gw-server
+      - run: python -m pip install -r tools/requirements-migrate.txt
+      - run: python -m unittest tools.test_migrate_litellm -v
       - run: cargo run --locked -- demo
 
   # The comparison with the Python gateway. The variable names its repository, and without it this is left out.
