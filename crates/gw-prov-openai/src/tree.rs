@@ -1,9 +1,9 @@
 //! Edits of parsed messages and tools. Each function says whether it changed anything, because
 //! only changed parts are written again.
 
-use crate::regex::{self, Bad};
 use crate::request::{Checked, Refusal};
 use gw_types::Value;
+use gw_wire::regex::{self, Bad};
 
 pub(crate) const CACHE: &str = "cache_control";
 const ROLES: [&str; 5] = ["system", "user", "assistant", "tool", "developer"];
@@ -113,7 +113,7 @@ fn user_part(part: &mut Value) -> Checked<bool> {
     })
 }
 
-/// The checks and changes that every provider here needs. Python's `_message`.
+/// The checks and changes that every provider here needs.
 pub(crate) fn message(message: &mut Value) -> Checked<bool> {
     let role = message.get("role").and_then(Value::as_str).ok_or(Refusal::Unsupported)?;
     if !ROLES.contains(&role) {
@@ -246,7 +246,11 @@ pub(crate) const COMBINATORS: [&str; 6] = ["oneOf", "anyOf", "allOf", "enum", "c
 pub(crate) const MAX_SCHEMA_DEPTH: usize = 128;
 
 fn valid_pattern(value: &str) -> Checked<bool> {
-    match regex::check(value) {
+    let verdict = regex::check(value);
+    if verdict.names_a_character {
+        return Err(Refusal::Unsupported);
+    }
+    match verdict.result {
         Ok(()) => Ok(true),
         Err(Bad::Pattern) => Ok(false),
         Err(Bad::Other) => Err(Refusal::Unsupported),
@@ -311,7 +315,7 @@ fn clean_schema(schema: &mut Value, depth: usize) -> Checked<bool> {
     Ok(changed)
 }
 
-/// Clean every function's parameters. Python's `_clean_tools`.
+/// Clean every function's parameters.
 pub(crate) fn clean_tools(tools: &mut Value, openai_host: bool) -> Checked<bool> {
     let mut changed = false;
     for tool in items(tools).ok_or(Refusal::Unsupported)? {

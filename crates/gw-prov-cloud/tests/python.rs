@@ -1,11 +1,11 @@
-//! Compares with the Python gateway on generated input. It needs the `fb-rust` image, botocore
-//! and the Python sources: see README.md.
+//! Compares with the Python gateway on generated input. It needs botocore and
+//! the Python gateway on PYTHONPATH.
 //!
-//! `P20_COUNT` is the number of cases of each kind, `P20_SEED` the first seed.
+//! `COUNT` is the number of cases of each kind, `SEED` the first seed.
 
 mod common;
 
-use gw_golden::{Options, Rulings};
+use gw_golden::{Exceptions, Options};
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -27,7 +27,7 @@ fn oracle(args: &[&str]) -> Vec<String> {
 }
 
 fn compare(kind: &str) {
-    let (seed, count) = (setting("P20_SEED", 1), setting("P20_COUNT", 10_000));
+    let (seed, count) = (setting("SEED", 1), setting("COUNT", 10_000));
     let lines = oracle(&[kind, &seed.to_string(), &count.to_string()]);
     let (mut cases, mut crashed) = (Vec::new(), 0);
     for line in &lines {
@@ -46,8 +46,9 @@ fn compare(kind: &str) {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
     let now = i64::try_from(now.as_secs()).unwrap();
     let options = Options { clock: Some(now..=now + 3600), random_splits: 2 };
-    let rulings = Rulings::load(Path::new("../gw-golden/rulings.toml")).unwrap().without_runner();
-    let mut report = gw_golden::replay(&cases, &mut common::run, &rulings, &options);
+    let exceptions =
+        Exceptions::load(Path::new("../gw-golden/exceptions.toml")).unwrap().without_runner();
+    let mut report = gw_golden::replay(&cases, &mut common::run, &exceptions, &options);
     // An error text with an unpaired surrogate shows U+FFFD instead of an escape.
     let all = report.findings.len();
     report.findings.retain(|finding| {
@@ -96,21 +97,4 @@ fn options() {
         let translator = table.get(gw_types::Family(family), gw_types::Operation::Chat).unwrap();
         assert_eq!(expected[family], serde_json::json!(translator.chat_options(model)), "{family}");
     }
-}
-
-/// Patterns recorded for the Blood port of the same checks.
-#[test]
-#[ignore = "needs ../blood/translate"]
-fn patterns() {
-    let file = "../../../blood/translate/fixtures/regex.jsonl";
-    let text = std::fs::read_to_string(file).unwrap();
-    let mut count = 0;
-    for line in text.lines() {
-        let case: serde_json::Value = serde_json::from_str(line).unwrap();
-        let expected = case["expect"].as_str().unwrap();
-        let got = gw_prov_cloud::check_pattern(case["pattern"].as_str().unwrap());
-        assert!(expected == got || expected.starts_with("crash"), "{line}: {got}");
-        count += 1;
-    }
-    println!("{count} patterns");
 }

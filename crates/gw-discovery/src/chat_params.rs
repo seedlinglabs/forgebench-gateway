@@ -5,13 +5,12 @@
 
 use crate::chat_params_table as table;
 use crate::modes::is_id;
-use crate::text;
 
 /// Names in order, or `None` if the target has no native Chat adapter.
 ///
 /// It describes ordinary text Chat. Whether the provider accepts a combination is another matter.
 pub fn supported_params(family: &str, model: &str) -> Option<&'static [&'static str]> {
-    if model.is_empty() || text::strip(model) != model {
+    if model.is_empty() || gw_types::text::strip(model) != model {
         return None;
     }
     let at = table::MODELS.binary_search_by(|row| (row.0, row.1).cmp(&(family, model)));

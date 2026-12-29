@@ -58,9 +58,21 @@ pub(crate) struct Running {
 }
 
 impl Running {
-    pub fn new(transport: Arc<dyn Transport>, namespace: &str, clock: Clock, window: Duration) -> Arc<Self> {
+    pub fn new(
+        transport: Arc<dyn Transport>,
+        namespace: &str,
+        clock: Clock,
+        window: Duration,
+    ) -> Arc<Self> {
         let name = format!("{:016x}", rand::random::<u64>());
-        Arc::new(Self { transport, namespace: namespace.into(), clock, window, name, state: Mutex::default() })
+        Arc::new(Self {
+            transport,
+            namespace: namespace.into(),
+            clock,
+            window,
+            name,
+            state: Mutex::default(),
+        })
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -70,7 +82,11 @@ impl Running {
     /// Before the ledger is asked, so that it never holds more for us than we know of.
     pub fn asks(self: &Arc<Self>, attempt: &str, estimate: u64, day: &Arc<Day>) {
         let mut state = self.lock();
-        state.own.entry(attempt.to_owned()).or_insert_with(|| Entry { estimate, day: day.clone(), sure: false });
+        state.own.entry(attempt.to_owned()).or_insert_with(|| Entry {
+            estimate,
+            day: day.clone(),
+            sure: false,
+        });
         if !state.started && !state.closed && tokio::runtime::Handle::try_current().is_ok() {
             state.started = true;
             tokio::spawn(watch(Arc::downgrade(self), self.window / LOOKS));
@@ -97,7 +113,9 @@ impl Running {
 
     /// Nobody will settle this hold. Best effort: a note that gets lost is made up for later.
     pub async fn gave_up(&self, attempt: &str) {
-        let Some(entry) = self.lock().own.remove(attempt).filter(|entry| entry.sure) else { return };
+        let Some(entry) = self.lock().own.remove(attempt).filter(|entry| entry.sure) else {
+            return;
+        };
         self.note(&entry.day.month, &entry.day.fields, entry.estimate).await;
     }
 
@@ -117,9 +135,11 @@ impl Running {
     async fn note(&self, month: &str, fields: &[String], given: u64) {
         let mut sums: Vec<u64> = vec![0; fields.len()];
         {
-            let places: HashMap<&str, usize> = fields.iter().enumerate().map(|(i, f)| (f.as_str(), i)).collect();
+            let places: HashMap<&str, usize> =
+                fields.iter().enumerate().map(|(i, f)| (f.as_str(), i)).collect();
             for entry in self.lock().own.values() {
-                for place in entry.day.fields.iter().filter_map(|field| places.get(field.as_str())) {
+                for place in entry.day.fields.iter().filter_map(|field| places.get(field.as_str()))
+                {
                     sums[*place] = sums[*place].saturating_add(entry.estimate);
                 }
             }
@@ -127,7 +147,9 @@ impl Running {
         let given = given.to_string();
         let sums: Vec<String> = sums.iter().map(u64::to_string).collect();
         let mut args: Vec<&[u8]> = vec![b"watch", self.name.as_bytes(), given.as_bytes()];
-        args.extend(fields.iter().zip(&sums).flat_map(|(field, sum)| [field.as_bytes(), sum.as_bytes()]));
+        args.extend(
+            fields.iter().zip(&sums).flat_map(|(field, sum)| [field.as_bytes(), sum.as_bytes()]),
+        );
         let _ = self.run(month, &args).await;
     }
 
@@ -136,7 +158,9 @@ impl Running {
         let Some(Reply::List(fields)) = self.run(&month, &[b"recent"]).await else { return };
         let fields: Vec<String> = fields
             .into_iter()
-            .filter_map(|field| if let Reply::Text(text) = field { String::from_utf8(text).ok() } else { None })
+            .filter_map(|field| {
+                if let Reply::Text(text) = field { String::from_utf8(text).ok() } else { None }
+            })
             .collect();
         for some in fields.chunks(SOME) {
             self.note(&month, some, 0).await;

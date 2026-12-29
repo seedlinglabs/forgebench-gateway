@@ -10,7 +10,7 @@ use crate::translators::{Rules, registry};
 use crate::valkey;
 use gw_attempts::{Attempts, Budget, Log, OnSettled, Parts, ReadOn, Settings, Unsettled};
 use gw_discovery::{Discovery, Metrics, MetricsAccess};
-use gw_http_client::{Client, Options, Proxies, Trust};
+use gw_http_client::{Client, LostEvents, Options, Proxies, Trust};
 use gw_http_server::Bridge;
 use gw_policy_config::{
     BudgetConfig, BudgetLocation, Config, KeySource, MinuteConfig, MinuteLocation, PoolConfig,
@@ -187,10 +187,11 @@ pub fn build(config: Config, extras: Extras) -> Result<App, ConfigError> {
         )),
         None => None,
     };
+    let lost = LostEvents { log: Some(log.clone()), ..LostEvents::default() };
     let (client, providers) = match client {
         Some(client) => (client, objects),
         None => {
-            let real = Arc::new(open_client(&config, threads)?);
+            let real = Arc::new(open_client(&config, threads, lost.clone())?);
             let providers = objects.unwrap_or_else(|| Providers::new(&real));
             (real as Arc<dyn ProviderClient>, Some(providers))
         }
@@ -236,11 +237,10 @@ pub fn build(config: Config, extras: Extras) -> Result<App, ConfigError> {
         slots: slots.clone(),
         replay: replay.clone(),
     };
-    let metrics = config
-        .process
-        .metrics_token
-        .as_ref()
-        .map(|token| (Arc::new(Metrics::new(clock.clone())), MetricsAccess::new(token)));
+    let metrics = config.process.metrics_token.as_ref().map(|token| {
+        let metrics = Metrics::new(clock.clone()).with_lost(lost.count.clone());
+        (Arc::new(metrics), MetricsAccess::new(token))
+    });
     if owner.attached() {
         if let Some(reason) = owner.whole() {
             log(&format!("Python serves every request, because of {reason}"));
@@ -316,7 +316,11 @@ pub(crate) fn pools(threads: usize) -> gw_http_client::Limits {
     gw_http_client::Limits { connections, idle, ..one }
 }
 
-pub(crate) fn open_client(config: &Config, threads: usize) -> Result<Client, ConfigError> {
+pub(crate) fn open_client(
+    config: &Config,
+    threads: usize,
+    lost: LostEvents,
+) -> Result<Client, ConfigError> {
     let process = &config.process;
     let path = |path: &Option<PathBuf>| path.as_ref().map(|p| p.to_string_lossy().into_owned());
     let (file, directory) = (path(&process.tls_cert_file), path(&process.tls_cert_dir));
@@ -331,8 +335,10 @@ pub(crate) fn open_client(config: &Config, threads: usize) -> Result<Client, Con
         ("no_proxy", proxies.no_proxy.clone()),
     ];
     let vars = vars.into_iter().filter_map(|(name, value)| Some((name.to_owned(), value?)));
-    let (proxies, limits) = (Proxies::from_env(vars)?, pools(threads));
-    Client::new(Options { proxies, limits, ..Options::new(trust) })
+    let mut limits = pools(threads);
+    limits.stream_start = process.stream_start_timeout;
+    let proxies = Proxies::from_env(vars)?;
+    Client::new(Options { proxies, limits, lost, ..Options::new(trust) })
 }
 
 fn search_limits(budget: &BudgetConfig) -> HashMap<(String, String), u64> {
@@ -494,7 +500,7 @@ pub(crate) fn batches(config: &Config, log: &Log) -> Option<gw_batches::Batches>
     };
     let mut config = config.clone();
     config.managed.stored = None;
-    let providers = Providers::new(&Arc::new(open_client(&config, 1).ok()?));
+    let providers = Providers::new(&Arc::new(open_client(&config, 1, LostEvents::default()).ok()?));
     Objects::open(&config, &shares, &providers, log).ok()?.batches
 }
 

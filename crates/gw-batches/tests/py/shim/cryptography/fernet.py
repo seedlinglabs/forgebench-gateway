@@ -1,4 +1,4 @@
-"""Fernet over OpenSSL's libcrypto, only for tests in the build image.
+"""Fernet over OpenSSL's libcrypto, only for tests.
 
 real.py runs the same exchange with the real `cryptography` package on the host.
 """

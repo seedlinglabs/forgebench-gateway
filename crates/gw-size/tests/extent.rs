@@ -32,14 +32,8 @@ fn stricter(body: &str, why: Surcharge) -> Option<&'static str> {
 }
 
 #[test]
+#[ignore = "needs the Python gateway"]
 fn python_agrees() {
-    let found = Command::new("python3")
-        .args(["-c", "import forgebench_gateway.gateway_core.strict_holds"])
-        .status();
-    if !found.is_ok_and(|status| status.success()) {
-        println!("no Python gateway with strict holds on PYTHONPATH: nothing compared");
-        return;
-    }
     let env = |name: &str, default: &str| std::env::var(name).unwrap_or(default.into());
     let out = Command::new("python3")
         .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/extent.py"))

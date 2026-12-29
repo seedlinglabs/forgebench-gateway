@@ -1,9 +1,10 @@
 //! Exact function-name permissions for Chat requests and replies.
 
+use gw_types::text::is_blank;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{
-    json::{array, blank, get, object, present, string},
+    json::{array, get, object, present, string},
     types::{ConfigError, Value},
 };
 
@@ -33,9 +34,7 @@ impl std::error::Error for ToolPermissionError {}
 
 fn valid_name(name: &str) -> bool {
     (1..=64).contains(&name.len())
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
 /// Compile alias-to-list configuration. An explicit empty list denies all tools.
@@ -98,7 +97,7 @@ fn checked_calls<'a>(
         let (function, name) = function(Some(call))?;
         let id = string(get(object(Some(call))?, "id"))?;
         string(get(function, "arguments"))?;
-        if blank(id) || !allowed.contains(name) || names.insert(id, name).is_some() {
+        if is_blank(id) || !allowed.contains(name) || names.insert(id, name).is_some() {
             return None;
         }
     }

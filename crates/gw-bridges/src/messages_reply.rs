@@ -1,4 +1,4 @@
-//! Chat replies as Messages replies. Python's `messages_reply.py`.
+//! Chat replies as Messages replies.
 
 use crate::errors::NOT_CONVERTED;
 use crate::messages::{valid_id, valid_name};

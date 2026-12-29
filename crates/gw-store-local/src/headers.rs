@@ -76,7 +76,9 @@ pub fn actual_tokens(call: &Call, proof: &Proof) -> Option<u64> {
     let counts_tokens = !matches!(call.units, Some((kind, _)) if kind != UnitKind::Tokens);
     match proof {
         Proof::LocalReplay { delivered } => Some(*delivered),
-        Proof::Final(usage) | Proof::Estimated(usage) if counts_tokens => Some(usage.prompt.saturating_add(usage.completion)),
+        Proof::Final(usage) | Proof::Estimated(usage) if counts_tokens => {
+            Some(usage.prompt.saturating_add(usage.completion))
+        }
         Proof::FinalUnits(quantity) if call.units.is_some() && counts_tokens => Some(*quantity),
         _ => None,
     }

@@ -21,8 +21,8 @@ pub use client::{Client, ClientError, Lost, Transport};
 pub use date::UtcDay;
 pub use endpoint::{Address, Endpoint, EndpointError, URL_FIELD, validate_namespace};
 pub use ledger::{
-    Attempt, BUDGET_SCRIPT, CalendarBudget, Limits, MAX, MoneyError, MonthError, RequestId, SPLIT_SCRIPT, Script,
-    Snapshot, provision_month, seal_month,
+    Attempt, BUDGET_SCRIPT, CalendarBudget, Limits, MAX, MoneyError, MonthError, RequestId,
+    SPLIT_SCRIPT, Script, Snapshot, provision_month, seal_month,
 };
 pub use report::{CalendarReport, read_calendar_report};
 pub use resp::Reply;
@@ -47,7 +47,9 @@ pub type Log = Arc<dyn Fn(Level, &str) + Send + Sync>;
 
 pub fn system_clock() -> Clock {
     Arc::new(|| {
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |elapsed| elapsed.as_secs_f64())
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0.0, |elapsed| elapsed.as_secs_f64())
     })
 }
 
@@ -57,13 +59,4 @@ pub fn stderr_log() -> Log {
     Arc::new(|level, message| {
         let _ = writeln!(std::io::stderr(), "{level:?}: {message}");
     })
-}
-
-/// Whitespace as Python's `str.isspace` sees it.
-fn py_space(c: char) -> bool {
-    c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
-}
-
-fn blank(text: &str) -> bool {
-    text.chars().all(py_space)
 }

@@ -1,7 +1,7 @@
-"""Exchange records with the real `cryptography` package, which the build image lacks.
+"""Exchange records with the real `cryptography` package, which the image of the tests may lack.
 
 On a machine with it:      python real.py make DIR
-In the build image:        python real.py use DIR
+Where the tests run:       python real.py use DIR
 On the first machine:      python real.py verify DIR
 """
 

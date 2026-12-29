@@ -24,8 +24,8 @@ pub enum Verb {
     Delete,
 }
 
-/// A provider client with methods. `gw_types::ProviderClient` can only POST; INTERFACE_NOTES.md
-/// asks for the rest. Same rules: only 2xx is a reply, and `AttemptCx::mark_sent` comes before
+/// A provider client with methods. `gw_types::ProviderClient` can only POST.
+/// Same rules: only 2xx is a reply, and `AttemptCx::mark_sent` comes before
 /// the first byte.
 pub trait StoredClient: Send + Sync {
     /// Send once. Never repeat anything after the first byte.

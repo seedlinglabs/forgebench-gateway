@@ -290,9 +290,10 @@ async fn run(seed: u64, start: i64, reply_lost: bool) -> Vec<serde_json::Value> 
 }
 
 #[test]
+#[ignore = "needs the Python gateway"]
 fn random_schedules_match_the_model() {
     let mut traces = Vec::new();
-    let seeds: u64 = std::env::var("P13_SEEDS").map_or(6, |n| n.parse().unwrap());
+    let seeds: u64 = std::env::var("SEEDS").map_or(6, |n| n.parse().unwrap());
     let mut calls = 0;
     for seed in 1..=seeds {
         for start in [MIDNIGHT, NEW_YEAR] {

@@ -3,10 +3,10 @@
 use crate::form::Form;
 use crate::reply::Format;
 use crate::text::visible;
-use crate::text::{audio_name, audio_type, credential, deepgram_type, language, short, strip};
-use crate::unicode::printable;
+use crate::text::{audio_name, audio_type, credential, deepgram_type, language, short};
 use crate::upload::field;
 use crate::{Request, too_large, unsupported};
+use gw_types::text::{is_printable, strip};
 use gw_types::{ApiRequest, AuthStyle, Body, GatewayError, Target, Upload, UploadFile};
 
 const MAX_FILE_BYTES: usize = 25 * 1024 * 1024;
@@ -175,7 +175,7 @@ pub(crate) fn mistral(req: &ApiRequest, target: &Target) -> Refusal<Request> {
     let texts = &TRANSCRIPTION;
     let known = ["language", "response_format", "diarize", "timestamp_granularities"];
     let upload = upload(req, &known, texts.fields)?;
-    if [&*target.model, &*req.alias].iter().any(|name| !short(name, 256) || !printable(name)) {
+    if [&*target.model, &*req.alias].iter().any(|name| !short(name, 256) || !is_printable(name)) {
         return unsupported(texts.model);
     }
     let file = checked(upload, target, texts)?;
@@ -221,7 +221,7 @@ pub(crate) fn deepgram(req: &ApiRequest, target: &Target) -> Refusal<Request> {
     let filename = upload.files.first().and_then(|file| file.filename.as_deref());
     if [&*target.model, &*req.alias, filename.unwrap_or_default()]
         .iter()
-        .any(|name| !visible(name) || !printable(name))
+        .any(|name| !visible(name) || !is_printable(name))
     {
         return unsupported("Invalid transcription model or filename");
     }

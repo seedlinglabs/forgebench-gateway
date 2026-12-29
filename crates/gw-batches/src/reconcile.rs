@@ -1,5 +1,4 @@
-//! Commands for an operator, ported from `reconcile_batches.py`. `gw-cli` reads the standard
-//! input and prints the result.
+//! Commands for an operator. `gw-cli` reads the standard input and prints the result.
 //!
 //! | Command | Input besides `ledger_id` | Effect |
 //! | --- | --- | --- |

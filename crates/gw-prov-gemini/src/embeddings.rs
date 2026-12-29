@@ -8,6 +8,7 @@ use crate::json::{
 use base64::Engine;
 use bytes::Bytes;
 use gw_size::estimate_tokens;
+use gw_types::text::is_blank;
 use gw_types::{
     ApiRequest, AuthStyle, Body, BufferedReply, Call, GatewayError, Operation, Outbound, Outcome,
     Prepared, PromptBound, Proof, ReplyHead, ReplyReader, State, StreamStage, Target, TokenUsage,
@@ -61,13 +62,8 @@ fn known(model: &str) -> bool {
     })
 }
 
-/// Python's `not text.strip()`. It also strips four separators Rust doesn't call whitespace.
-fn blank(text: &str) -> bool {
-    text.chars().all(|c| c.is_whitespace() || matches!(c, '\u{1c}'..='\u{1f}'))
-}
-
 fn text<'j, 'a>(value: Option<&'j J<'a>>) -> Option<&'j Str<'a>> {
-    value.and_then(|value| value.str().ok()).filter(|text| !blank(&text.decode()))
+    value.and_then(|value| value.str().ok()).filter(|text| !is_blank(&text.decode()))
 }
 
 /// What admission counts: tokens of text, or the given token IDs.

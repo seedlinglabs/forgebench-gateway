@@ -31,7 +31,12 @@ impl Fake {
 }
 
 impl Scripts for Fake {
-    fn run<'a>(&'a self, _: &'a Script, _: &'a [String], args: &'a [String]) -> BoxFuture<'a, Answer> {
+    fn run<'a>(
+        &'a self,
+        _: &'a Script,
+        _: &'a [String],
+        args: &'a [String],
+    ) -> BoxFuture<'a, Answer> {
         Box::pin(async move {
             self.calls.lock().unwrap().push(args.to_vec());
             self.gate.acquire().await.unwrap().forget();
@@ -158,8 +163,14 @@ async fn no_command_is_sent_for_an_unknown_client_or_a_bad_ticket() {
     let fake = Fake::new(grant);
     assert_eq!(slots(&fake).acquire("x").await, Err(StoreError::Missing));
     assert_eq!(minutes(&fake).hold("x", "m", 5).await, Err(StoreError::Missing));
-    assert_eq!(slots(&fake).try_release(&SlotTicket("x".into())).await, Err(StoreError::Unavailable));
-    assert_eq!(minutes(&fake).commit(&MinuteReceipt("x".into())).await, Err(StoreError::Unavailable));
+    assert_eq!(
+        slots(&fake).try_release(&SlotTicket("x".into())).await,
+        Err(StoreError::Unavailable)
+    );
+    assert_eq!(
+        minutes(&fake).commit(&MinuteReceipt("x".into())).await,
+        Err(StoreError::Unavailable)
+    );
     assert!(fake.operations().is_empty());
 }
 

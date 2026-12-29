@@ -1,5 +1,6 @@
 //! Text that must match what Python writes, and the parts of Python's parsing that matter.
 
+pub(crate) use gw_types::text::is_blank;
 use gw_types::{JsonText, PyStyle, Value, py_dumps};
 use rand::RngCore;
 
@@ -28,14 +29,9 @@ pub(crate) fn string_list(value: Value) -> Option<Vec<String>> {
         .collect()
 }
 
-/// True where Python's `not value.strip()` is.
-pub(crate) fn blank(value: &str) -> bool {
-    value.chars().all(|c| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c))
-}
-
 /// `int(text)` for ASCII digits. `Err(true)` means the number is too large for us.
 pub(crate) fn py_int(text: &str) -> Result<i128, bool> {
-    let text = text.trim_matches(|c: char| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c));
+    let text = gw_types::text::strip(text);
     let (negative, digits) = match text.strip_prefix('-') {
         Some(rest) => (true, rest),
         None => (false, text.strip_prefix('+').unwrap_or(text)),

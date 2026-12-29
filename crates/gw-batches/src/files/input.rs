@@ -1,11 +1,10 @@
-//! Checks and rewrites a batch input. Ported from `batch_input.py` and `prepare` in
-//! `batch_contract.py`.
+//! Checks and rewrites a batch input.
 //!
 //! The upload is checked once when it arrives and again when a batch is made from it, from the
 //! bytes that the provider then has. One line is parsed at a time.
 
 use crate::error::{EVIDENCE, Error, INVALID, Result, evidence, valid};
-use crate::text::{blank, digest, get, object, only, same, token};
+use crate::text::{digest, get, is_blank, object, only, same, token};
 use bytes::Bytes;
 use gw_prov_openai::OpenAiChat;
 use gw_size::{estimate_tokens, usage_from_messages};
@@ -179,10 +178,10 @@ fn read(
         let member = |name: &str| row.get(name).and_then(Value::as_str).ok_or(INVALID);
         let id = member("custom_id")?.to_owned();
         let url = Endpoint::read(member("url")?).ok_or(INVALID)?;
-        valid(!blank(&id) && member("method")? == "POST" && !seen.contains(&id))?;
+        valid(!is_blank(&id) && member("method")? == "POST" && !seen.contains(&id))?;
         let body = row.get("body").ok_or(INVALID)?;
         let alias = body.get("model").and_then(Value::as_str).ok_or(INVALID)?;
-        let (upstream, own, strict) = models(alias).filter(|_| !blank(alias)).ok_or(INVALID)?;
+        let (upstream, own, strict) = models(alias).filter(|_| !is_blank(alias)).ok_or(INVALID)?;
         valid(expected.is_none_or(|endpoint| endpoint == url))?;
         if let Some((model, endpoint, _)) = &found {
             valid(alias == model && url == *endpoint)?;
@@ -285,7 +284,7 @@ impl Chat {
     }
 }
 
-/// `_embeddings` for OpenAI. Wider than what a batch supports, as in Python.
+/// `_embeddings` for OpenAI. Wider than what a batch supports.
 fn embeddings(body: &Value, upstream: &str) -> Result<Value> {
     valid(only(body, &["input", "encoding_format", "user", "model", "dimensions"]))?;
     let index = |v: &Value| v.as_number().is_some_and(|n| n.is_int() && !negative(n.as_str()));
@@ -331,7 +330,7 @@ fn measure(body: &Value, endpoint: Endpoint, strict: bool) -> Option<(u64, u64)>
         // One vector for each line, and no user of the client's choice.
         let input = body.get("input")?.as_str()?;
         let fine = only(body, &["input", "model", "encoding_format", "dimensions"])
-            && !blank(input)
+            && !is_blank(input)
             && input.len() <= 8192;
         let tokens = || if strict { input.len() as u64 } else { estimate_tokens(input).max(1) };
         return fine.then(|| (tokens(), 0));

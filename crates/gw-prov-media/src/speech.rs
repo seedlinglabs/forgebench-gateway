@@ -2,9 +2,10 @@
 
 use crate::images::with_model;
 use crate::reply::Format;
-use crate::text::{credential, quoted, strip, visible};
+use crate::text::{credential, quoted, visible};
 use crate::{Request, unsupported};
 use gw_size::MAX_SPEECH_CHARACTERS;
+use gw_types::text::strip;
 use gw_types::{ApiRequest, AuthStyle, Body, GatewayError, Target, Value};
 
 // LiteLLM 1.105.1, llms/elevenlabs/text_to_speech/transformation.py

@@ -1,7 +1,5 @@
 //! Requests that the gateway or an alias's provider can't serve, refused before anything is held.
 //!
-//! Python: `standalone_request_checks.py`, `standalone_chat_policy.py` and the header rules of
-//! `providers/resource_request.py`.
 
 use gw_policy_config::ToolConfig;
 use gw_policy_rules::request_tools;

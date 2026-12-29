@@ -1,5 +1,5 @@
-//! One finished text turn, kept encrypted so that a follow-up can repeat it. Ports
-//! `stored_history.py`. Nothing here looks up a record or sends a request.
+//! One finished text turn, kept encrypted so that a follow-up can repeat it. Nothing here looks up
+//! a record or sends a request.
 
 use crate::contract::{self, TEXT_MODELS};
 use crate::json::{
@@ -16,8 +16,7 @@ const VERSION: &str = "text-v1";
 /// Not blank, not too long, and nothing in it has to be hidden.
 fn checked<'a>(value: Option<&'a Value>, secrets: &[&str]) -> Option<&'a str> {
     let words = value?.as_str()?;
-    // Python's `strip` also removes the four separators.
-    let blank = words.chars().all(|c| c.is_whitespace() || matches!(c, '\x1c'..='\x1f'));
+    let blank = gw_types::text::is_blank(words);
     (!blank && words.len() <= MAX_TEXT && contract::is_safe(words, secrets)).then_some(words)
 }
 

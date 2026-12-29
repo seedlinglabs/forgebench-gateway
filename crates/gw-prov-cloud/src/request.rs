@@ -1,9 +1,9 @@
 //! What every Chat request goes through before its provider's own rules, and its size.
 
 use crate::node::{Mode, Node, Text, parse};
-use crate::text::is_printable;
 use bytes::Bytes;
 use gw_size::{Api, Extra, Sizes, estimate_tokens, scan_request, token_sizes};
+use gw_types::text::is_printable;
 use gw_types::{ApiRequest, Call, GatewayError, Operation, Target};
 use simdutf8::basic::from_utf8;
 

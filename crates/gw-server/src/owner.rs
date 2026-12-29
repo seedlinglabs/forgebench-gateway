@@ -193,7 +193,7 @@ impl Ownership {
             || limits.concurrency.as_ref().is_some_and(|c| {
                 matches!(c.store, SlotLocation::Memory | SlotLocation::Directory(_))
             });
-        // Stored responses, files and batches are native. The shared batch project isn't (D5).
+        // Stored responses, files and batches are native. The shared batch project isn't.
         let managed = config.managed.shared_batches.is_some();
         // A counter in memory belongs to one process. Python then keeps all of it.
         let split = managed

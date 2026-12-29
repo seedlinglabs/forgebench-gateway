@@ -1,4 +1,4 @@
-//! Talking to the provider about one job. Ported from `standalone_batch_jobs.py`.
+//! Talking to the provider about one job.
 //!
 //! Each POST needs a claim that is already in the database. Everything else is a GET, which can
 //! be repeated by any process at any time.

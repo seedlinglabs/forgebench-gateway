@@ -1,5 +1,4 @@
-//! Requests and replies of the Files and Batches routes, without a server. Ported from
-//! `standalone_batches.py` and `validate_headers` in `resource_request.py`.
+//! Requests and replies of the Files and Batches routes, without a server.
 
 use crate::error::{Error, INVALID, Result, valid};
 use crate::files::Purpose;

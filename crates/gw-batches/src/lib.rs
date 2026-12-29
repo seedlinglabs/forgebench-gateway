@@ -1,9 +1,9 @@
-//! Files and batches that belong to one client key. Ported from the Python gateway's managed
-//! batches, on the same database file. See README.md.
+//! Files and batches that belong to one client key. Records are encrypted and live in the spend
+//! database, in the tables that the Python gateway uses.
+#![forbid(unsafe_code)]
 
 pub mod batches;
 mod error;
-mod fernet;
 pub mod files;
 mod http;
 mod ledger;

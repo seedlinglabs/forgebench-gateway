@@ -39,7 +39,8 @@ pub struct Lost;
 pub trait Transport: Send + Sync {
     /// Send `payload`, which holds `commands` whole commands, and return the last reply.
     /// All its commands stay together on one connection.
-    fn send<'a>(&'a self, payload: &'a [u8], commands: usize) -> BoxFuture<'a, Result<Reply, Lost>>;
+    fn send<'a>(&'a self, payload: &'a [u8], commands: usize)
+    -> BoxFuture<'a, Result<Reply, Lost>>;
 }
 
 /// The TLS settings can't be used. Never holds an address or credentials.
@@ -129,12 +130,19 @@ impl Client {
                 config.resumption = rustls::client::Resumption::disabled();
                 // A scoped address such as fe80::1%eth0 is checked without its zone.
                 let name = host.split('%').next().unwrap_or_default().to_string();
-                let name = ServerName::try_from(name).map_err(|_| ClientError("Invalid Valkey host name for TLS"))?;
+                let name = ServerName::try_from(name)
+                    .map_err(|_| ClientError("Invalid Valkey host name for TLS"))?;
                 Some((Arc::new(config).into(), name))
             }
             _ => None,
         };
-        Ok(Self(Arc::new(Shared { endpoint, tls, timeout: TIMEOUT, slots: slots(1), closed: watch::channel(false).0 })))
+        Ok(Self(Arc::new(Shared {
+            endpoint,
+            tls,
+            timeout: TIMEOUT,
+            slots: slots(1),
+            closed: watch::channel(false).0,
+        })))
     }
 
     /// Change the limit for connecting and for each reply. The default is two seconds.
@@ -179,7 +187,11 @@ impl Drop for Client {
 }
 
 impl Transport for Client {
-    fn send<'a>(&'a self, payload: &'a [u8], commands: usize) -> BoxFuture<'a, Result<Reply, Lost>> {
+    fn send<'a>(
+        &'a self,
+        payload: &'a [u8],
+        commands: usize,
+    ) -> BoxFuture<'a, Result<Reply, Lost>> {
         Box::pin(async move {
             let link = match self.0.open_link() {
                 Some(link) => link,
@@ -210,7 +222,8 @@ impl Shared {
                     }
                 }
                 _ => {
-                    let opening = slot.opening.as_ref().is_some_and(|opening| opening.has_changed().is_ok());
+                    let opening =
+                        slot.opening.as_ref().is_some_and(|opening| opening.has_changed().is_ok());
                     let paused = slot.paused.is_some_and(|until| Instant::now() < until);
                     if !opening && !paused {
                         unused = unused.or(Some(i));
@@ -236,7 +249,10 @@ impl Shared {
     }
 
     /// The open connection of a slot, or the attempt to open it.
-    fn opening(self: &Arc<Self>, i: usize) -> Result<Result<Arc<Link>, watch::Receiver<Opened>>, Lost> {
+    fn opening(
+        self: &Arc<Self>,
+        i: usize,
+    ) -> Result<Result<Arc<Link>, watch::Receiver<Opened>>, Lost> {
         // Everyone waiting shares one attempt and its outcome. It runs in its own task, so
         // a caller that gives up does not end it for the others.
         {
@@ -306,7 +322,8 @@ impl Shared {
                 stream.set_linger(Some(Duration::ZERO)).map_err(|_| Lost)?;
                 match &self.tls {
                     Some((connector, name)) => {
-                        let stream = connector.connect(name.clone(), stream).await.map_err(|_| Lost)?;
+                        let stream =
+                            connector.connect(name.clone(), stream).await.map_err(|_| Lost)?;
                         self.start(stream).await
                     }
                     None => self.start(stream).await,
@@ -321,7 +338,8 @@ impl Shared {
         mut stream: S,
     ) -> Result<Arc<Link>, Lost> {
         let mut hello = vec![];
-        let password = self.endpoint.password.as_ref().map_or("", |password| password.expose()).as_bytes();
+        let password =
+            self.endpoint.password.as_ref().map_or("", |password| password.expose()).as_bytes();
         let mut replies = 0;
         if let Some(username) = &self.endpoint.username {
             command(&mut hello, &[b"AUTH", username.as_bytes(), password]);
@@ -384,7 +402,12 @@ impl Drop for FailOnDrop {
 }
 
 impl Link {
-    fn send(&self, payload: &[u8], commands: usize, limit: Duration) -> Result<oneshot::Receiver<Reply>, Lost> {
+    fn send(
+        &self,
+        payload: &[u8],
+        commands: usize,
+        limit: Duration,
+    ) -> Result<oneshot::Receiver<Reply>, Lost> {
         let (done, reply) = oneshot::channel();
         let deadline = Instant::now() + limit;
         let mut state = lock(&self.state);
@@ -519,18 +542,25 @@ mod tests {
             Self(Issuer::new(params, key), own)
         }
 
-        fn server(&self, until: i32, version: &'static rustls::SupportedProtocolVersion) -> ServerConfig {
+        fn server(
+            &self,
+            until: i32,
+            version: &'static rustls::SupportedProtocolVersion,
+        ) -> ServerConfig {
             let mut params = CertificateParams::new(vec!["localhost".to_owned()]).unwrap();
-            (params.not_before, params.not_after) = (date_time_ymd(2020, 1, 1), date_time_ymd(until, 1, 1));
+            (params.not_before, params.not_after) =
+                (date_time_ymd(2020, 1, 1), date_time_ymd(until, 1, 1));
             let key = KeyPair::generate().unwrap();
             let cert = params.signed_by(&key, &self.0).unwrap().der().clone();
             let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key.serialize_der()));
-            ServerConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
-                .with_protocol_versions(&[version])
-                .unwrap()
-                .with_no_client_auth()
-                .with_single_cert(vec![cert], key)
-                .unwrap()
+            ServerConfig::builder_with_provider(Arc::new(
+                rustls::crypto::aws_lc_rs::default_provider(),
+            ))
+            .with_protocol_versions(&[version])
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![cert], key)
+            .unwrap()
         }
     }
 
@@ -575,7 +605,11 @@ mod tests {
             for _ in 0..5 {
                 answers.push(client.send(b"*1\r\n$4\r\nPING\r\n", 1).await.is_ok());
                 // Until the client has noticed that the server closed the connection.
-                while lock(&client.0.slots[0]).link.as_ref().is_some_and(|link| !lock(&link.state).dead) {
+                while lock(&client.0.slots[0])
+                    .link
+                    .as_ref()
+                    .is_some_and(|link| !lock(&link.state).dead)
+                {
                     tokio::time::sleep(Duration::from_millis(1)).await;
                 }
             }

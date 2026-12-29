@@ -1,78 +1,64 @@
 [package]
 name = "gw-server"
-version = "0.1.0"
-edition = "2024"
-rust-version = "1.93"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
 description = "The native ForgeBench gateway: routes, authentication, request checks and dispatch"
 license = "LicenseRef-Proprietary"
-publish = false
+publish.workspace = true
 
 [features]
-# `forgebench-gateway lab CONFIG.json`: every provider is one plain HTTP address. For the conformance
-# suite and benchmarks with synthetic keys only. Never in a release.
+# `forgebench-gateway lab CONFIG.json`: every provider is one plain HTTP address. For tests/conform
+# and benchmarks with synthetic keys only. Never in a release.
 lab = ["dep:rusqlite", "dep:serde", "dep:serde_json"]
 
 [dependencies]
-bytes = "1"
-gw-attempts = { path = "../gw-attempts" }
-gw-batches = { path = "../gw-batches" }
-gw-bridges = { path = "../gw-bridges" }
-gw-cli = { path = "../gw-cli" }
-gw-discovery = { path = "../gw-discovery" }
-gw-grant-feed = { path = "../gw-grant-feed" }
-gw-http-client = { path = "../gw-http-client" }
-gw-http-server = { path = "../gw-http-server" }
-gw-policy-config = { path = "../gw-policy-config" }
-gw-policy-rules = { path = "../gw-policy-rules" }
-gw-prov-claude-chat = { path = "../gw-prov-claude-chat" }
-gw-prov-cloud = { path = "../gw-prov-cloud" }
-gw-prov-gemini = { path = "../gw-prov-gemini" }
-gw-prov-media = { path = "../gw-prov-media" }
-gw-prov-messages = { path = "../gw-prov-messages" }
-gw-prov-openai = { path = "../gw-prov-openai" }
-gw-prov-responses = { path = "../gw-prov-responses" }
-gw-prov-units = { path = "../gw-prov-units" }
-gw-size = { path = "../gw-size" }
-gw-store-local = { path = "../gw-store-local" }
-gw-store-sqlite = { path = "../gw-store-sqlite" }
-gw-store-valkey-limits = { path = "../gw-store-valkey-limits" }
-gw-store-valkey-money = { path = "../gw-store-valkey-money" }
-gw-stored-responses = { path = "../gw-stored-responses" }
-gw-types = { path = "../gw-types" }
-memchr = "2"
-mimalloc = { version = "0.1", default-features = false }
-rusqlite = { version = "0.41", features = ["bundled"], optional = true }
-serde = { version = "1", features = ["derive"], optional = true }
-serde_json = { version = "1", optional = true }
-sha2 = "0.10"
-tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+bytes.workspace = true
+gw-attempts.workspace = true
+gw-batches.workspace = true
+gw-bridges.workspace = true
+gw-cli.workspace = true
+gw-discovery.workspace = true
+gw-grant-feed.workspace = true
+gw-http-client.workspace = true
+gw-http-server.workspace = true
+gw-policy-config.workspace = true
+gw-policy-rules.workspace = true
+gw-prov-claude-chat.workspace = true
+gw-prov-cloud.workspace = true
+gw-prov-gemini.workspace = true
+gw-prov-media.workspace = true
+gw-prov-messages.workspace = true
+gw-prov-openai.workspace = true
+gw-prov-responses.workspace = true
+gw-prov-units.workspace = true
+gw-size.workspace = true
+gw-store-local.workspace = true
+gw-store-sqlite.workspace = true
+gw-store-valkey-limits.workspace = true
+gw-store-valkey-money.workspace = true
+gw-stored-responses.workspace = true
+gw-types.workspace = true
+memchr.workspace = true
+mimalloc.workspace = true
+rusqlite = { workspace = true, features = ["bundled"], optional = true }
+serde = { workspace = true, features = ["derive"], optional = true }
+serde_json = { workspace = true, optional = true }
+sha2.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 
 [dev-dependencies]
-gw-golden = { path = "../gw-golden" }
-rusqlite = { version = "0.41", features = ["bundled"] }
-serde_json = { version = "1", features = ["float_roundtrip"] }
-tokio = { version = "1", features = ["io-util", "test-util"] }
+gw-golden.workspace = true
+rcgen = { workspace = true, features = ["aws_lc_rs", "pem"] }
+rusqlite = { workspace = true, features = ["bundled"] }
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+socket2 = { workspace = true, features = ["all"] }
+tokio = { workspace = true, features = ["io-util", "test-util"] }
+tokio-rustls = { workspace = true, features = ["aws_lc_rs", "tls12"] }
 
 [[bin]]
 name = "forgebench-gateway"
 path = "src/main.rs"
 
-[profile.release]
-lto = "fat"
-codegen-units = 1
-panic = "unwind"
-
-[profile.test]
-opt-level = 1
-
-[lints.rust]
-missing_docs = "warn"
-unsafe_code = "forbid"
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(forgebench_release)"] }
-
-[lints.clippy]
-unwrap_used = "deny"
-expect_used = "deny"
-panic = "deny"
-
-[workspace]
+[lints]
+workspace = true

@@ -1,28 +1,22 @@
 [package]
 name = "gw-policy-config"
-version = "0.1.0"
-edition = "2024"
-rust-version = "1.93"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
 description = "Environment, policy file, model catalog and access rules of the native gateway"
 license = "LicenseRef-Proprietary"
-publish = false
+publish.workspace = true
 
 [dependencies]
-gw-types = { path = "../gw-types" }
+gw-types.workspace = true
 # The effective user ID. The standard library can't report it without unsafe code.
-rustix = { version = "1", default-features = false, features = ["std", "process"] }
+rustix = { workspace = true, features = ["std", "process"] }
 # Digests of reserved credentials.
-sha2 = "0.10"
+sha2.workspace = true
 
 [dev-dependencies]
 # Test cases and dumps only.
-serde_json = { version = "1", features = ["arbitrary_precision"] }
+serde_json = { workspace = true, features = ["arbitrary_precision"] }
 
-[lints.rust]
-unsafe_code = "forbid"
-
-[lints.clippy]
-unwrap_used = "deny"
-expect_used = "deny"
-panic = "deny"
-indexing_slicing = "deny"
+[lints]
+workspace = true

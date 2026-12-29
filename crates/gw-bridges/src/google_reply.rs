@@ -1,5 +1,4 @@
-//! Chat replies as Google `GenerateContent` replies. Python's `gemini_formats.py` and
-//! `providers/gemini/routes.py`.
+//! Chat replies as Google `GenerateContent` replies.
 //!
 //! Like Python, it skips what it doesn't know in a reply instead of refusing it.
 

@@ -43,10 +43,7 @@ fn replay(mode: &str, count: u64, mut check: impl FnMut(&Json)) -> u64 {
         check(&case);
         cases += 1;
     }
-    assert!(
-        child.wait().unwrap().success() && done,
-        "{mode} stopped early"
-    );
+    assert!(child.wait().unwrap().success() && done, "{mode} stopped early");
     println!("{mode}: {cases} cases agree");
     cases
 }
@@ -90,17 +87,10 @@ fn operation(path: &str) -> Operation {
 
 fn family(name: &str) -> Family {
     Family(
-        [
-            "openai",
-            "anthropic",
-            "gemini",
-            "azure",
-            "elevenlabs",
-            "voyage",
-        ]
-        .into_iter()
-        .find(|known| *known == name)
-        .unwrap(),
+        ["openai", "anthropic", "gemini", "azure", "elevenlabs", "voyage"]
+            .into_iter()
+            .find(|known| *known == name)
+            .unwrap(),
     )
 }
 
@@ -120,10 +110,7 @@ impl Clock for FakeClock {
 struct SplitMix(AtomicU64);
 impl RandomSource for SplitMix {
     fn next_u64(&self) -> u64 {
-        let mut z = self
-            .0
-            .load(Ordering::Relaxed)
-            .wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0.load(Ordering::Relaxed).wrapping_add(0x9e37_79b9_7f4a_7c15);
         self.0.store(z, Ordering::Relaxed);
         z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
         z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
@@ -159,6 +146,7 @@ fn config(json: &Json) -> PoolConfig {
 }
 
 #[test]
+#[ignore = "needs the Python gateway"]
 fn pool_configurations() {
     let (mut accepted, mut refused) = (0, 0);
     replay("configs", 20_000, |case| {
@@ -189,6 +177,7 @@ fn pool_configurations() {
 }
 
 #[test]
+#[ignore = "needs the Python gateway"]
 fn pool_schedules() {
     let mut seen: BTreeMap<String, u64> = BTreeMap::new();
     replay("pools", 600, |case| {
@@ -255,6 +244,7 @@ fn pool_schedules() {
 }
 
 #[test]
+#[ignore = "needs the Python gateway"]
 fn team_groups() {
     let mut accepted = 0;
     replay("groups", 10_000, |case| {
@@ -284,10 +274,7 @@ fn team_groups() {
             Err(_) => return assert!(case["result"].is_null(), "{case}"),
         };
         accepted += 1;
-        for answer in case["result"]
-            .as_array()
-            .unwrap_or_else(|| panic!("{case}"))
-        {
+        for answer in case["result"].as_array().unwrap_or_else(|| panic!("{case}")) {
             let ours = match groups.select(answer[0].as_str(), answer[1].as_str().unwrap()) {
                 Ok(None) => Json::Null,
                 Ok(Some(g)) => serde_json::json!([g.tag, g.members, g.pool.single_attempt()]),
@@ -378,18 +365,13 @@ fn call(path: &str, provider: &str) -> Call {
 }
 
 #[test]
+#[ignore = "needs the Python gateway"]
 fn text_prices() {
     let mut money = Money::default();
     replay("text", 200_000, |case| {
         let rates: Vec<u128> = case["rates"].as_array().unwrap().iter().map(wide).collect();
-        let [normal, read, short, long, output] = rates[..] else {
-            panic!()
-        };
-        let cached = CachedRates {
-            normal,
-            read,
-            output,
-        };
+        let [normal, read, short, long, output] = rates[..] else { panic!() };
+        let cached = CachedRates { normal, read, output };
         let kind = case["kind"].as_str().unwrap();
         let price = match kind {
             "flat" | "reserve" | "capped" => {
@@ -400,13 +382,7 @@ fn text_prices() {
                 };
                 TextPrice::Flat(rates)
             }
-            "messages" => TextPrice::Messages(MessagesRates {
-                normal,
-                read,
-                short,
-                long,
-                output,
-            }),
+            "messages" => TextPrice::Messages(MessagesRates { normal, read, short, long, output }),
             "chat" => TextPrice::OpenAiChat(cached),
             _ => TextPrice::OpenAiResponses(cached),
         };
@@ -468,11 +444,8 @@ fn text_prices() {
         };
         let direct = price.settle(&call, &seen);
         money.charge(case, direct);
-        let outcome = Outcome {
-            state: State::Complete,
-            status: Some(200),
-            proof: text_proof(&call, &seen),
-        };
+        let outcome =
+            Outcome { state: State::Complete, status: Some(200), proof: text_proof(&call, &seen) };
         let proven = book.charge(&call, &outcome);
         if proven != direct {
             // The shared proof has one count for both kinds of cache writes.
@@ -495,13 +468,11 @@ fn counter(json: &Json) -> Counter {
 }
 
 #[test]
+#[ignore = "needs the Python gateway"]
 fn unit_prices() {
     let mut money = Money::default();
     replay("units", 200_000, |case| {
-        let (path, provider) = (
-            case["path"].as_str().unwrap(),
-            case["provider"].as_str().unwrap(),
-        );
+        let (path, provider) = (case["path"].as_str().unwrap(), case["provider"].as_str().unwrap());
         let kind = match case["unit"].as_str().unwrap() {
             "tokens" => UnitKind::Tokens,
             "characters" => UnitKind::Characters,
@@ -530,13 +501,7 @@ fn unit_prices() {
             book.speech.insert(key, SpeechPrice(units));
         } else if case["priced"] == true {
             let strict = case["strict"].as_bool().unwrap();
-            book.embeddings.insert(
-                key,
-                EmbeddingPrice {
-                    per_token: units,
-                    strict,
-                },
-            );
+            book.embeddings.insert(key, EmbeddingPrice { per_token: units, strict });
         }
         if !money.estimate(case, book.estimate(&call), book.is_free(&call)) {
             return;
@@ -567,11 +532,7 @@ fn unit_prices() {
         } else {
             embedding_proof(&seen)
         };
-        let outcome = Outcome {
-            state: seen.state,
-            status: seen.status,
-            proof,
-        };
+        let outcome = Outcome { state: seen.state, status: seen.status, proof };
         money.charge(case, book.charge(&call, &outcome));
     });
     println!("{money:#?}");
@@ -586,6 +547,7 @@ fn names(json: &Json) -> BTreeSet<String> {
 }
 
 #[test]
+#[ignore = "needs the Python gateway"]
 fn tool_permissions() {
     let mut seen = [0u64; 6];
     replay("tools", 200_000, |case| {
@@ -621,6 +583,7 @@ fn sorted(json: &Json) -> Json {
 }
 
 #[test]
+#[ignore = "needs the Python gateway"]
 fn provider_state() {
     let mut bound = 0u64;
     let cases = replay("state", 200_000, |case| {
@@ -636,6 +599,7 @@ fn provider_state() {
 // Estimates
 
 #[test]
+#[ignore = "needs the Python gateway"]
 fn cost_estimates() {
     let mut seen = [0u64; 3];
     replay("estimates", 200_000, |case| {
@@ -662,10 +626,7 @@ fn cost_estimates() {
         let theirs = case["shown"].as_array().unwrap();
         assert_eq!(shown.len(), theirs.len(), "{case}");
         for ((name, rate), theirs) in shown.iter().zip(theirs) {
-            assert!(
-                theirs[0] == *name && same(Some(*rate), &theirs[1]),
-                "{case}"
-            );
+            assert!(theirs[0] == *name && same(Some(*rate), &theirs[1]), "{case}");
         }
         let body = value(&serde_json::from_str(case["raw"].as_str().unwrap()).unwrap());
         let result = &case["result"];
@@ -686,20 +647,14 @@ fn cost_estimates() {
                     ("input_tokens", request.input_tokens),
                     ("output_tokens", request.output_tokens),
                     ("cache_read_input_tokens", request.cache_read_input_tokens),
-                    (
-                        "cache_creation_input_tokens",
-                        request.cache_creation_input_tokens,
-                    ),
+                    ("cache_creation_input_tokens", request.cache_creation_input_tokens),
                 ];
                 for (ours, theirs) in counts.iter().zip(&theirs[1..5]) {
                     assert_eq!(theirs, &serde_json::json!(ours), "{case}");
                 }
                 assert_eq!(theirs.len(), 14);
                 for ((name, amount), theirs) in quote.amounts().iter().zip(&theirs[5..]) {
-                    assert!(
-                        theirs[0] == *name && same(*amount, &theirs[1]),
-                        "{name} {case}"
-                    );
+                    assert!(theirs[0] == *name && same(*amount, &theirs[1]), "{name} {case}");
                 }
                 seen[2] += 1;
             }
@@ -710,6 +665,7 @@ fn cost_estimates() {
 }
 
 #[test]
+#[ignore = "needs the Python gateway"]
 fn printable_characters() {
     replay("printable", 1, |line| {
         let theirs = line.as_str().unwrap().as_bytes();
@@ -719,14 +675,8 @@ fn printable_characters() {
             // The letter avoids the separate refusal of blank names.
             let body = Value::Object(vec![
                 ("model".into(), Value::String(format!("a{c}"))),
-                (
-                    "input_tokens".into(),
-                    Value::Number(Number::new("1").unwrap()),
-                ),
-                (
-                    "output_tokens".into(),
-                    Value::Number(Number::new("1").unwrap()),
-                ),
+                ("input_tokens".into(), Value::Number(Number::new("1").unwrap())),
+                ("output_tokens".into(), Value::Number(Number::new("1").unwrap())),
             ]);
             assert_eq!(parse_estimate(&body).is_ok(), *theirs == b'1', "{c:?}");
         }
@@ -736,6 +686,7 @@ fn printable_characters() {
 // Evidence
 
 #[test]
+#[ignore = "needs the Python gateway"]
 fn request_id_evidence() {
     let mut found = 0u64;
     let cases = replay("evidence", 100_000, |ops| {
@@ -784,11 +735,7 @@ fn request_id_evidence() {
                     if op["usage"] == true {
                         error.proof = Proof::Final(TokenUsage::default());
                     }
-                    assert_eq!(
-                        op["result"],
-                        evidence.local_refusal(&error),
-                        "{op} in {ops}"
-                    );
+                    assert_eq!(op["result"], evidence.local_refusal(&error), "{op} in {ops}");
                 }
             }
         }
@@ -858,10 +805,7 @@ fn concurrent_leases() {
 #[test]
 fn money_never_wraps() {
     let flat = |input, output, reserve| {
-        TextPrice::Flat(TextRates {
-            reserve_max_output: reserve,
-            ..TextRates::flat(input, output)
-        })
+        TextPrice::Flat(TextRates { reserve_max_output: reserve, ..TextRates::flat(input, output) })
     };
     let mut call = call("/v1/chat/completions", "openai");
     call.prompt_tokens = u64::MAX;
@@ -878,16 +822,8 @@ fn money_never_wraps() {
         most_input: u64::MAX,
         most_output: u64::MAX,
     });
-    let usage = TokenUsage {
-        prompt: u64::MAX,
-        completion: u64::MAX,
-        ..TokenUsage::default()
-    };
-    let outcome = Outcome {
-        state: State::Complete,
-        status: Some(200),
-        proof: Proof::Final(usage),
-    };
+    let usage = TokenUsage { prompt: u64::MAX, completion: u64::MAX, ..TokenUsage::default() };
+    let outcome = Outcome { state: State::Complete, status: Some(200), proof: Proof::Final(usage) };
     let status = |price: TextPrice| price.estimate(&call).map_err(|e| e.status.unwrap());
     // The largest amounts that fit.
     let half = u128::from(u64::MAX) / 2;
@@ -895,44 +831,26 @@ fn money_never_wraps() {
     assert_eq!(status(flat(half, half, false)), Ok(Units(exact)));
     // No store keeps a charge above 2^53 exactly, so it waits for the operator.
     let most = (1u64 << 53) - 1;
-    for (prompt, charge) in [
-        (most, Charge::Exact(Units(u128::from(most)))),
-        (most + 1, Charge::Pending),
-    ] {
-        let usage = TokenUsage {
-            prompt,
-            ..TokenUsage::default()
-        };
-        let outcome = Outcome {
-            proof: Proof::Final(usage),
-            ..outcome
-        };
+    for (prompt, charge) in
+        [(most, Charge::Exact(Units(u128::from(most)))), (most + 1, Charge::Pending)]
+    {
+        let usage = TokenUsage { prompt, ..TokenUsage::default() };
+        let outcome = Outcome { proof: Proof::Final(usage), ..outcome };
         assert_eq!(flat(1, 0, false).charge(&call, &outcome), charge);
     }
-    assert_eq!(
-        flat(half, half, false).charge(&call, &outcome),
-        Charge::Pending
-    );
-    for price in [
-        flat(u128::MAX, 0, false),
-        flat(0, u128::MAX, false),
-        flat(1 << 64, 1 << 64, false),
-    ] {
+    assert_eq!(flat(half, half, false).charge(&call, &outcome), Charge::Pending);
+    for price in
+        [flat(u128::MAX, 0, false), flat(0, u128::MAX, false), flat(1 << 64, 1 << 64, false)]
+    {
         assert_eq!(status(price), Err(429));
         assert_eq!(price.charge(&call, &outcome), Charge::Pending);
     }
     assert_eq!(status(flat(0, 1, true)), Err(429));
     // More cached than sent, or more reasoning than output, is not a proof.
-    let cached = TextPrice::OpenAiChat(CachedRates {
-        normal: 3,
-        read: 1,
-        output: 1,
-    });
-    for (prompt, completion, cache_read, reasoning) in [
-        (5, 5, Some(6), None),
-        (5, 5, None, None),
-        (5, 5, Some(5), Some(6)),
-    ] {
+    let cached = TextPrice::OpenAiChat(CachedRates { normal: 3, read: 1, output: 1 });
+    for (prompt, completion, cache_read, reasoning) in
+        [(5, 5, Some(6), None), (5, 5, None, None), (5, 5, Some(5), Some(6))]
+    {
         let proof = Proof::Final(TokenUsage {
             prompt,
             completion,
@@ -987,48 +905,23 @@ fn strict_prices_fail_closed() {
         most_output: 1 << 24,
     };
     call.bound.extent = Some(extent);
-    assert_eq!(
-        strict.estimate(&call).unwrap(),
-        Units(1300 + 2 * 500 * 1000)
-    );
-    for wrong in [
-        Surcharge::Search,
-        Surcharge::Tool,
-        Surcharge::Tier,
-        Surcharge::Content,
-        Surcharge::Option,
-    ] {
-        call.bound.extent = Some(Extent {
-            surcharge: Some(wrong),
-            ..extent
-        });
+    assert_eq!(strict.estimate(&call).unwrap(), Units(1300 + 2 * 500 * 1000));
+    for wrong in
+        [Surcharge::Search, Surcharge::Tool, Surcharge::Tier, Surcharge::Content, Surcharge::Option]
+    {
+        call.bound.extent = Some(Extent { surcharge: Some(wrong), ..extent });
         assert_eq!(refused(&call), Some(400), "{wrong:?}");
     }
-    for unknown in [
-        Extent {
-            images: None,
-            ..extent
-        },
-        Extent {
-            choices: None,
-            ..extent
-        },
-    ] {
+    for unknown in [Extent { images: None, ..extent }, Extent { choices: None, ..extent }] {
         call.bound.extent = Some(unknown);
         assert_eq!(refused(&call), Some(400));
     }
     // Above the hold, but within what the model can do: the bill counts, and the log says so.
     call.bound.extent = Some(extent);
-    let (hold, reported) = (strict.estimate(&call).unwrap(), |prompt, completion| {
-        Outcome {
-            state: State::Complete,
-            status: Some(200),
-            proof: Proof::Final(TokenUsage {
-                prompt,
-                completion,
-                ..TokenUsage::default()
-            }),
-        }
+    let (hold, reported) = (strict.estimate(&call).unwrap(), |prompt, completion| Outcome {
+        state: State::Complete,
+        status: Some(200),
+        proof: Proof::Final(TokenUsage { prompt, completion, ..TokenUsage::default() }),
     });
     let real = reported(200_000, 1000);
     assert_eq!(strict.charge(&call, &real), Charge::Exact(Units(1_200_000)));
@@ -1053,10 +946,7 @@ fn cached_tokens_cost_what_the_provider_bills() {
         write_long: input * long,
         output: output * 1000,
     };
-    let sonnet = TextRates {
-        tokens: thousandths(2, 50, 1250, 2000, 10),
-        ..TextRates::flat(2, 10)
-    };
+    let sonnet = TextRates { tokens: thousandths(2, 50, 1250, 2000, 10), ..TextRates::flat(2, 10) };
     let mut call = call("/v1/messages", "anthropic");
     let extent = Extent {
         input: 1000,
@@ -1080,11 +970,7 @@ fn cached_tokens_cost_what_the_provider_bills() {
     };
     let charge = |rates: TextRates, call: &Call, usage| {
         let proof = Proof::Final(usage);
-        let outcome = Outcome {
-            state: State::Complete,
-            status: Some(200),
-            proof,
-        };
+        let outcome = Outcome { state: State::Complete, status: Some(200), proof };
         match TextPrice::Flat(rates).charge(call, &outcome) {
             Charge::Exact(Units(amount)) => amount,
             Charge::Pending => panic!("pending"),
@@ -1094,42 +980,22 @@ fn cached_tokens_cost_what_the_provider_bills() {
     let full = usage(2000, Some(1000), Some(300), Some(100));
     assert_eq!(charge(sonnet, &call, full), 1400 + 100 + 500 + 400 + 1000);
     // One token read costs a tenth. The sum is rounded up once.
-    assert_eq!(
-        charge(sonnet, &call, usage(11, Some(11), Some(0), Some(0))),
-        2 + 1000
-    );
+    assert_eq!(charge(sonnet, &call, usage(11, Some(11), Some(0), Some(0))), 2 + 1000);
     // Written for an unknown time: the longest that was asked for.
-    assert_eq!(
-        charge(sonnet, &call, usage(100, Some(0), Some(100), None)),
-        400 + 1000
-    );
-    call.bound.extent = Some(Extent {
-        cache: Some(CacheLife::Short),
-        ..extent
-    });
-    assert_eq!(
-        charge(sonnet, &call, usage(100, Some(0), Some(100), None)),
-        250 + 1000
-    );
+    assert_eq!(charge(sonnet, &call, usage(100, Some(0), Some(100), None)), 400 + 1000);
+    call.bound.extent = Some(Extent { cache: Some(CacheLife::Short), ..extent });
+    assert_eq!(charge(sonnet, &call, usage(100, Some(0), Some(100), None)), 250 + 1000);
     // Parts that don't add up earn no lower price.
-    for wrong in [
-        usage(100, Some(101), Some(0), Some(0)),
-        usage(100, Some(60), Some(60), Some(0)),
-    ] {
+    for wrong in [usage(100, Some(101), Some(0), Some(0)), usage(100, Some(60), Some(60), Some(0))]
+    {
         assert_eq!(charge(sonnet, &call, wrong), 250 + 1000);
     }
     // This one shows writes for an hour, although the request asked for five minutes.
     let wrong = usage(100, Some(0), Some(10), Some(11));
     assert_eq!(charge(sonnet, &call, wrong), 400 + 1000);
     // No mark in the request, and no word about a cache: the plain price.
-    call.bound.extent = Some(Extent {
-        cache: None,
-        ..extent
-    });
-    assert_eq!(
-        charge(sonnet, &call, usage(100, None, None, None)),
-        200 + 1000
-    );
+    call.bound.extent = Some(Extent { cache: None, ..extent });
+    assert_eq!(charge(sonnet, &call, usage(100, None, None, None)), 200 + 1000);
 
     // At OpenAI the 272,001st token changes the price of all of them.
     let sol = TextRates {
@@ -1142,10 +1008,7 @@ fn cached_tokens_cost_what_the_provider_bills() {
     assert_eq!(charge(sol, &call, plain(272_000)), 544_000 + 1000);
     assert_eq!(charge(sol, &call, plain(272_001)), 1_088_004 + 1500);
     // It writes unasked, so a reply that says nothing about writes may have made some.
-    assert_eq!(
-        charge(sol, &call, usage(1000, Some(0), None, None)),
-        2500 + 1000
-    );
+    assert_eq!(charge(sol, &call, usage(1000, Some(0), None, None)), 2500 + 1000);
 }
 
 /// Whatever the provider reports within the hold's own bounds, it never costs more than the hold.
@@ -1196,16 +1059,8 @@ fn a_strict_hold_covers_every_split_of_the_input() {
         let read = next(prompt);
         // A provider writes only for as long as somebody asked.
         let life = cache.max(rates.writes_unasked.then_some(CacheLife::Short));
-        let written = if life.is_some() {
-            next(prompt - read)
-        } else {
-            0
-        };
-        let long = if life == Some(CacheLife::Long) {
-            next(written)
-        } else {
-            0
-        };
+        let written = if life.is_some() { next(prompt - read) } else { 0 };
+        let long = if life == Some(CacheLife::Long) { next(written) } else { 0 };
         let usage = TokenUsage {
             prompt,
             completion: next(call.requested_output.unwrap()),
@@ -1215,11 +1070,8 @@ fn a_strict_hold_covers_every_split_of_the_input() {
             reasoning: None,
             searches: None,
         };
-        let outcome = Outcome {
-            state: State::Complete,
-            status: Some(200),
-            proof: Proof::Final(usage),
-        };
+        let outcome =
+            Outcome { state: State::Complete, status: Some(200), proof: Proof::Final(usage) };
         let Charge::Exact(charge) = price.charge(&call, &outcome) else {
             panic!("pending: {usage:?}")
         };
@@ -1297,18 +1149,12 @@ fn no_report_makes_the_charge_lower_than_the_bill() {
             + u128::from(written - long) * p.write_short
             + u128::from(long) * p.write_long
             + u128::from(completion) * p.output;
-        let outcome = Outcome {
-            state: State::Complete,
-            status: Some(200),
-            proof: Proof::Final(usage),
-        };
+        let outcome =
+            Outcome { state: State::Complete, status: Some(200), proof: Proof::Final(usage) };
         let Charge::Exact(charge) = TextPrice::Flat(rates).charge(&call, &outcome) else {
             panic!("pending: {usage:?}")
         };
-        assert!(
-            charge.0 * 1000 >= bill,
-            "{charge} for {bill}: {usage:?} {rates:?}"
-        );
+        assert!(charge.0 * 1000 >= bill, "{charge} for {bill}: {usage:?} {rates:?}");
         let full = [usage.cache_read, usage.cache_write, usage.cache_write_long];
         if full.iter().all(Option::is_some) {
             assert_eq!(charge.0, bill.div_ceil(1000), "{usage:?}");

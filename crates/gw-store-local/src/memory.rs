@@ -1,5 +1,4 @@
-//! Rolling minutes in this process. Port of `rate_limit.py` and of the in-process half
-//! of `standalone_minute_limits.py`.
+//! Rolling minutes in this process.
 
 use crate::limits::{ByModel, Member, MinuteLimits, members};
 use gw_types::{

@@ -1,5 +1,5 @@
 //! What the native gateway adds to an error for the client's sake. Python gets the same, and the
-//! recordings are older. Too many cases have it for a list in `rulings.toml`, so the value itself
+//! recordings are older. Too many cases have it for a list in `exceptions.toml`, so the value itself
 //! is checked against what the provider sent.
 
 use crate::case::{Case, Reply, header};

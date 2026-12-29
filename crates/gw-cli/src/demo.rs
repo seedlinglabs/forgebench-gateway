@@ -1,4 +1,4 @@
-//! `demo`: authenticated buffered and streaming Chat in memory. Replaces `standalone_demo.py`.
+//! `demo`: authenticated buffered and streaming Chat in memory.
 //!
 //! It opens no socket and reads none of the caller's settings. [`provider`] plays OpenAI. The
 //! server binary passes its own application through [`crate::Host::demo`]. Without one, [`Direct`]

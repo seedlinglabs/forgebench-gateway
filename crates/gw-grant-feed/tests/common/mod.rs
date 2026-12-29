@@ -44,7 +44,7 @@ impl Hands {
 
 pub fn root() -> PathBuf {
     static NEXT: AtomicU64 = AtomicU64::new(0);
-    let name = format!("gw-p30-{}-{}", std::process::id(), NEXT.fetch_add(1, SeqCst));
+    let name = format!("gw-grant-feed-{}-{}", std::process::id(), NEXT.fetch_add(1, SeqCst));
     let root = std::env::temp_dir().join(name);
     std::fs::create_dir(&root).unwrap();
     std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();

@@ -74,7 +74,12 @@ impl UtcDay {
     /// The day in an attempt ID, if it is in its one valid form with a nonblank rest.
     pub fn of_attempt(attempt: &str) -> Option<Self> {
         let b = attempt.as_bytes();
-        if b.len() < 12 || b[4] != b'-' || b[7] != b':' || b[10] != b':' || crate::blank(attempt.get(11..)?) {
+        if b.len() < 12
+            || b[4] != b'-'
+            || b[7] != b':'
+            || b[10] != b':'
+            || gw_types::text::is_blank(attempt.get(11..)?)
+        {
             return None;
         }
         Self::new(digits(&b[..4])?, digits(&b[5..7])?, digits(&b[8..10])?)
@@ -116,8 +121,15 @@ mod tests {
     fn attempts() {
         let day = |text| UtcDay::of_attempt(text).map(UtcDay::iso);
         assert_eq!(day("2024-02:29:x").as_deref(), Some("2024-02-29"));
-        for bad in ["2023-02:29:x", "2024-02:29:", "2024-02:29: ", "2024-2:29:xx", "0000-01:01:x", "２024-02:29:x", ""]
-        {
+        for bad in [
+            "2023-02:29:x",
+            "2024-02:29:",
+            "2024-02:29: ",
+            "2024-2:29:xx",
+            "0000-01:01:x",
+            "２024-02:29:x",
+            "",
+        ] {
             assert_eq!(day(bad), None, "{bad}");
         }
         let (first, last) = month_days("2024-02").unwrap();

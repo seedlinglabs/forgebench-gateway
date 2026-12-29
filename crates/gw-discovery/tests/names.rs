@@ -8,6 +8,7 @@ use gw_discovery::{non_chat_mode, supported_params};
 use serde_json::json;
 
 #[test]
+#[ignore = "needs the Python gateway"]
 fn names_match_python() {
     let (count, seed) = (number("GW_CASES", 300) * 20, number("GW_SEED", 1));
     let (mut total, mut modes, mut chats) = (0, 0, 0);
@@ -23,6 +24,7 @@ fn names_match_python() {
 }
 
 #[test]
+#[ignore = "needs the Python gateway"]
 fn table_is_current() {
     let output = std::process::Command::new("python3").arg("tests/tables.py").output().unwrap();
     assert!(output.status.success());

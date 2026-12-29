@@ -1,4 +1,4 @@
-//! Headers and queries that a managed resource refuses. Ports `resource_request.py`.
+//! Headers and queries that a managed resource refuses.
 
 use gw_types::HttpRequest;
 use std::collections::HashSet;

@@ -1,5 +1,4 @@
-//! What a stored request may contain. Ports `openai_response_contract.py`,
-//! `stored_functions.py` and `standalone_stored_request.py`.
+//! What a stored request may contain.
 //!
 //! Everything here is a closed list. An unknown field could carry a charge that the hold
 //! doesn't cover, so it is refused before any money is held.

@@ -113,12 +113,21 @@ impl From<Vec<Value>> for Value {
 
 /// Builds the value at `i` and returns the offset after it. With `repeated`, an object that
 /// repeats a key keeps the first place and the last value, as a Python dict does.
-pub fn build(s: &mut Scanner, text: &str, i: usize, depth: usize, repeated: bool) -> Res<(Value, usize)> {
+pub fn build(
+    s: &mut Scanner,
+    text: &str,
+    i: usize,
+    depth: usize,
+    repeated: bool,
+) -> Res<(Value, usize)> {
     let part = |from: usize, to: usize| text.get(from..to).unwrap_or_default();
     let c = s.at(i);
     if c == b'"' {
         let t = s.string(i + 1)?;
-        return Ok((Value::String(unescape(part(i + 1, t.end), t.escaped).into_owned()), t.end + 1));
+        return Ok((
+            Value::String(unescape(part(i + 1, t.end), t.escaped).into_owned()),
+            t.end + 1,
+        ));
     }
     if c != b'{' && c != b'[' {
         let end = s.scalar(i, false)?;

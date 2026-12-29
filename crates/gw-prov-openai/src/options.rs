@@ -1,4 +1,4 @@
-//! Which Chat options a model takes, for discovery. Python's `chat_parameters.py`.
+//! Which Chat options a model takes, for discovery.
 //!
 //! Nobody keeps a list. Each option is tried on the same code that translates requests, and is
 //! reported if it changes what the provider would get.

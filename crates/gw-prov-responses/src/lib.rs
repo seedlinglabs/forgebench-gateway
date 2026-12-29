@@ -13,12 +13,12 @@
 //!
 //! No key, prompt or encrypted reasoning is in any error from here. Errors of the provider client
 //! are made elsewhere: pass them through [`Responses::withhold`].
+#![forbid(unsafe_code)]
 
 mod compaction;
 mod customer;
 mod json;
 mod mask;
-mod printable;
 mod reply;
 mod request;
 mod rules;

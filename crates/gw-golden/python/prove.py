@@ -3,7 +3,7 @@
     python prove.py              the fixed changes below, each of which must be caught
     python prove.py --random 20  random one-byte changes too, as a measure of how much slips through
 
-Works on a copy in a temporary directory. ../src is never touched. The source digest would catch
+Works on a copy in a temporary directory. The Python gateway itself is never touched. The source digest would catch
 every change by itself, so it is ignored here: only behaviour counts.
 """
 

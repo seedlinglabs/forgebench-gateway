@@ -187,6 +187,7 @@ async fn check_rules(case: &Value, seen: &mut BTreeMap<String, u32>) {
 }
 
 #[tokio::test]
+#[ignore = "needs the Python gateway"]
 async fn rules_match_python() {
     let (count, seed) = (number("GW_CASES", 300) * 20, number("GW_SEED", 1));
     let mut cases = Vec::new();
@@ -305,6 +306,7 @@ async fn check_schedule(case: &Value) {
 }
 
 #[tokio::test(start_paused = true)]
+#[ignore = "needs the Python gateway"]
 async fn schedules_match_python() {
     let (count, seed) = (number("GW_CASES", 300) * 4, number("GW_SEED", 1));
     let mut cases = Vec::new();

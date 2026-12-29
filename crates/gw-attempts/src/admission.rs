@@ -25,11 +25,11 @@ const NOTE_LIMIT: Duration = Duration::from_millis(100);
 /// The hold stays whole in both cases, so no limit can be passed.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Unsettled {
-    /// The approved rule. The client gets its reply, without a cost header, and the settlement
+    /// The client gets its reply, without a cost header, and the settlement
     /// goes on in the background. See `late.rs`.
     #[default]
     DeliverAndRetry,
-    /// The rule before 28 December: 503 instead of the reply, or a cut stream.
+    /// The stricter rule: 503 instead of the reply, or a cut stream.
     Withhold,
 }
 

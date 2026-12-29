@@ -1,6 +1,6 @@
-"""Run the unchanged release binary from a lab CONFIG.json of blood/SPEC.md, for blood/conform/conform.py.
+"""Run the unchanged release binary from a CONFIG.json of tests/conform.
 
-    GATEWAY="/rel/forgebench-gateway-linux-arm64" python conform_gate.py CONFIG.json
+    GATEWAY="/out/forgebench-gateway-linux-arm64" python conform_gate.py CONFIG.json
 
 A release build sends provider requests only over TLS to the provider's own name. So this writes the key database and
 policy.json that an operator would have, and gives the gateway an outbound proxy (HTTPS_PROXY) and a private CA

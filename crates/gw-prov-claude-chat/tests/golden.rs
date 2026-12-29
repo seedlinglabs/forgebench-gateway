@@ -5,7 +5,7 @@
 
 use gw_golden::case::End;
 use gw_golden::{
-    Attempt, Call, Case, Observed, Options, Proof, Reply, Response, Rulings, Sent, TokenCall,
+    Attempt, Call, Case, Exceptions, Observed, Options, Proof, Reply, Response, Sent, TokenCall,
 };
 use gw_prov_claude_chat::{AnthropicChat, VertexChat};
 use gw_types as t;
@@ -220,7 +220,7 @@ fn unrelated(case: &Case) -> Option<&'static str> {
         return Some("reply blocked by the pipeline");
     }
     let parsed = t::JsonText::client(case.request.body.clone().into());
-    parsed.is_err().then_some("body that the native JSON parser refuses, ruling 3.3 or 3.5")
+    parsed.is_err().then_some("a body with a repeated name or too much nesting")
 }
 
 fn run(case: &Case, replies: &[Reply]) -> Result<Observed, String> {
@@ -325,7 +325,7 @@ fn recorded_cases() {
     assert!(copy.is_some() || cases.len() > 900, "{} cases", cases.len());
     let count = cases.iter().filter(|case| unscripted(case)).count();
     println!("{count} cases have no recorded reply. Only their admission is compared.");
-    let report = gw_golden::replay(&cases, &mut run, &Rulings::default(), &Options::default());
+    let report = gw_golden::replay(&cases, &mut run, &Exceptions::default(), &Options::default());
     println!("{}", report.text(200));
     // A sum beyond 64 bits is no proof here. The hold stays pending.
     let known = ["anthropic/chat/reply/usage-huge-count"];

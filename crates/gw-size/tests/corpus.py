@@ -1,6 +1,6 @@
 """Size every recorded fixture of gw-golden and compare with its Call.
 
-    ./run.sh corpus python3 tests/corpus.py PART PARTS
+    python3 tests/corpus.py PART PARTS
 
 Runs each fixture through the Python gateway again, hands Rust exactly what Python sized, and holds
 Rust's numbers against the recorded `call`. Reads ../gw-golden, writes nothing.
@@ -42,7 +42,7 @@ def depth(v):
     while now: level += 1; now = [c for x in now if isinstance(x, (dict, list)) for c in (x.values() if isinstance(x, dict) else x)]
     return level - 1
 def too_deep(messages, extra):
-    """The questions put two levels around a request, and the parser stops at 512. PORT_MAP.md section 5 accepts that."""
+    """The questions put two levels around a request, and the parser stops at 512."""
     d = max(depth(messages), depth(extra))
     if d > 510: found["deeper than 510: %d" % d] += 1
     return d > 510

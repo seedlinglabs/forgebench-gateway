@@ -1,5 +1,5 @@
 //! Random requests and replies against the Python adapters. `UNITS_CASES` and `UNITS_SEED` set how
-//! many and which. Without PYTHONPATH there is nothing to compare with, and the test says so.
+//! many and which. The gateway has to be on PYTHONPATH.
 #![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
 
 mod common;
@@ -159,11 +159,8 @@ fn check_outcome(
 }
 
 #[test]
+#[ignore = "needs the Python gateway"]
 fn agrees_with_python() {
-    if std::env::var_os("PYTHONPATH").is_none() {
-        println!("PYTHONPATH is not set: nothing compared");
-        return;
-    }
     let (seed, cases) = (env("UNITS_SEED", "1"), env("UNITS_CASES", "5000"));
     let mut child = Command::new("python3")
         .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/oracle.py"))
@@ -203,10 +200,8 @@ fn agrees_with_python() {
 }
 
 #[test]
+#[ignore = "needs the Python gateway"]
 fn cache_keys_agree_with_python() {
-    if std::env::var_os("PYTHONPATH").is_none() {
-        return;
-    }
     let script = "
 from forgebench_gateway.gateway_core.embedding_cache import EmbeddingCache
 for client in ('', 'client-a', 'é' * 40):

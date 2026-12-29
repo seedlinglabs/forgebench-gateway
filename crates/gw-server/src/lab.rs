@@ -1,5 +1,5 @@
-//! `forgebench-gateway lab CONFIG.json`: the configuration format of `../../../blood/SPEC.md`, for the
-//! conformance suite and the benchmark cluster.
+//! `forgebench-gateway lab CONFIG.json`: the configuration format of `tests/conform`, for the
+//! conformance suite and for benchmarks.
 //!
 //! It writes a key database and a policy file into a private temporary directory and then starts
 //! the ordinary gateway from them, so everything except the provider's address is what operators

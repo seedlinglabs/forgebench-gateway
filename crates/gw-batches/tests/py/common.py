@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from cryptography.fernet import Fernet  # noqa: E402
 from provider import KEY as PROVIDER_KEY  # noqa: E402
 
-DRIVE = os.environ.get("DRIVE", "/target/debug/examples/drive")
+DRIVE = os.environ.get("DRIVE", "/target/debug/examples/batches_drive")
 STORAGE_KEY = base64.urlsafe_b64encode(bytes(range(32))).decode()
 ROUTES = [
     dict(alias="chat", model="gpt-4.1-mini", kind="chat", input=2, output=7, strict=True),

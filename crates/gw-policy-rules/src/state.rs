@@ -14,13 +14,9 @@ pub fn requires_single_deployment(op: Operation, body: &Value) -> bool {
     let Some(body) = object(Some(body)) else {
         return false;
     };
-    if [
-        "previous_response_id",
-        "conversation",
-        "previous_interaction_id",
-    ]
-    .iter()
-    .any(|key| present(get(body, key)))
+    if ["previous_response_id", "conversation", "previous_interaction_id"]
+        .iter()
+        .any(|key| present(get(body, key)))
     {
         return true;
     }
@@ -49,9 +45,8 @@ fn messages_state(body: &Members) -> bool {
     }
     // Follow only content and document sources, including nested tool results
     // and execution outputs. Tool inputs, schemas and metadata are caller data.
-    let mut pending: Vec<&Value> = objects(get(body, "messages"))
-        .filter_map(|message| get(message, "content"))
-        .collect();
+    let mut pending: Vec<&Value> =
+        objects(get(body, "messages")).filter_map(|message| get(message, "content")).collect();
     while let Some(block) = pending.pop() {
         match block {
             Value::Array(items) => pending.extend(items),

@@ -1,7 +1,6 @@
 //! Compares every function with the Python gateway. See `oracle.py`.
 //!
-//! `P22_CASES` cases of each kind (default 2,000) with the seed `P22_SEED`. Skipped without
-//! `PYTHONPATH`.
+//! `CASES` cases of each kind (default 2,000) with the seed `SEED`.
 
 use bytes::Bytes;
 use gw_bridges::google::{self, Credential, Method};
@@ -235,16 +234,13 @@ fn answer(case: &Value, random: &mut Random) -> Value {
 }
 
 #[test]
+#[ignore = "needs the Python gateway"]
 fn agrees_with_python() {
-    if std::env::var_os("PYTHONPATH").is_none() {
-        eprintln!("skipped: set PYTHONPATH to the Python gateway");
-        return;
-    }
     let setting = |name, default: &str| std::env::var(name).unwrap_or_else(|_| default.to_owned());
-    let shown = setting("P22_SHOW", "3").parse().unwrap();
+    let shown = setting("SHOW", "3").parse().unwrap();
     let mut python = Command::new("python3")
         .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/oracle.py"))
-        .args([setting("P22_SEED", "1"), setting("P22_CASES", "2000")])
+        .args([setting("SEED", "1"), setting("CASES", "2000")])
         .env("PYTHONHASHSEED", "0") // The same seed gives the same cases.
         .stdout(Stdio::piped())
         .spawn()

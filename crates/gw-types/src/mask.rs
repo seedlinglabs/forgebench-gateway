@@ -122,8 +122,7 @@ fn key(text: &str, least: usize, extra: &str) -> Option<usize> {
 fn bearer(text: &str) -> Option<usize> {
     let (word, rest) = text.split_at_checked("bearer".len())?;
     // Python's `\s` also has the four separators.
-    let token =
-        rest.trim_start_matches(|c: char| c.is_whitespace() || matches!(c, '\x1c'..='\x1f'));
+    let token = rest.trim_start_matches(crate::text::is_space);
     if !word.eq_ignore_ascii_case("bearer") || token.len() == rest.len() {
         return None;
     }

@@ -1,5 +1,4 @@
-//! The `Call` of one request: what admission reserves. Ports the Responses parts of
-//! `execution.py`.
+//! The `Call` of one request: what admission reserves.
 
 use crate::json::text;
 use gw_size::{Extra, token_sizes, with_images};

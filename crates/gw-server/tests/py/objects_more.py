@@ -176,7 +176,7 @@ def lost(seed, count):
 
 # ------------------------------------------------------------------------------------------------ holds
 def holds(seed, count):
-    """An error status never releases a hold. A connection that was never made does, in the native gateway only (ruling 9.4)."""
+    """An error status never releases a hold. A connection that was never made does, in the native gateway only (exception 9.4)."""
     lib, plays = O.load_stored(); ledger_id, _ = lib.template(O.TOP / "template"); ask = {"model": "mini", "input": "hi", "store": True, "max_output_tokens": 100}
     calm = type("Calm", (), {"changes": {}})
     for language in ("native", "python"):

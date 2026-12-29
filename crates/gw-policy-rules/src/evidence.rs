@@ -55,11 +55,7 @@ fn find_request_id<'a>(
     if url != route.endpoint {
         return None;
     }
-    let name = if route.provider == "openai" {
-        "x-request-id"
-    } else {
-        "request-id"
-    };
+    let name = if route.provider == "openai" { "x-request-id" } else { "request-id" };
     let mut values = headers
         .into_iter()
         .filter(|(header, _)| header.eq_ignore_ascii_case(name))

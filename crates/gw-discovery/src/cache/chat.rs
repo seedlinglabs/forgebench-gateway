@@ -1,12 +1,12 @@
-//! Exact reuse of buffered OpenAI text Chat (`chat_cache.py`).
+//! Exact reuse of buffered OpenAI text Chat.
 
 use super::headers::{Mode, Sent, reusable};
 use super::store::{Key, Store, Turn};
 use super::{Filled, Permit, Reused, late, scope};
 use crate::query::Query;
-use crate::text::is_blank;
 use bytes::Bytes;
 use gw_policy_config::CacheBounds;
+use gw_types::text::is_blank;
 use gw_types::{Caller, ConfigError, GatewayError, JsonText, Number, PyStyle, Value, py_dumps};
 use sha2::{Digest, Sha256};
 use std::fmt;

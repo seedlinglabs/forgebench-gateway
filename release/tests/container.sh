@@ -1,6 +1,6 @@
 #!/bin/bash
 # The container image as an operator runs it: read-only, no capabilities, its own user, no network. Uses the image forgebench-gateway:candidate.
-set -uo pipefail; D="docker --context ${DOCKER_CONTEXT_NAME:-colima-fb-pyfloor}"; I=${1:-forgebench-gateway:candidate}; n=nat-REL-image-$$; v=nat-rel-state-$$; bad=0
+set -uo pipefail; D=${DOCKER:-docker}; I=${1:-forgebench-gateway:candidate}; n=gateway-image-$$; v=gateway-state-$$; bad=0
 ok() { if [ "$1" = 0 ]; then echo "ok   $2"; else echo "FAIL $2"; bad=1; fi; }
 SAFE="--read-only --cap-drop ALL --security-opt no-new-privileges --network none --cpus 2 --memory 512m"
 trap '$D rm -f $n >/dev/null 2>&1; $D volume rm $v >/dev/null 2>&1' EXIT

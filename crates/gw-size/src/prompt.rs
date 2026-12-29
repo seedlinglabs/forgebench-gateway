@@ -1,4 +1,4 @@
-//! What a request may cost before it is sent (`prompt_sizing.py`).
+//! What a request may cost before it is sent.
 
 use crate::json_size::{json_tokens_and_ascii_size, str_len, truthy};
 use crate::media::{self, AUDIO_TOKENS_PER_SECOND, CLAUDE_IMAGE_TOKENS, Dims, FilePart};
@@ -62,7 +62,7 @@ impl Ceiling {
     }
 }
 
-/// Everything that decides a ceiling. Python's `PromptBound`.
+/// Everything that decides a ceiling.
 ///
 /// Images, PDFs and sound cost different amounts at each provider, so the ceiling is only known
 /// per model: [`for_model`](Self::for_model).
@@ -150,7 +150,7 @@ pub struct Sizes {
     pub bound: Bound,
 }
 
-/// The members of a request beside its messages. Python's `extra`.
+/// The members of a request beside its messages.
 #[derive(Clone, Debug, Default)]
 pub struct Extra<'a>(Vec<(&'a str, &'a Value)>);
 
@@ -397,7 +397,7 @@ pub(crate) fn completion(prompt: u64, limit: Option<u64>, choices: Option<u64>) 
     limit.map_or(each, |limit| each.min(limit)).saturating_mul(choices.unwrap_or(1))
 }
 
-/// Size a prompt. Python's `token_sizes`.
+/// Size a prompt.
 ///
 /// `opaque` holds encrypted payloads, which count one token for each byte. `claude_pdfs` is for
 /// Chat calls to Anthropic, where a PDF's estimate follows its pages.

@@ -1,5 +1,5 @@
-//! Deliver a paid reply even when its settlement has to wait for the ledger. The same rule as
-//! Python's `gateway_core/settlement.py`.
+//! Deliver a paid reply even when its settlement has to wait for the ledger. The
+//! Python gateway has the same rule.
 //!
 //! When a call settles, the provider has answered and will charge for it. The hold is durable and
 //! covers the call. Losing the answer would protect nothing, and a client that tries again pays

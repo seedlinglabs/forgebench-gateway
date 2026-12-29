@@ -1,6 +1,7 @@
 //! The JSON object that a `ledger` command reads from stdin, and the JSON it answers.
 
 use bytes::Bytes;
+pub(crate) use gw_types::text::is_blank;
 use gw_types::{JsonText, PyStyle, Units, Value, py_dumps};
 use std::io::Read;
 use std::path::PathBuf;
@@ -113,11 +114,6 @@ pub(crate) fn amount(value: &Value) -> Answer<Units> {
         "-0" => Ok(Units(0)),
         text => text.parse().map(Units).map_err(|_| Refused),
     }
-}
-
-/// Python's `not text.strip()`.
-pub(crate) fn is_blank(text: &str) -> bool {
-    text.chars().all(|c| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c))
 }
 
 /// 32 lowercase hexadecimal digits, or as many as `length` says.

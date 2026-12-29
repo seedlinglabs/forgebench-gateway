@@ -11,6 +11,7 @@ use crate::reply::{Answer, NO_STORE, Refusal};
 use gw_types::{Clock, Number, PyStyle, Rendered, Secret, SystemClock, Value, py_dumps};
 use sha2::{Digest, Sha256};
 use std::fmt::Write;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -135,6 +136,7 @@ struct State {
 pub struct Metrics {
     state: Mutex<State>,
     clock: Arc<dyn Clock>,
+    lost: Option<Arc<AtomicU64>>,
 }
 
 impl Default for Metrics {
@@ -146,7 +148,13 @@ impl Default for Metrics {
 impl Metrics {
     /// Counters at zero.
     pub fn new(clock: Arc<dyn Clock>) -> Self {
-        Self { state: Mutex::default(), clock }
+        Self { state: Mutex::default(), clock, lost: None }
+    }
+
+    /// Also show how often a provider's reply was waiting unread. Python has no such counter.
+    #[must_use]
+    pub fn with_lost(self, count: Arc<AtomicU64>) -> Self {
+        Self { lost: Some(count), ..self }
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -252,6 +260,12 @@ impl Metrics {
                 line(&mut out, &format!("{name}_sum"), None, s, &go_float(s.value.sum));
             }
             created(&mut out, &format!("{name}_created"), help, family);
+        }
+        if let Some(lost) = &self.lost {
+            let help = "Replies of a provider that waited unread until the gateway looked again.";
+            head(&mut out, "lost_events_total", help, "counter");
+            let count = go_float(lost.load(Ordering::Relaxed) as f64);
+            let _ = writeln!(out, "{PREFIX}lost_events_total {count}");
         }
         out
     }

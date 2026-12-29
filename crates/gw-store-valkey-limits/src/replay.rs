@@ -1,5 +1,4 @@
-//! Send a request with an idempotency key at most once. Port of `valkey_idempotency.py` and
-//! the shared rules of `idempotency.py`.
+//! Send a request with an idempotency key at most once.
 //!
 //! A claim is permission to send. A crash or a lost reply leaves the claim active for good,
 //! because nobody can know whether the request went out. Nothing here reclaims it.
@@ -207,19 +206,27 @@ impl Core {
 
     async fn inspect(&self) -> Result<MarkerCounts, StoreError> {
         let script = Script::new(INSPECT_SCRIPT);
-        let keys = ["markers", "deadlines", "charges"].map(|suffix| format!("{}:{suffix}", self.prefix));
+        let keys =
+            ["markers", "deadlines", "charges"].map(|suffix| format!("{}:{suffix}", self.prefix));
         let (mut total, mut as_of) = (0, 0);
         let mut counts = MarkerCounts::default();
         let mut offset = 0;
         while offset < INSPECT_LIMIT {
-            let args = [offset.to_string(), as_of.to_string(), self.policy.join(":"), self.policy[0].clone()];
+            let args = [
+                offset.to_string(),
+                as_of.to_string(),
+                self.policy.join(":"),
+                self.policy[0].clone(),
+            ];
             let reply = self.scripts.run(&script, &keys, &args).await;
             let page = match reply.map_err(|_| StoreError::Unavailable)? {
                 Reply::Text(text) if text == b"limit" => return Err(StoreError::Overflow),
                 Reply::List(page) => page,
                 _ => return Err(StoreError::Unavailable),
             };
-            let [Reply::Int(count), Reply::Int(at), Reply::Int(active), Reply::Int(uncertain)] = *page else {
+            let [Reply::Int(count), Reply::Int(at), Reply::Int(active), Reply::Int(uncertain)] =
+                *page
+            else {
                 return Err(StoreError::Unavailable);
             };
             let left = INSPECT_BATCH.min(count.saturating_sub(offset));

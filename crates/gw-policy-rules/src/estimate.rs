@@ -1,18 +1,15 @@
 //! Per-request USD quotes for token counts. Sums are exact decimals. Only the
 //! final amounts are rounded, once, to the nearest `f64`.
 
-use crate::{json::get, types::Value, unprintable::printable};
+use crate::{json::get, types::Value};
+use gw_types::text::is_printable;
 
 /// Every count stays exact for clients that decode JSON numbers as binary64.
 pub const MAX_COUNT: u64 = (1 << 53) - 1;
 
 const REQUIRED: [&str; 3] = ["model", "input_tokens", "output_tokens"];
-const COUNTS: [&str; 4] = [
-    "input_tokens",
-    "output_tokens",
-    "cache_read_input_tokens",
-    "cache_creation_input_tokens",
-];
+const COUNTS: [&str; 4] =
+    ["input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"];
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum EstimateError {
@@ -42,17 +39,14 @@ pub fn parse_estimate(body: &Value) -> Result<EstimateRequest, EstimateError> {
             return invalid(format!("{field} is required"));
         }
     }
-    if members
-        .iter()
-        .any(|(key, _)| key != "model" && !COUNTS.contains(&key.as_str()))
-    {
+    if members.iter().any(|(key, _)| key != "model" && !COUNTS.contains(&key.as_str())) {
         return invalid("request contains unsupported fields".into());
     }
     let model = match get(members, "model") {
         Some(Value::String(model))
             if model.chars().any(|c| c != ' ')
                 && model.chars().count() <= 512
-                && model.chars().all(printable) =>
+                && is_printable(model) =>
         {
             model.clone()
         }
@@ -94,15 +88,8 @@ impl Rate {
     pub fn new(coefficient: u128, exponent: i32) -> Self {
         // Beyond these bounds every nonzero value is zero or infinite as f64,
         // which is refused either way.
-        let exponent = if coefficient == 0 {
-            0
-        } else {
-            exponent.clamp(-400, 400)
-        };
-        Self {
-            coefficient,
-            exponent,
-        }
+        let exponent = if coefficient == 0 { 0 } else { exponent.clamp(-400, 400) };
+        Self { coefficient, exponent }
     }
 
     fn json(self) -> Result<f64, EstimateError> {
@@ -178,11 +165,7 @@ pub fn advertised_rates(rates: Option<&QuoteRates>) -> Vec<(&'static str, f64)> 
     rates
         .and_then(|rates| token_rates(rates, None).ok())
         .map(|rates| {
-            rates
-                .fields()
-                .into_iter()
-                .filter_map(|(name, rate)| Some((name, rate?)))
-                .collect()
+            rates.fields().into_iter().filter_map(|(name, rate)| Some((name, rate?))).collect()
         })
         .unwrap_or_default()
 }
@@ -218,10 +201,7 @@ impl Quote {
 
 pub fn estimate(request: &EstimateRequest, rates: &QuoteRates) -> Result<Quote, EstimateError> {
     let prices = token_rates(rates, Some(request))?;
-    let (read, write) = (
-        request.cache_read_input_tokens,
-        request.cache_creation_input_tokens,
-    );
+    let (read, write) = (request.cache_read_input_tokens, request.cache_creation_input_tokens);
     let plain = request
         .input_tokens
         .checked_sub(read)
@@ -230,12 +210,8 @@ pub fn estimate(request: &EstimateRequest, rates: &QuoteRates) -> Result<Quote, 
             EstimateError::Invalid("cache token counts together cannot exceed input_tokens".into())
         })?;
     let zero = Rate::new(0, 0);
-    let units = [
-        rates.input,
-        rates.output,
-        rates.read.unwrap_or(zero),
-        rates.write.unwrap_or(zero),
-    ];
+    let units =
+        [rates.input, rates.output, rates.read.unwrap_or(zero), rates.write.unwrap_or(zero)];
     // Bring every rate to the smallest exponent, then add whole numbers.
     let exponent = units.iter().map(|rate| rate.exponent).min().unwrap_or(0);
     let product = |count: u64, rate: Rate| {
@@ -325,9 +301,7 @@ impl Big {
         text.push_str(&format!("e{exponent}"));
         match text.parse::<f64>() {
             Ok(number) if number.is_finite() && number > 0.0 => Ok(number),
-            _ => Err(EstimateError::Unpriced(
-                "token rates and costs must fit finite JSON numbers",
-            )),
+            _ => Err(EstimateError::Unpriced("token rates and costs must fit finite JSON numbers")),
         }
     }
 }

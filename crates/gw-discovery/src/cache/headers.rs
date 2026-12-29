@@ -1,7 +1,7 @@
 //! Which HTTP headers allow reuse.
 
-use crate::text::strip;
 use bytes::Bytes;
+use gw_types::text::strip;
 
 /// Headers of ordinary HTTP and of the SDKs. Any other header may change the answer.
 const KNOWN: [&str; 18] = [

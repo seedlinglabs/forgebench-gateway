@@ -32,6 +32,7 @@ fn odd(rng: &mut StdRng, grant: &mut Value) {
 }
 
 #[test]
+#[ignore = "needs the Python gateway"]
 fn as_python() {
     let oracle = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/py/oracle.py");
     let mut python = Command::new("python3")

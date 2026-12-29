@@ -5,8 +5,9 @@ use std::{
     sync::Arc,
 };
 
+use gw_types::text::is_blank;
+
 use crate::{
-    json::blank,
     pool::{Pool, PoolConfig, RandomSource, validate_routing_tag},
     types::{Clock, ConfigError},
 };
@@ -33,16 +34,11 @@ impl PoolConfig {
             if let Some(tag) = &replica.routing_tag {
                 validate_routing_tag(tag)?;
             }
-            members
-                .entry(replica.routing_tag.as_deref())
-                .or_default()
-                .push(i);
+            members.entry(replica.routing_tag.as_deref()).or_default().push(i);
         }
         let tagged = members.keys().any(Option::is_some);
         if tagged && members.contains_key(&None) {
-            return Err(ConfigError(
-                "Configure routing_tag on every deployment or none".into(),
-            ));
+            return Err(ConfigError("Configure routing_tag on every deployment or none".into()));
         }
         if !(2..=32).contains(&self.replicas.len()) {
             return Err(ConfigError("Expected 2 to 32 deployments".into()));
@@ -93,9 +89,8 @@ impl DeploymentGroups {
         membership: HashMap<String, String>,
     ) -> Result<Self, ConfigError> {
         let refuse = |message: &str| Err(ConfigError(message.into()));
-        let any_tagged = pools
-            .values()
-            .any(|groups| groups.iter().all(|group| group.tag.is_some()));
+        let any_tagged =
+            pools.values().any(|groups| groups.iter().all(|group| group.tag.is_some()));
         if any_tagged != team_tags.is_some() {
             return refuse("Configure tagged deployments together with team_deployment_tags");
         }
@@ -127,10 +122,7 @@ impl DeploymentGroups {
         if used != grants.values().map(BTreeMap::len).sum::<usize>() {
             return refuse("Unknown tagged alias or routing_tag in team_deployment_tags");
         }
-        Ok(Self {
-            aliases,
-            membership,
-        })
+        Ok(Self { aliases, membership })
     }
 
     /// Resolve an authorized alias. `None` means a direct route without a pool.
@@ -157,9 +149,7 @@ impl DeploymentGroups {
     }
 
     pub fn all_cooling(&self, client: Option<&str>, alias: &str) -> Result<bool, GroupError> {
-        Ok(self
-            .select(client, alias)?
-            .is_some_and(|group| group.pool.all_cooling()))
+        Ok(self.select(client, alias)?.is_some_and(|group| group.pool.all_cooling()))
     }
 }
 
@@ -173,7 +163,7 @@ fn check_grants(
             "Expected team_deployment_tags for exactly the teams in client_teams".into(),
         ));
     }
-    let exact = |name: &str| !blank(name) && !name.contains(['\0', '*']);
+    let exact = |name: &str| !is_blank(name) && !name.contains(['\0', '*']);
     for (team, tags) in grants {
         if !exact(team) {
             return Err(ConfigError(
@@ -181,12 +171,9 @@ fn check_grants(
             ));
         }
         if !tags.keys().all(|alias| exact(alias)) {
-            return Err(ConfigError(
-                "Expected exact aliases in team_deployment_tags".into(),
-            ));
+            return Err(ConfigError("Expected exact aliases in team_deployment_tags".into()));
         }
-        tags.values()
-            .try_for_each(|tag| validate_routing_tag(tag))?;
+        tags.values().try_for_each(|tag| validate_routing_tag(tag))?;
     }
     Ok(())
 }

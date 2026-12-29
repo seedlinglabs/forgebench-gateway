@@ -1,13 +1,12 @@
 //! Anthropic Messages in its own format, and tool permission checks on Messages and Chat replies.
 //!
-//! | Module | Replaces in Python |
+//! | Module | Holds |
 //! | --- | --- |
-//! | `native`, `headers`, `alias` | `providers/anthropic_messages.py` |
-//! | `hide` | nothing: Python shows errors inside a 2xx as they are |
-//! | `customer` | `providers/customer_messages.py` |
-//! | `checked`, `checked_messages` | `providers/checked_messages.py` |
-//! | `checked`, `checked_chat` | `providers/checked_chat_stream.py` |
-//! | `sizing` | the Messages part of `Call.from_request` and `full_input_tokens` |
+//! | `native`, `headers`, `alias` | Requests and streams to Anthropic itself |
+//! | `customer` | The same for a server that the operator runs |
+//! | `checked`, `checked_messages`, `checked_chat` | Tool permission checks |
+//! | `hide` | Masks keys in errors that a provider reports inside a 2xx |
+//! | `sizing` | The size of a request |
 //!
 //! Requests are spliced: the client's text goes on as it is, with another model name. That holds
 //! for every request, attachments included.
@@ -32,7 +31,6 @@ mod checked;
 mod checked_chat;
 mod checked_messages;
 mod checked_responses;
-mod closing;
 mod customer;
 mod encoding;
 mod headers;
@@ -40,7 +38,6 @@ mod hide;
 mod json;
 mod native;
 mod sizing;
-mod unprintable;
 
 pub use checked_chat::{check_chat_reply, check_chat_stream, check_customer_chat_reply};
 pub use checked_messages::{

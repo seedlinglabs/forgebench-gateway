@@ -81,15 +81,11 @@ pub fn validate_routing_tag(tag: &str) -> Result<(), ConfigError> {
     let bytes = tag.as_bytes();
     if (1..=64).contains(&bytes.len())
         && bytes[0].is_ascii_alphanumeric()
-        && bytes
-            .iter()
-            .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(b))
+        && bytes.iter().all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(b))
     {
         return Ok(());
     }
-    Err(ConfigError(
-        "Expected a routing_tag of 1 to 64 ASCII identifier characters".into(),
-    ))
+    Err(ConfigError("Expected a routing_tag of 1 to 64 ASCII identifier characters".into()))
 }
 
 /// No replica can take this request.
@@ -132,12 +128,12 @@ impl PoolRefusal {
             Self::Cooling { .. } => "All deployments are cooling down",
             Self::Busy => "Model is busy",
             Self::RateLimited { .. } => "Model request rate limit reached",
-            Self::RequestTooLarge {
-                input_limited: false,
-            } => "Estimated tokens exceed every deployment's TPM limit",
-            Self::RequestTooLarge {
-                input_limited: true,
-            } => "Estimated tokens exceed the TPM limit of every deployment that fits the input",
+            Self::RequestTooLarge { input_limited: false } => {
+                "Estimated tokens exceed every deployment's TPM limit"
+            }
+            Self::RequestTooLarge { input_limited: true } => {
+                "Estimated tokens exceed the TPM limit of every deployment that fits the input"
+            }
             Self::InputTooLarge => {
                 "Estimated input tokens exceed every deployment's max_input_tokens"
             }
@@ -193,11 +189,7 @@ fn below(random: &dyn RandomSource, bound: u128) -> u128 {
 
 /// The conversion CPython's `time.monotonic` uses.
 fn seconds(time: Duration) -> f64 {
-    if time.subsec_nanos() == 0 {
-        time.as_secs() as f64
-    } else {
-        time.as_nanos() as f64 / 1e9
-    }
+    if time.subsec_nanos() == 0 { time.as_secs() as f64 } else { time.as_nanos() as f64 / 1e9 }
 }
 
 struct TokenWindow {
@@ -214,9 +206,7 @@ impl TokenWindow {
             self.used = self.used.saturating_sub(amount);
             self.charges.pop_front();
         }
-        self.used
-            .checked_add(tokens)
-            .is_some_and(|total| total <= self.limit)
+        self.used.checked_add(tokens).is_some_and(|total| total <= self.limit)
     }
 
     fn charge(&mut self, now: f64, tokens: u64) {
@@ -309,15 +299,8 @@ impl Pool {
                 credit: 0,
                 last_pick: 0,
                 latency: None,
-                rpm: r.rpm.map(|limit| RequestWindow {
-                    limit,
-                    expires: VecDeque::new(),
-                }),
-                tpm: r.tpm.map(|limit| TokenWindow {
-                    limit,
-                    used: 0,
-                    charges: VecDeque::new(),
-                }),
+                rpm: r.rpm.map(|limit| RequestWindow { limit, expires: VecDeque::new() }),
+                tpm: r.tpm.map(|limit| TokenWindow { limit, used: 0, charges: VecDeque::new() }),
                 failures: VecDeque::new(),
             })
             .collect();
@@ -355,10 +338,7 @@ impl Pool {
     pub fn single_attempt(&self) -> bool {
         let shared = &*self.0;
         shared.allowed_fails.is_some()
-            || matches!(
-                shared.strategy,
-                Strategy::LatencyBased | Strategy::SimpleShuffle
-            )
+            || matches!(shared.strategy, Strategy::LatencyBased | Strategy::SimpleShuffle)
             || shared.rpm_limited
             || shared.tpm_limited
             || shared.ordered
@@ -423,11 +403,7 @@ impl Pool {
         }
         slot.busy += 1;
         drop(state);
-        Ok(Lease {
-            shared: self.0.clone(),
-            index,
-            observed: false,
-        })
+        Ok(Lease { shared: self.0.clone(), index, observed: false })
     }
 }
 
@@ -466,9 +442,7 @@ fn validate(config: &PoolConfig, allow_singleton: bool) -> Result<(), ConfigErro
     ];
     for (name, field) in fields {
         if replicas.iter().any(|r| field(r) == Some(0)) {
-            return refuse(format!(
-                "Expected one positive {name} integer or None per deployment"
-            ));
+            return refuse(format!("Expected one positive {name} integer or None per deployment"));
         }
     }
     if config.strategy == Strategy::UsageBased {
@@ -505,9 +479,7 @@ impl Shared {
 
     fn free(&self, slot: &Slot, i: usize, now: f64) -> bool {
         slot.until <= now
-            && self.replicas[i]
-                .max_parallel_requests
-                .is_none_or(|limit| slot.busy < limit)
+            && self.replicas[i].max_parallel_requests.is_none_or(|limit| slot.busy < limit)
     }
 
     /// Also drops expired charges of a free replica.
@@ -529,14 +501,12 @@ impl Shared {
         let best = match self.strategy {
             Strategy::RoundRobin => return self.round_robin(state, now, tokens, group),
             Strategy::SimpleShuffle => return self.simple_shuffle(state, now, tokens, group),
-            Strategy::LeastBusy => self.least(state, now, tokens, group, |slot, i| {
-                (slot.busy, self.weight(i))
-            }),
+            Strategy::LeastBusy => {
+                self.least(state, now, tokens, group, |slot, i| (slot.busy, self.weight(i)))
+            }
             // Selections in (now - 60, now] / RPM, before charging this pick.
             Strategy::UsageBased => self.least(state, now, tokens, group, |slot, _| {
-                slot.rpm
-                    .as_ref()
-                    .map_or((0, 1), |rpm| (rpm.expires.len() as u64, rpm.limit))
+                slot.rpm.as_ref().map_or((0, 1), |rpm| (rpm.expires.len() as u64, rpm.limit))
             }),
             Strategy::LatencyBased => self.latency_based(state, now, tokens, group),
         }?;
@@ -659,10 +629,7 @@ impl Shared {
             |_| 1,
         ];
         for share in shares {
-            let total: u128 = eligible
-                .iter()
-                .map(|&i| u128::from(share(&self.replicas[i])))
-                .sum();
+            let total: u128 = eligible.iter().map(|&i| u128::from(share(&self.replicas[i]))).sum();
             if total == 0 {
                 continue;
             }
@@ -694,10 +661,7 @@ impl Shared {
             if !self.free(slot, i, now) {
                 continue;
             }
-            let mut ready = slot
-                .tpm
-                .as_ref()
-                .map_or(now, |tpm| tpm.ready_at(now, tokens));
+            let mut ready = slot.tpm.as_ref().map_or(now, |tpm| tpm.ready_at(now, tokens));
             if let Some(rpm) = &slot.rpm
                 && rpm.expires.len() as u64 >= rpm.limit
                 && let Some(&deadline) = rpm.expires.front()
@@ -711,17 +675,11 @@ impl Shared {
         if !input_fits {
             PoolRefusal::InputTooLarge
         } else if earliest == f64::INFINITY {
-            PoolRefusal::RequestTooLarge {
-                input_limited: self.input_limited,
-            }
+            PoolRefusal::RequestTooLarge { input_limited: self.input_limited }
         } else if earliest > now {
-            PoolRefusal::Cooling {
-                retry_after: after(earliest),
-            }
+            PoolRefusal::Cooling { retry_after: after(earliest) }
         } else if retry < f64::INFINITY {
-            PoolRefusal::RateLimited {
-                retry_after: after(retry),
-            }
+            PoolRefusal::RateLimited { retry_after: after(retry) }
         } else {
             PoolRefusal::Busy
         }

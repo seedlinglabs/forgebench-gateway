@@ -485,7 +485,7 @@ async fn minute_limits_come_before_money_and_never_lose_it() {
     for (fails, steps, rows, sends) in [
         ("hold", vec!["hold"], vec![], 0),
         ("commit", vec!["hold", "commit"], vec![(text("0"), None)], 0),
-        // Paid. The reply is withheld as in Python, and its record is removed.
+        // Paid. The reply is withheld, and its record is removed.
         ("settle", vec!["hold", "commit", "settle"], vec![(text(CHARGE), None)], 1),
     ] {
         let minutes = Arc::new(Minutes(fails, Mutex::default()));

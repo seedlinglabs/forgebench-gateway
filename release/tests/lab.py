@@ -5,11 +5,11 @@ Runs in a container without a network, where api.openai.com and api.anthropic.co
 import base64, http.server, json, os, re, signal, socket, ssl, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
-PF = Path(os.environ.get("PF", "/pf")); CRATES = PF / "native/crates"
+CRATES = Path(__file__).resolve().parents[2] / "crates"
 sys.path[:0] = [str(CRATES / "gw-batches/tests/py/shim"), str(CRATES / "gw-batches/tests/py")]  # `cryptography` isn't in this image. The shim has Fernet.
 import provider as files_api  # The fake Files and Batches API of gw-batches.
 TOP = Path(tempfile.mkdtemp(dir="/dev/shm")); TOP.chmod(0o700)
-NATIVE = os.environ.get("GATEWAY", "/rel/forgebench-gateway-linux-arm64").split(); PY = [sys.executable, "-m"]
+NATIVE = os.environ.get("GATEWAY", "/out/forgebench-gateway-linux-arm64").split(); PY = [sys.executable, "-m"]
 CHAT, MSGS, EMBED, RESP = "/v1/chat/completions", "/v1/messages", "/v1/embeddings", "/v1/responses"; CLAUDE = "claude-sonnet-4-5-20250929"
 IN, OUT = 1000, 50  # tokens of every reply
 failed = []
@@ -87,7 +87,7 @@ class Provider:
 
 # ---------------------------------------------------------------- installation, made with the Python commands of the guide
 def tool(*args, env=None): return subprocess.run([*PY, *args], check=True, capture_output=True, text=True, env={**base_env(), **(env or {})}).stdout.strip()
-def base_env(): return {k: os.environ[k] for k in ("PATH", "HOME", "LANG") if k in os.environ} | {"PYTHONPATH": ":".join([str(CRATES / "gw-batches/tests/py/shim"), str(PF / "wt-rc5"), os.environ.get("EXTRA", "")]), "PYTHONDONTWRITEBYTECODE": "1"}
+def base_env(): return {k: os.environ[k] for k in ("PATH", "HOME", "LANG") if k in os.environ} | {"PYTHONPATH": ":".join([str(CRATES / "gw-batches/tests/py/shim"), os.environ["PYTHONPATH"], os.environ.get("EXTRA", "")]), "PYTHONDONTWRITEBYTECODE": "1"}
 STORAGE = base64.urlsafe_b64encode(bytes(range(32))).decode(); STORED = base64.urlsafe_b64encode(bytes(range(1, 33))).decode()
 
 

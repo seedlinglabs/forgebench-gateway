@@ -29,7 +29,7 @@ pub(crate) fn native(
     let version = last("anthropic-version").filter(|v| !v.is_empty()).unwrap_or(DEFAULT_VERSION);
     let sent = last("anthropic-beta").unwrap_or_default();
     let mut betas: BTreeSet<&str> =
-        sent.split(',').map(|b| b.trim_matches(crate::json::is_space)).collect();
+        sent.split(',').map(|b| b.trim_matches(gw_types::text::is_space)).collect();
     betas.remove("");
     if let Some((body, plain)) = body {
         needed(body, plain, &mut betas);

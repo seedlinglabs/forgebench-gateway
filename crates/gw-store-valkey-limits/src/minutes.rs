@@ -1,4 +1,4 @@
-//! UTC-aligned request and token limits. Port of `valkey_rate_limit.py`.
+//! UTC-aligned request and token limits.
 //!
 //! The server's clock defines the minute. A committed charge ends with its minute. A hold
 //! survives until it is committed or released, so a crash can leave one for an operator.
@@ -71,7 +71,10 @@ fn scope(kind: &str, parts: &[&str], bounds: Bounds) -> Result<Scope, ConfigErro
     Ok(Scope { name: format!("s:{text}"), bounds })
 }
 
-fn scopes(kind: &str, limits: BTreeMap<String, Bounds>) -> Result<BTreeMap<String, Scope>, ConfigError> {
+fn scopes(
+    kind: &str,
+    limits: BTreeMap<String, Bounds>,
+) -> Result<BTreeMap<String, Scope>, ConfigError> {
     limits
         .into_iter()
         .map(|(name, bounds)| {
@@ -105,11 +108,13 @@ fn policy_digest<'a>(
     let bound = |n: Option<u64>| n.map_or(Value::Null, Value::int);
     let mut scopes: Vec<_> = scopes.collect();
     scopes.sort_by(|a, b| a.name.cmp(&b.name));
-    let scopes = scopes
-        .into_iter()
-        .map(|s| Value::Array(vec![Value::text(&s.name), bound(s.bounds.rpm), bound(s.bounds.tpm)]));
-    let members = membership.iter().map(|(c, t)| Value::Array(vec![Value::text(c), Value::text(t)]));
-    let policy = Value::Array(vec![Value::Array(scopes.collect()), Value::Array(members.collect())]);
+    let scopes = scopes.into_iter().map(|s| {
+        Value::Array(vec![Value::text(&s.name), bound(s.bounds.rpm), bound(s.bounds.tpm)])
+    });
+    let members =
+        membership.iter().map(|(c, t)| Value::Array(vec![Value::text(c), Value::text(t)]));
+    let policy =
+        Value::Array(vec![Value::Array(scopes.collect()), Value::Array(members.collect())]);
     let text = compact(&policy).map_err(|_| ConfigError("Invalid minute policy"))?;
     Ok(hex(&sha256(text.as_bytes())))
 }
@@ -130,11 +135,14 @@ impl ValkeyMinutes {
         let team_models = model_scopes("team_model", config.team_models, Some(&teams))?;
         let membership = if teams.is_empty() { BTreeMap::new() } else { config.membership };
         let used: BTreeSet<_> = membership.values().collect();
-        if !teams.is_empty() && (used.is_empty() || used.iter().any(|team| !teams.contains_key(*team))) {
+        if !teams.is_empty()
+            && (used.is_empty() || used.iter().any(|team| !teams.contains_key(*team)))
+        {
             return Err(ConfigError("Missing team rate limit"));
         }
         let all = clients.iter().flatten().map(|(_, scope)| scope);
-        let all = all.chain(client_models.values()).chain(teams.values()).chain(team_models.values());
+        let all =
+            all.chain(client_models.values()).chain(teams.values()).chain(team_models.values());
         let core = Core {
             scripts,
             script: Script::new(SCRIPT),
@@ -154,16 +162,24 @@ impl ValkeyMinutes {
         let team = self.membership.get(client);
         let team_scope = team.and_then(|team| self.teams.get(team));
         let own = self.clients.as_ref().and_then(|clients| clients.get(client));
-        if (!self.teams.is_empty() && team_scope.is_none()) || (self.clients.is_some() && own.is_none()) {
+        if (!self.teams.is_empty() && team_scope.is_none())
+            || (self.clients.is_some() && own.is_none())
+        {
             return Err(StoreError::Missing);
         }
-        let team_alias = team.and_then(|team| self.team_models.get(&(team.clone(), alias.to_owned())));
+        let team_alias =
+            team.and_then(|team| self.team_models.get(&(team.clone(), alias.to_owned())));
         let own_alias = self.client_models.get(&(client.to_owned(), alias.to_owned()));
         Ok([team_scope, team_alias, own, own_alias].into_iter().flatten().collect())
     }
 
     /// Charge the current minute at once. For calls that need no budget.
-    pub async fn admit(&self, client: &str, alias: &str, tokens: u64) -> Result<MinuteAnswer, StoreError> {
+    pub async fn admit(
+        &self,
+        client: &str,
+        alias: &str,
+        tokens: u64,
+    ) -> Result<MinuteAnswer, StoreError> {
         self.reserve(client, alias, tokens, Charge::Committed).await
     }
 
@@ -182,7 +198,8 @@ impl ValkeyMinutes {
         let scopes = self.applicable(client, alias)?;
         let bounds: Vec<_> = scopes.iter().map(|scope| scope.bounds).collect();
         if bounds.iter().all(|b| b.rpm.is_none() && b.tpm.is_none()) {
-            let windows = bounds.into_iter().map(|bounds| Window { bounds, requests: 0, tokens: 0 });
+            let windows =
+                bounds.into_iter().map(|bounds| Window { bounds, requests: 0, tokens: 0 });
             return Ok(MinuteAnswer::Held { receipt: None, windows: windows.collect() });
         }
         // The receipt carries the script arguments of its scopes. JSON text has no raw newline.
@@ -210,7 +227,9 @@ impl ValkeyMinutes {
                 if let MinuteAnswer::Held { receipt: Some(receipt), .. } = answer
                     && undo.change(refund, &receipt, 0).await.is_err()
                 {
-                    log::error!("Returning an unused minute charge failed. Reconcile pending holds.");
+                    log::error!(
+                        "Returning an unused minute charge failed. Reconcile pending holds."
+                    );
                 }
             })
         })
@@ -224,12 +243,18 @@ impl ValkeyMinutes {
         tokens: u64,
     ) -> Result<(), StoreError> {
         let (core, receipt) = (self.core.clone(), receipt.clone());
-        detached::run(async move { core.change(operation, &receipt, tokens).await }, detached::keep).await
+        detached::run(async move { core.change(operation, &receipt, tokens).await }, detached::keep)
+            .await
     }
 }
 
 impl Core {
-    async fn run(&self, operation: &str, receipt: &MinuteReceipt, tokens: u64) -> Result<Reply, StoreError> {
+    async fn run(
+        &self,
+        operation: &str,
+        receipt: &MinuteReceipt,
+        tokens: u64,
+    ) -> Result<Reply, StoreError> {
         let mut parts = receipt.0.split('\n').map(str::to_owned);
         let field = parts.next().unwrap_or_default();
         let mut args = vec![operation.to_owned(), self.policy.clone(), field, tokens.to_string()];
@@ -240,7 +265,12 @@ impl Core {
         self.scripts.run(&self.script, &self.keys, &args).await.map_err(|_| StoreError::Unavailable)
     }
 
-    async fn change(&self, operation: &str, receipt: &MinuteReceipt, tokens: u64) -> Result<(), StoreError> {
+    async fn change(
+        &self,
+        operation: &str,
+        receipt: &MinuteReceipt,
+        tokens: u64,
+    ) -> Result<(), StoreError> {
         match self.run(operation, receipt, tokens).await? {
             Reply::Int(1) => Ok(()),
             _ => Err(StoreError::Unavailable),
@@ -249,9 +279,16 @@ impl Core {
 }
 
 /// Check the script's decision against its own counters. `None` if they disagree.
-fn decide(reply: Reply, receipt: MinuteReceipt, bounds: &[Bounds], tokens: u64) -> Option<MinuteAnswer> {
+fn decide(
+    reply: Reply,
+    receipt: MinuteReceipt,
+    bounds: &[Bounds],
+    tokens: u64,
+) -> Option<MinuteAnswer> {
     let Reply::List(items) = reply else { return None };
-    let [Reply::Int(accepted), Reply::Int(wait), counts @ ..] = items.as_slice() else { return None };
+    let [Reply::Int(accepted), Reply::Int(wait), counts @ ..] = items.as_slice() else {
+        return None;
+    };
     if counts.len() != 2 * bounds.len() {
         return None;
     }
@@ -260,7 +297,8 @@ fn decide(reply: Reply, receipt: MinuteReceipt, bounds: &[Bounds], tokens: u64) 
     for (bounds, pair) in bounds.iter().zip(counts.chunks_exact(2)) {
         let (requests, used) = (decimal(&pair[0])?, decimal(&pair[1])?);
         exceeded |= bounds.rpm.is_some_and(|rpm| requests >= u128::from(rpm));
-        exceeded |= bounds.tpm.is_some_and(|tpm| used.saturating_add(u128::from(tokens)) > u128::from(tpm));
+        exceeded |=
+            bounds.tpm.is_some_and(|tpm| used.saturating_add(u128::from(tokens)) > u128::from(tpm));
         let clamp = |n: u128| u64::try_from(n).unwrap_or(u64::MAX);
         windows.push(Window { bounds: *bounds, requests: clamp(requests), tokens: clamp(used) });
     }

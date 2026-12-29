@@ -1,9 +1,9 @@
 """Stored responses, files, batches and caches: the native gateway and Python side by side, as real processes.
 
-    ../../objects.sh gw-server python3 tests/py/objects.py batches|stored|caches|slow|kill|poll SEED COUNT
+    BINARY=... python3 tests/py/objects.py batches|stored|caches|slow|kill|poll SEED COUNT
 
-Both start from the environment, like in production, and send over TLS to https://api.openai.com. In the container
-that name is this script. Nothing inside a gateway is replaced. Every answer (status, all headers, body), provider
+Needs a container without a network, where api.openai.com leads to 127.0.0.1. Both start from the environment, like in
+production, and send over TLS to that name, which is this script. Nothing inside a gateway is replaced. Every answer (status, all headers, body), provider
 request and database row is compared. BINARY names the native gateway.
 """
 import base64, collections, http.server, json, os, random, re, shutil, signal, socket, sqlite3, ssl, subprocess, sys, tempfile, threading, time, urllib.parse
@@ -18,8 +18,8 @@ import routes as steps
 from common import ROUTES, STORAGE_KEY, Names, Site
 from cryptography.fernet import Fernet
 
-BINARY = os.environ.get("BINARY", "/target/gw-objects")
-SHIM = [str(CRATES / "gw-batches/tests/py/shim"), str(CRATES.parents[1] / "wt-rc5")]
+BINARY = os.environ["BINARY"]
+SHIM = [str(CRATES / "gw-batches/tests/py/shim"), os.environ["PYTHONPATH"]]
 TOP = Path(tempfile.mkdtemp(dir="/dev/shm")); TOP.chmod(0o700)
 UPSTREAMS = {}
 

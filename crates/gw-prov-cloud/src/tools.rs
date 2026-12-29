@@ -1,8 +1,8 @@
 //! Cleaning of OpenAI function tools, after LiteLLM 1.105.1.
 
 use crate::node::{Node, Text};
-use crate::pattern::{self, Bad};
 use crate::request::ok;
+use gw_wire::regex::{self, Bad};
 
 const COMBINATORS: [&str; 6] = ["oneOf", "anyOf", "allOf", "enum", "const", "not"];
 // JSON Schema keywords that hold schemas. "pattern" inside a default or an example is data.
@@ -57,10 +57,10 @@ fn each_item<'a>(items: &[Node<'a>], clean: impl Fn(&Node<'a>) -> Cleaned<'a>) -
 
 /// `None` for a repeat count that Python can't represent.
 fn compiles(pattern: Text<'_>) -> Option<bool> {
-    match pattern::check(&pattern.decode()) {
+    match regex::check(&pattern.decode()).result {
         Ok(()) => Some(true),
-        Err(Bad::Syntax) => Some(false),
-        Err(Bad::Repeats) => None,
+        Err(Bad::Pattern) => Some(false),
+        Err(Bad::Other) => None,
     }
 }
 

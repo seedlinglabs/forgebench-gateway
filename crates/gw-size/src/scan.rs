@@ -19,7 +19,7 @@ pub enum Api {
     /// Chat Completions. Every message counts.
     Chat,
     /// Anthropic Messages in the reduced view that prices calls: the system text, user text and
-    /// tool results. Assistant turns are left out, as in Python.
+    /// tool results. Assistant turns are left out.
     Messages,
 }
 

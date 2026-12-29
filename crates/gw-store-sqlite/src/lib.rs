@@ -1,9 +1,9 @@
-//! Client keys and budgets in SQLite. Same schema and files as the Python gateway,
-//! so both can run on one host at once. See README.md.
+//! Client keys and budgets in SQLite. The Python gateway can use the same files at the same time.
 #![forbid(unsafe_code)]
 
 mod budget;
 pub mod calendar;
+pub mod fernet;
 mod files;
 mod grants;
 mod keys;

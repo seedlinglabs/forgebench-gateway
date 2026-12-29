@@ -8,7 +8,7 @@ mod common;
 
 use common::{headers, json, request, target, translator};
 use gw_golden::case::{Accounting, End, header};
-use gw_golden::{Attempt, Case, Observed, Options, Reply, Rulings, Sent, load_all, replay};
+use gw_golden::{Attempt, Case, Exceptions, Observed, Options, Reply, Sent, load_all, replay};
 use gw_types::{
     Dialect, JsonText, Operation, Proof, ReplyHead, State, Translator, UnitKind, Value, render,
 };
@@ -83,7 +83,7 @@ fn run(case: &Case, replies: &[Reply], seen: &mut &'static str) -> Result<Observ
     };
     let (Ok(body), true, false) = (body, known, outer) else {
         *seen = "pipeline";
-        // Python takes the last of two equal keys. The approved ruling refuses the request.
+        // Python takes the last of two equal keys. This gateway refuses the request.
         return if refused || repeated {
             Ok(nothing)
         } else {
@@ -103,7 +103,7 @@ fn run(case: &Case, replies: &[Reply], seen: &mut &'static str) -> Result<Observ
             return Ok(Observed {
                 provider: Some(vec![]),
                 response: Some(response(case, shown.status, shown.body.to_vec(), false)),
-                // The ruling on early refusals covers calls with a price only. Without one,
+                // The exception on early refusals covers calls with a price only. Without one,
                 // Python's outcome is unknown, and nothing is left to compare.
                 attempts: (case.accounting != Accounting::Hooks || case.attempts.is_empty())
                     .then(Vec::new),
@@ -197,7 +197,8 @@ fn root() -> PathBuf {
 #[test]
 fn recorded_cases() {
     let corpus = root().join("corpus");
-    let rulings = Rulings::load(&corpus.with_file_name("rulings.toml")).unwrap().without_runner();
+    let exceptions =
+        Exceptions::load(&corpus.with_file_name("exceptions.toml")).unwrap().without_runner();
     let mut counts = BTreeMap::<String, BTreeMap<&str, usize>>::new();
     let mut cases = Vec::new();
     for op in ["embeddings", "rerank", "moderations", "ocr"] {
@@ -211,7 +212,7 @@ fn recorded_cases() {
         *row.entry(seen).or_default() += 1;
         result
     };
-    let report = replay(&cases, &mut subject, &rulings, &Options::default());
+    let report = replay(&cases, &mut subject, &exceptions, &Options::default());
     for (pair, row) in &counts {
         println!("{pair:46} {row:?}");
     }

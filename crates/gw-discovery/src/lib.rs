@@ -9,7 +9,7 @@
 //! | Lists, details, key info, usage, counts, quotes | [`Discovery`] |
 //! | `/metrics` | [`Metrics`], [`MetricsAccess`] |
 //! | Caches | [`ChatCache`], [`EmbeddingCache`] |
-
+#![deny(clippy::indexing_slicing)]
 #![forbid(unsafe_code)]
 
 mod cache;
@@ -21,7 +21,6 @@ mod models;
 mod modes;
 mod query;
 mod reply;
-mod text;
 mod usage;
 
 pub use cache::{

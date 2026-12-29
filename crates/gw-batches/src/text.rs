@@ -1,5 +1,6 @@
 //! Small rules that must give the same answer as Python.
 
+pub(crate) use gw_types::text::is_blank;
 use gw_types::{PyStyle, Value, py_dumps};
 use sha2::{Digest, Sha256};
 
@@ -30,11 +31,6 @@ pub(crate) fn token<const N: usize>() -> String {
 
 pub(crate) fn is_hex(text: &str, length: usize) -> bool {
     text.len() == length && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-}
-
-/// True where Python's `not text.strip()` is.
-pub(crate) fn blank(text: &str) -> bool {
-    text.chars().all(|c| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c))
 }
 
 /// `PREFIX[A-Za-z0-9][A-Za-z0-9_-]{0,127}`, the provider's IDs.

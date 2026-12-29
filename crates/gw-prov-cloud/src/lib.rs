@@ -11,7 +11,8 @@
 //! | `azureai` | [`FoundryChat`] | OpenAI Chat, text only |
 //! | `cohere` | [`CohereChat`] | Cohere v2, text only |
 //!
-//! Use [`register`] to add them all. README.md lists the differences from Python.
+//! Use [`register`] to add them all.
+#![forbid(unsafe_code)]
 
 mod azure;
 mod bedrock;
@@ -19,13 +20,11 @@ mod bedrock_stream;
 mod cohere;
 mod foundry;
 mod node;
-mod pattern;
 mod reply;
 mod request;
 mod sse;
 mod text;
 mod tools;
-mod unprintable;
 
 pub use azure::{AzureChat, replica};
 pub use bedrock::BedrockChat;
@@ -49,16 +48,6 @@ pub fn register(table: &mut Registry) -> bool {
 
 /// What the configuration accepts as a model of a family without a list of its own.
 fn is_model_id(model: &str) -> bool {
-    let edge = |c: Option<char>| c.is_some_and(|c| !node::is_space(c));
+    let edge = |c: Option<char>| c.is_some_and(|c| !gw_types::text::is_space(c));
     edge(model.chars().next()) && edge(model.chars().next_back())
-}
-
-/// The pattern checker, for its replay against recorded Python results. Not an interface.
-#[doc(hidden)]
-pub fn check_pattern(pattern: &str) -> &'static str {
-    match pattern::check(pattern) {
-        Ok(()) => "Fine",
-        Err(pattern::Bad::Syntax) => "Bad",
-        Err(pattern::Bad::Repeats) => "TooManyRepeats",
-    }
 }

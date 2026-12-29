@@ -1,6 +1,6 @@
-"""Compare the crate with the Python transport. Run in the fb-rust image:
+"""Compare the crate with the Python transport. The gateway has to be on PYTHONPATH:
 
-PYTHONPATH=/p/src python tests/differential.py /target/debug/examples/probe [cases]
+python tests/differential.py /target/debug/examples/probe [cases]
 """
 import asyncio, base64, gzip, json, os, random, socket, struct, re, subprocess, sys, threading, zlib
 from collections import Counter

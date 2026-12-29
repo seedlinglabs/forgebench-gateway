@@ -10,8 +10,9 @@
 //! has passed.
 
 use crate::checked::{Check, Checked, Refused, blocked};
-use crate::json::{Kind, Node, blank, client, compact, strict};
+use crate::json::{Kind, Node, client, compact, strict};
 use bytes::Bytes;
+use gw_types::text::is_blank;
 use gw_types::{GatewayError, StreamStage, TOOL_RESPONSE_BLOCKED};
 use gw_wire::sse::SseFrame;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -98,7 +99,7 @@ impl Rules<'_> {
                     let listed = |name: &str| is_name(name) && self.allowed.contains(name);
                     require(listed(&name) && space.as_deref().is_none_or(listed))?;
                     let id = item.get("call_id")?.string()?.into_owned();
-                    require(!blank(&id) && pending.insert(id, kind).is_none())?;
+                    require(!is_blank(&id) && pending.insert(id, kind).is_none())?;
                 }
                 "function_call_output" | "custom_tool_call_output" => {
                     let call = pending.remove(&*item.get("call_id")?.string()?);
@@ -405,7 +406,7 @@ fn item(item: &Node<'_>, offered: &BTreeSet<String>) -> Option<Seen> {
         caller.exactly(&["type"]) && caller.get("type").is_some_and(|kind| kind.is("direct"))
     });
     let id = item.get("call_id")?.string()?;
-    require(offered.contains(&tool) && direct && !blank(&id) && id.chars().count() <= 1024)?;
+    require(offered.contains(&tool) && direct && !is_blank(&id) && id.chars().count() <= 1024)?;
     Some(Seen { kind, call: Some((tool, id.into_owned())) })
 }
 

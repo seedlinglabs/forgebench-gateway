@@ -1,4 +1,4 @@
-//! Compares the whole metrics output with prometheus_client for the same events. run.sh mounts it.
+//! Compares the whole metrics output with prometheus_client for the same events. Python needs that package.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 
 mod common;
@@ -90,6 +90,7 @@ fn scrape(row: &Value) {
 }
 
 #[test]
+#[ignore = "needs the Python gateway"]
 fn output_matches_python() {
     let (count, seed) = (number("GW_CASES", 300) * 2, number("GW_SEED", 1));
     let (mut histories, mut scrapes) = (0, 0);

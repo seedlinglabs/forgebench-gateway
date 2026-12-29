@@ -6,7 +6,7 @@ use crate::Reply;
 use crate::measure::{Counters, read};
 use crate::node::Node;
 use crate::request::{Answer, Ask, Refused, post, refuse, rejected, require, set_member};
-use crate::text::{filled, indexes, is_filled, is_printable, list_of, nonempty, quoted};
+use crate::text::{filled, indexes, is_filled, list_of, nonempty, quoted};
 use crate::vectors::lenient;
 use bytes::Bytes;
 use gw_types::{
@@ -149,7 +149,7 @@ pub(crate) fn openai_moderation(ask: Ask<'_>) -> Refused<(Outbound, Answer)> {
 }
 
 fn is_label(node: Node<'_>) -> bool {
-    node.text().is_some_and(|text| is_filled(&text) && is_printable(&text))
+    node.text().is_some_and(|text| is_filled(&text) && gw_types::text::is_printable(&text))
 }
 
 /// Categories that only text can violate.

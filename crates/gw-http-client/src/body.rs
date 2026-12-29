@@ -11,9 +11,13 @@ use gw_types::{BoxFuture, GatewayError, ProviderBody, Secret};
 use std::io;
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
-use tokio::time::{Instant, timeout_at};
+use tokio::time::{Instant, timeout, timeout_at};
 
 const READ: usize = 16 * 1024;
+/// How often the kernel is asked for unread bytes while a provider is silent.
+const CHECK: Duration = Duration::from_secs(5);
+/// How long the runtime has to tell us what the kernel already knows.
+const GRACE: Duration = Duration::from_millis(250);
 
 /// One connection in use, with what was read from it but not used yet.
 pub(crate) struct Conn {
@@ -24,9 +28,31 @@ pub(crate) struct Conn {
 
 impl Conn {
     /// Read more. `Ok(false)` at the end of the connection.
+    ///
+    /// While nothing comes, the kernel is asked now and then. If it holds something and the runtime
+    /// doesn't say so, the event for it was lost, and without this the reply would never be read.
     pub async fn fill(&mut self) -> Result<bool, Fail> {
         self.buf.reserve(READ);
-        match self.io.read_buf(&mut self.buf).await {
+        let read = loop {
+            // The timer is only set if there is nothing to read.
+            if let Ok(read) = timeout(CHECK, self.io.read_buf(&mut self.buf)).await {
+                break read;
+            }
+            if !self.io.unread() {
+                continue;
+            }
+            // Perhaps it came just now, and the event is still on its way.
+            if let Ok(read) = timeout(GRACE, self.io.read_buf(&mut self.buf)).await {
+                break read;
+            }
+            if self.io.unread() {
+                self.lease.lost().report();
+                if let Err(e) = self.io.register_again() {
+                    break Err(e);
+                }
+            }
+        };
+        match read {
             Ok(n) => Ok(n > 0),
             // TLS without its closing message. The missing part could be anything.
             Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => {
@@ -195,4 +221,92 @@ pub async fn read_all(body: &mut dyn ProviderBody, limit: usize) -> Result<Bytes
         }
     }
     Ok(first.unwrap_or_else(|| all.freeze()))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use crate::client::{Limits, LostEvents};
+    use crate::pool::{Key, Pool};
+    use std::sync::atomic::Ordering;
+    use std::sync::{Arc, Mutex};
+    use tokio::io::{AsyncWrite, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio::time::sleep;
+    use tokio_rustls::{TlsAcceptor, TlsConnector};
+
+    /// Bytes are there, and the event for them is lost. Without a look at the kernel, `fill` waits
+    /// for ever.
+    async fn forgotten(io: Io, mut peer: impl AsyncWrite + Unpin) {
+        peer.write_all(b"HTTP/1.1 200 OK").await.unwrap();
+        peer.flush().await.unwrap();
+        while !(io.unread() && io.known()) {
+            sleep(Duration::from_millis(1)).await;
+        }
+        assert!(io.forget() && !io.known() && io.unread());
+
+        let lines = Arc::new(Mutex::new(Vec::new()));
+        let log = lines.clone();
+        let lost = LostEvents {
+            log: Some(Arc::new(move |line| log.lock().unwrap().push(line.to_owned()))),
+            ..LostEvents::default()
+        };
+        let pool = Pool::new(Limits::default(), lost.clone());
+        let key = Key { https: false, host: "x".into(), port: 1, pin: None };
+        let (lease, _) = pool.acquire(&key, &Secret::new("k")).await.unwrap();
+        let mut conn = Conn { io, lease, buf: BytesMut::new() };
+        let began = Instant::now();
+        assert!(conn.fill().await.unwrap());
+        assert_eq!((&conn.buf[..], began.elapsed().as_secs()), (&b"HTTP/1.1 200 OK"[..], 5));
+        assert_eq!((lost.count.load(Ordering::Relaxed), lines.lock().unwrap().len()), (1, 1));
+
+        // The new registration works like the old one, for later bytes and for the end. What
+        // comes late but in the ordinary way is no lost event.
+        let late = async {
+            sleep(Duration::from_secs(12)).await;
+            peer.write_all(b"!").await.unwrap();
+            peer.shutdown().await.unwrap();
+        };
+        let (read, ()) = tokio::join!(conn.fill(), late);
+        assert!(read.unwrap() && conn.buf.ends_with(b"!") && !conn.fill().await.unwrap());
+        assert_eq!(lost.count.load(Ordering::Relaxed), 1);
+    }
+
+    #[tokio::test]
+    async fn forgotten_bytes_are_found() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let tcp = TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
+        forgotten(Io::Plain(tcp), listener.accept().await.unwrap().0).await;
+    }
+
+    #[tokio::test]
+    async fn forgotten_bytes_are_found_below_tls() {
+        let key = rcgen::KeyPair::generate().unwrap();
+        let params = rcgen::CertificateParams::new(vec!["localhost".to_owned()]).unwrap();
+        let cert = params.self_signed(&key).unwrap();
+        let mut trust = crate::Trust::empty();
+        trust.add_pem(cert.pem().as_bytes()).unwrap();
+        let der = rustls::pki_types::PrivateKeyDer::Pkcs8(key.serialize_der().into());
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        let server = rustls::ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![cert.der().clone()], der)
+            .unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let tcp = TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
+        let (far, _) = listener.accept().await.unwrap();
+        let connector = TlsConnector::from(trust.config().unwrap());
+        let (near, peer) = tokio::join!(
+            connector.connect("localhost".try_into().unwrap(), Io::Plain(tcp)),
+            TlsAcceptor::from(Arc::new(server)).accept(far)
+        );
+        let mut io = Io::Tls(Box::new(near.unwrap()));
+        while !io.quiet() {
+            sleep(Duration::from_millis(1)).await; // Takes the session tickets.
+        }
+        forgotten(io, peer.unwrap()).await;
+    }
 }

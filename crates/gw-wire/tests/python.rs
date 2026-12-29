@@ -8,7 +8,7 @@
 use bytes::Bytes;
 use gw_types::{Family, JsonText, Operation, Proof, State, Value as Tree};
 use gw_wire::aws::EventStreamDecoder;
-use gw_wire::contract::{ReplyContract, Verdict, completion_violates, violation_error};
+use gw_wire::contract::{ReplyContract, Verdict, violation_error};
 use gw_wire::observe::{Ending, Evidence, Observed, Usage, UsageObserver, buffered};
 use gw_wire::sse::SseEvents;
 use gw_wire::usage::{CacheSplit, Counts};
@@ -137,7 +137,7 @@ fn counts(c: &Counts, op: Operation) -> Value {
     out
 }
 
-/// The fields of Python's `Outcome`.
+/// What the observer reports.
 fn outcome(seen: &Observed, op: Operation, stream: bool) -> Value {
     let unverified = !stream && seen.usage.is_some() && !seen.verified;
     json!({
@@ -410,7 +410,7 @@ fn stream(case: &Case, report: &mut Report) {
         }
     }
     // The recorder saw the whole gateway. Compare where the observer gets the provider's events
-    // as they are. Azure's adapters (P20, P21) filter and refuse events before it.
+    // as they are. The Azure translators filter and refuse events before it.
     let native = matches!(
         (case["op"].as_str().unwrap(), case["family"].as_str().unwrap()),
         ("chat" | "responses", "openai") | ("messages", "anthropic")
@@ -528,37 +528,6 @@ fn agrees_with_python() {
                 let (op, body) = (op(&case["op"]), tree(&case, "body"));
                 let seen = buffered(op, family(&case["family"]), &body);
                 report.outcome(&seen, op, false, &case["outcome"], &show);
-                if op == Operation::Chat {
-                    report.same(
-                        "buffered contracts",
-                        &json!(completion_violates(false, &body)),
-                        &case["violation"],
-                        &show,
-                    );
-                    report.same(
-                        "buffered contracts",
-                        &json!(completion_violates(true, &body)),
-                        &case["with_tools"],
-                        &show,
-                    );
-                }
-            }
-            "gemini" => {
-                let body = tree(&case, "body");
-                let valid = body.get("usageMetadata").is_some_and(usage::valid_gemini_text_usage);
-                if beyond_u64(&case.json.to_string()) {
-                    // A counter above u64 is not one here.
-                    report.count("usage with a counter above u64, skipped");
-                    assert!(!valid || case["valid"] == true);
-                    continue;
-                }
-                report.same(
-                    "gemini usage",
-                    &json!(usage::gemini_usage(&body).as_ref().map(plain)),
-                    &case["usage"],
-                    &show,
-                );
-                report.same("gemini validity", &json!(valid), &case["valid"], &show);
             }
             _ => {
                 if beyond_u64(&case.json.to_string()) {

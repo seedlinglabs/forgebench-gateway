@@ -326,6 +326,7 @@ const ENDS: [(i64, &str, &str); 2] =
     [(JAN_30 + DAY, "2027-01-30", "2027-01-31"), (JAN_30 + 2 * DAY, "2027-01-31", "2027-02-01")];
 
 #[test]
+#[ignore = "needs valkey-server"]
 fn a_request_that_crosses_midnight() {
     runtime().block_on(each(async |allowances| {
         let ledger = Ledger::start(&MONTHS).await;
@@ -358,6 +359,7 @@ fn a_request_that_crosses_midnight() {
 
 /// A clock that jumps back again is no reason to ask for ever.
 #[test]
+#[ignore = "needs valkey-server"]
 fn there_is_only_one_more_try() {
     runtime().block_on(each(async |allowances| {
         let ledger = Ledger::start(&MONTHS).await;
@@ -412,16 +414,19 @@ async fn with_a_clock_that_is(ahead: i64) {
 }
 
 #[test]
+#[ignore = "needs valkey-server"]
 fn a_clock_that_is_ten_minutes_ahead() {
     runtime().block_on(with_a_clock_that_is(10 * MINUTES));
 }
 
 #[test]
+#[ignore = "needs valkey-server"]
 fn a_clock_that_is_ten_minutes_behind() {
     runtime().block_on(with_a_clock_that_is(-10 * MINUTES));
 }
 
 #[test]
+#[ignore = "needs valkey-server"]
 fn a_store_that_is_away() {
     runtime().block_on(each(async |allowances| {
         let ledger = Ledger::start(&MONTHS).await;
@@ -453,6 +458,7 @@ fn a_store_that_is_away() {
 
 /// Both clocks are off, in both directions. The two still share one day's money.
 #[test]
+#[ignore = "needs valkey-server"]
 fn two_gateways_with_different_clocks() {
     runtime().block_on(each(async |allowances| {
         for (midnight, old, new) in ENDS {
@@ -484,6 +490,7 @@ fn two_gateways_with_different_clocks() {
 
 /// Midnight passes by itself, under load. One of the gateways is a second late.
 #[test]
+#[ignore = "needs valkey-server"]
 fn a_busy_midnight() {
     runtime().block_on(each(async |allowances| {
         let ledger = Ledger::start(&MONTHS).await;
@@ -513,16 +520,15 @@ fn a_busy_midnight() {
     }));
 }
 
-/// The frozen Python gateway's ledger code, in a process with a clock of its own. It speaks the
+/// The Python gateway's ledger code, in a process with a clock of its own. It speaks the
 /// line protocol of the money crate's `interop.py`.
 struct Python(Child, BufReader<std::process::ChildStdout>);
 impl Python {
     fn start(ledger: &Ledger, wall: &Wall, daily: u64) -> Self {
-        let root = std::env::var("GATEWAY_PYTHON").unwrap_or_else(|_| "/p/wt-rc5-final".into());
         let script =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../gw-store-valkey-money/tests/interop.py");
         let mut command = Command::new("python3");
-        command.arg("-B").arg(script).args(["-", "worker"]).env("PYTHONPATH", root);
+        command.arg("-B").arg(script).args(["-", "worker"]);
         command.stdin(Stdio::piped()).stdout(Stdio::piped());
         wall.wear(&mut command);
         let mut child = command.spawn().unwrap();
@@ -554,6 +560,7 @@ fn hex(text: &str) -> String {
 }
 
 #[test]
+#[ignore = "needs the Python gateway and valkey-server"]
 fn python_and_rust_on_one_ledger() {
     runtime().block_on(each(async |allowances| {
         for (midnight, _, new) in ENDS {
@@ -638,6 +645,9 @@ fn sqlite_never_asks_for_the_day() {
 #[test]
 #[ignore = "started by another test"]
 fn sqlite_child() {
+    if std::env::var_os("MIDNIGHT_DB").is_none() {
+        return; // `--include-ignored` starts it too.
+    }
     let variable = |name| std::env::var(name).unwrap();
     let store = SqliteBudget::new(Path::new(&variable("MIDNIGHT_DB")), &variable("MIDNIGHT_ID"));
     let gateway = Gateway::with(Arc::new(store.unwrap()), None, None, Arc::default(), ROOM);

@@ -32,7 +32,10 @@ impl std::error::Error for EndpointError {}
 
 impl Endpoint {
     /// Read the setting as `valkey_policy.primary` does. `budget_only` allows the older name.
-    pub fn from_env(get: &dyn Fn(&str) -> Option<String>, budget_only: bool) -> Result<Self, EndpointError> {
+    pub fn from_env(
+        get: &dyn Fn(&str) -> Option<String>,
+        budget_only: bool,
+    ) -> Result<Self, EndpointError> {
         let (mut field, mut url) = (URL_FIELD, get(URL_FIELD));
         if let Some(older) = get(BUDGET_FIELD) {
             if !budget_only || url.is_some() {
@@ -40,12 +43,13 @@ impl Endpoint {
             }
             (field, url) = (BUDGET_FIELD, Some(older));
         }
-        Self::parse(&url.unwrap_or_default()).ok_or_else(|| EndpointError(format!("Invalid {field}")))
+        Self::parse(&url.unwrap_or_default())
+            .ok_or_else(|| EndpointError(format!("Invalid {field}")))
     }
 
     /// `redis://`, `rediss://` with optional credentials, port and database, or `unix:///path`.
     pub fn parse(url: &str) -> Option<Self> {
-        if url.chars().any(|c| crate::py_space(c) || c < ' ') {
+        if url.chars().any(|c| gw_types::text::is_space(c) || c < ' ') {
             return None;
         }
         let (scheme, rest) = url.split_once(':')?;
@@ -71,7 +75,8 @@ impl Endpoint {
         if scheme != "redis" && scheme != "rediss" {
             return None;
         }
-        let (user, host) = netloc.rsplit_once('@').map_or((None, netloc), |(user, host)| (Some(user), host));
+        let (user, host) =
+            netloc.rsplit_once('@').map_or((None, netloc), |(user, host)| (Some(user), host));
         if !host.starts_with('[') && netloc.contains(['[', ']']) {
             return None;
         }
@@ -90,7 +95,11 @@ impl Endpoint {
         if host.is_empty() || !host.is_ascii() || !port.bytes().all(|b| b.is_ascii_digit()) {
             return None;
         }
-        let port = if port.is_empty() { 6379 } else { port.parse::<u16>().ok().filter(|port| *port != 0)? };
+        let port = if port.is_empty() {
+            6379
+        } else {
+            port.parse::<u16>().ok().filter(|port| *port != 0)?
+        };
         let digits = path.strip_prefix('/').unwrap_or(path);
         if !digits.bytes().all(|b| b.is_ascii_digit()) {
             return None;
@@ -139,7 +148,9 @@ fn unquote(text: &str) -> String {
 pub fn validate_namespace(value: &str) -> bool {
     let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'-';
     let b = value.as_bytes();
-    (1..=128).contains(&b.len()) && word(b[0]) && b.iter().all(|b| word(*b) || matches!(b, b':' | b'.'))
+    (1..=128).contains(&b.len())
+        && word(b[0])
+        && b.iter().all(|b| word(*b) || matches!(b, b':' | b'.'))
 }
 
 #[cfg(test)]
@@ -149,12 +160,17 @@ mod tests {
     #[test]
     fn errors_and_debug_hide_the_url() {
         let env = |field: &str| (field == URL_FIELD).then(|| "redis://u:hunter2@h/x".to_string());
-        assert_eq!(Endpoint::from_env(&env, true).unwrap_err().0, "Invalid FORGEBENCH_GATEWAY_VALKEY_URL");
+        assert_eq!(
+            Endpoint::from_env(&env, true).unwrap_err().0,
+            "Invalid FORGEBENCH_GATEWAY_VALKEY_URL"
+        );
         let shown = format!("{:?}", Endpoint::parse("rediss://u:hunter2@h:1/3").unwrap());
         assert!(!shown.contains("hunter2"), "{shown}");
         let both = |_: &str| Some("redis://h".to_string());
         assert!(Endpoint::from_env(&both, true).is_err());
         let older = |field: &str| (field == BUDGET_FIELD).then(|| "redis://h".to_string());
-        assert!(Endpoint::from_env(&older, true).is_ok() && Endpoint::from_env(&older, false).is_err());
+        assert!(
+            Endpoint::from_env(&older, true).is_ok() && Endpoint::from_env(&older, false).is_err()
+        );
     }
 }

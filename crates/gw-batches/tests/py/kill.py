@@ -17,7 +17,7 @@ from common import Native, Python, Site, create, upload
 from provider import CHAT, EMBED, Provider, line
 from routes import World, recompute
 
-SHIM = f"/tmp/P27-kill-{os.getpid()}.so"
+SHIM = f"/tmp/gw-kill-{os.getpid()}.so"
 
 
 def rows(url, count):

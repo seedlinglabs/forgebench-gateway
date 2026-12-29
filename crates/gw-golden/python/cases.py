@@ -10,7 +10,7 @@ models     each model that Python knows by name
 refusals   what the gateway rejects before any provider is involved
 bridges    Google v1beta and Messages requests that are served through Chat
 policies   settings that change one request: tool rules, pools, replicas, limits, headers
-hosted     inputs collected from the hosted product's tests (hosted_inputs.json)
+collected  more inputs, from collected_inputs.json
 """
 
 import base64
@@ -1022,25 +1022,25 @@ def policies():
         yield azure.case(f"replicas/{name}-stream", env=replicas, replies=[azure.stream_reply() if r.status == 200 and not r.fail else r for r in answers], stream=True)
 
 
-# --- hosted ---------------------------------------------------------------------------------------
+# --- collected ------------------------------------------------------------------------------------
 
 
-def hosted_case(item):
+def collected_case(item):
     def raw(value):
         return base64.b64decode(value["base64"]) if isinstance(value, dict) else value.encode()
 
     route = ROUTES[item["family"], item["path"]].with_model(item["model"])
     answers = [Reply([raw(c) for c in r["chunks"]], r["status"], [tuple(h) for h in r["headers"]], r["end"], r.get("fail")) for r in item["replies"]]
     return route.case(
-        f"hosted/{item['name']}", raw=raw(item["body"]), replies=answers, accounting=item["accounting"], note=item["origin"],
+        f"collected/{item['name']}", raw=raw(item["body"]), replies=answers, accounting=item["accounting"],
         headers=[tuple(h) for h in item["headers"]],
     )
 
 
-def hosted():
-    file = Path(__file__).with_name("hosted_inputs.json")
+def collected():
+    file = Path(__file__).with_name("collected_inputs.json")
     for item in json.loads(file.read_text()) if file.exists() else ():
-        yield hosted_case(item)
+        yield collected_case(item)
 
 
 # --- coding agents --------------------------------------------------------------------------------
@@ -1086,7 +1086,7 @@ def clients():
 
 
 STAGES = {
-    "minimal": minimal, "fields": fields, "history": history, "pairs": pairs, "replies": replies, "endings": endings, "models": models, "refusals": refusals, "bridges": bridges, "policies": policies, "hosted": hosted, "clients": clients,
+    "minimal": minimal, "fields": fields, "history": history, "pairs": pairs, "replies": replies, "endings": endings, "models": models, "refusals": refusals, "bridges": bridges, "policies": policies, "collected": collected, "clients": clients,
 }
 
 

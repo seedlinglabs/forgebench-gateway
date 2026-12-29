@@ -29,7 +29,7 @@ impl Scan {
     }
 }
 
-/// The estimate for a request that goes to Anthropic. Assistant turns are left out, as in Python.
+/// The estimate for a request that goes to Anthropic. Assistant turns are left out.
 pub(crate) fn native(req: &ApiRequest, target: &Target, scan: Scan) -> Result<Call, GatewayError> {
     let sizes = match scan.0 {
         Some(sizes) => sizes,

@@ -1,5 +1,4 @@
-//! The provider's Files API. Ported from `batch_files.py` and `file_metadata` in
-//! `standalone_batch_jobs.py`.
+//! The provider's Files API.
 
 use crate::error::{EVIDENCE, Error, Result, evidence};
 use crate::http::{Ask, Http, METADATA, Method, exchange, object};

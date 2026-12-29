@@ -2,4 +2,3 @@ target/
 __pycache__/
 *.pyc
 .DS_Store
-crates/gw-server/dist/

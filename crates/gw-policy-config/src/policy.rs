@@ -1,5 +1,5 @@
-//! The policy file, version 1. The order of checks follows `gateway_core/policy.py`, so that two
-//! mistakes in one file give the same message as in Python.
+//! The policy file, version 1. The order of checks follows the Python gateway's, so that two
+//! mistakes in one file give the same message.
 
 use crate::config::{
     BatchKind, BudgetConfig, BudgetLocation, CacheBounds, CacheConfig, CachePrices, Caps,
@@ -10,6 +10,7 @@ use crate::published::{Own, TokenPrices};
 use crate::url::{self, ValkeyConfig};
 use crate::whole::{is_nonnegative, is_positive, to_u64, to_units};
 use crate::{Env, files, refuse, routes, text};
+use gw_types::text::is_blank;
 use gw_types::{Bounds, ConfigError, Secret, Units};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -665,7 +666,7 @@ fn stored(value: &Json, env: Env<'_>) -> Result<Stored, ConfigError> {
         let known =
             json::only(fields, &["cached_input_per_token", "snapshots", "retain_encrypted_text"]);
         let cached = json::member(fields, "cached_input_per_token").filter(|v| is_nonnegative(v));
-        let (Some(cached), true) = (cached, known && !text::strip(&alias.text).is_empty()) else {
+        let (Some(cached), true) = (cached, known && !is_blank(&alias.text)) else {
             return refuse("Expected stored response alias and cached_input_per_token");
         };
         let retain = json::member(fields, "retain_encrypted_text");
@@ -702,7 +703,7 @@ fn batches(value: &Json, env: Env<'_>) -> Result<Batches, ConfigError> {
             "embeddings" => BatchKind::Embeddings,
             _ => return None,
         };
-        (!text::strip(&alias.text).is_empty()).then(|| (alias.text.clone(), kind))
+        (!is_blank(&alias.text)).then(|| (alias.text.clone(), kind))
     };
     let entries: Option<Vec<_>> = value.as_object().and_then(|e| e.iter().map(one).collect());
     let Some(entries) = entries.filter(|entries| (1..=256).contains(&entries.len())) else {

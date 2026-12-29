@@ -18,7 +18,7 @@ from forgebench_gateway.gateway_core import reconcile_stored
 from common import LEDGER_KEY, Python, Rust, config, copy, dump, rows_of, template
 
 SHIM = f"/tmp/kill-{os.getpid()}.so"
-SOURCE = "/p/native/crates/gw-store-sqlite/tests/py/kill.c"
+SOURCE = str(pathlib.Path(__file__).parents[3] / "gw-store-sqlite/tests/py/kill.c")
 CLI = os.environ.get("CLI", "/target/debug/forgebench-gateway")
 KEY = "client-key-one"
 

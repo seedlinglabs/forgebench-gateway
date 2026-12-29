@@ -1,41 +1,27 @@
 [package]
 name = "gw-http-server"
-version = "0.1.0"
-edition = "2024"
-rust-version = "1.93"
-description = "HTTP/1.1 server half of gw-http: strict framing, TLS, limits, graceful stop and the bridge to Python"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "HTTP/1.1 server: strict framing, TLS, limits, graceful stop and the bridge to the Python gateway"
 license = "LicenseRef-Proprietary"
-publish = false
+publish.workspace = true
 
 [dependencies]
-bytes = "1"
-gw-types = { path = "../gw-types" }
-httparse = "1"
-memchr = "2"
-rand = "0.9"
-rustix = { version = "1", features = ["process"] }
-rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "logging", "std", "tls12"] }
-tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "signal", "io-util", "macros"] }
-tokio-rustls = { version = "0.26", default-features = false }
+bytes.workspace = true
+gw-types.workspace = true
+httparse.workspace = true
+memchr.workspace = true
+rand.workspace = true
+rustix = { workspace = true, default-features = true, features = ["process"] }
+rustls = { workspace = true, features = ["aws_lc_rs", "logging", "std", "tls12"] }
+socket2 = { workspace = true, features = ["all"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "net", "time", "sync", "signal", "io-util", "macros"] }
+tokio-rustls.workspace = true
 
 [dev-dependencies]
-rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
-# Only for the stub application in examples/stub, taken from the prototype.
-itoa = "1"
-mimalloc = { version = "0.1", default-features = false }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-sha1 = "0.10"
-sha2 = "0.10"
-simdutf8 = "0.1"
-tokio-util = { version = "0.7", features = ["rt"] }
+rcgen = { workspace = true, features = ["aws_lc_rs", "pem"] }
+mimalloc.workspace = true
 
-[profile.release]
-opt-level = 3
-lto = "fat"
-codegen-units = 1
-debug = "line-tables-only"
-
-[lints.rust]
-missing_docs = "warn"
-unsafe_code = "deny"
+[lints]
+workspace = true

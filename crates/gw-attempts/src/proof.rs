@@ -17,7 +17,7 @@ const NOT_ENCODED: &str = "Upstream response could not be encoded as JSON";
 /// The outcome of a send that ended in `error` before the client was given anything.
 ///
 /// - Nothing was sent, and both the error and the client say so: [`Proof::Unsent`]. This is the
-///   approved difference from Python, which keeps the hold unless the refusal was a local 400.
+///   difference from Python on purpose, which keeps the hold unless the refusal was a local 400.
 /// - A stream: [`Proof::Unknown`]. Usage in an error is never the verified end of a stream.
 /// - A buffered call: the counters that the reader verified, if any.
 ///
@@ -54,7 +54,7 @@ pub fn outcome_of_abandoned(cx: Option<&AttemptCx>) -> Outcome {
 }
 
 /// The provider was too busy and said so in a complete error reply without usage. It bills
-/// nothing for that, so the hold is released (the owner's decision of 28 December). The client
+/// nothing for that, so the hold is released. The client
 /// that read the reply is the only witness: `gw_http_client::too_busy` has the exact answers.
 ///
 /// Reported usage always wins, and a second send of the same attempt that may be billed too.

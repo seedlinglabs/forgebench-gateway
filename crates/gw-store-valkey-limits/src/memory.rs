@@ -34,7 +34,7 @@ impl MemorySlots {
     fn take(&self, client: &str) -> Result<Option<SlotTicket>, StoreError> {
         let mut state = lock(&self.state);
         let mut scopes = Vec::with_capacity(2);
-        // A full client cap answers before an unknown team does, as in Python.
+        // A full client cap answers before an unknown team does.
         for team in [false, true] {
             let cap = if team { self.config.team(client)? } else { self.config.client(client)? };
             let Some((name, cap)) = cap else { continue };
@@ -64,7 +64,10 @@ impl MemorySlots {
 }
 
 impl SlotStore for MemorySlots {
-    fn acquire<'a>(&'a self, client: &'a str) -> BoxFuture<'a, Result<Option<SlotTicket>, StoreError>> {
+    fn acquire<'a>(
+        &'a self,
+        client: &'a str,
+    ) -> BoxFuture<'a, Result<Option<SlotTicket>, StoreError>> {
         Box::pin(async move { self.take(client) })
     }
 
@@ -113,7 +116,6 @@ pub struct MemoryReplay {
 
 impl MemoryReplay {
     pub const DEFAULT_MAX_ENTRIES: usize = 10_000;
-    pub const DEFAULT_MAX_REPLAY_BYTES: usize = 32 << 20;
 
     pub fn new(
         clock: Arc<dyn Clock>,
@@ -133,7 +135,11 @@ impl MemoryReplay {
         let mut state = lock(&self.state);
         state.expire(self.clock.mono());
         if let Some(marker) = state.markers.get(&key) {
-            return match (marker.fingerprint == fingerprint, marker.completed, state.replies.get(&key)) {
+            return match (
+                marker.fingerprint == fingerprint,
+                marker.completed,
+                state.replies.get(&key),
+            ) {
                 (false, ..) => REUSED,
                 (_, false, _) => IN_FLIGHT,
                 (_, _, None) => COMPLETED,

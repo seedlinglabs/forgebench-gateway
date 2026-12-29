@@ -1,8 +1,8 @@
 //! Replays the recorded cases through the whole runner, with a ledger behind it: provider
 //! requests, replies, outcomes, holds and charges.
 //!
-//! The application around the runner (P14) doesn't exist yet. `job` stands in for the small part
-//! of it that these cases need. Cases about keys, routes and policies are counted as skipped.
+//! `job` stands in for the small part of the application that these cases need. Cases about keys,
+//! routes and policies are counted as skipped. The tests of gw-server replay those.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 mod support;
@@ -10,7 +10,7 @@ mod support;
 use bytes::Bytes;
 use gw_attempts::*;
 use gw_golden::case::{Accounting, End, header};
-use gw_golden::{Case, Observed, Options, Reply, Response, Rulings, load_all, replay};
+use gw_golden::{Case, Exceptions, Observed, Options, Reply, Response, load_all, replay};
 use gw_policy_rules::{PoolConfig, Replica, Strategy, SystemClock as PoolClock, SystemRandom};
 use gw_types::*;
 use std::collections::BTreeMap;
@@ -371,7 +371,7 @@ async fn run(case: &Case, replies: &[Reply]) -> Result<Observed, String> {
 #[test]
 fn recorded_cases_settle_alike() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../gw-golden");
-    let only = std::env::var("P13_ONLY").ok();
+    let only = std::env::var("CASES").ok();
     let mut cases = Vec::new();
     let mut skipped: BTreeMap<String, usize> = BTreeMap::new();
     for pair in PAIRS {
@@ -396,21 +396,22 @@ fn recorded_cases_settle_alike() {
         .build()
         .unwrap();
     let mut subject = |case: &Case, replies: &[Reply]| runtime.block_on(run(case, replies));
-    let rulings = Rulings::load(&root.join("rulings.toml")).unwrap_or_default();
+    let exceptions = Exceptions::load(&root.join("exceptions.toml")).unwrap_or_default();
     // Some translators read the real clock for `created`.
     let now = i64::try_from(
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs(),
     )
     .unwrap();
     let options = Options { random_splits: 3, clock: Some(now..=now + 3600) };
-    let report = replay(&cases, &mut subject, &rulings, &options);
+    let report = replay(&cases, &mut subject, &exceptions, &options);
     println!("{}", report.text(4));
     let known: Vec<&str> =
         include_str!("known.txt").lines().filter(|l| !l.starts_with('#')).collect();
     let mut new: Vec<_> = report.findings.iter().map(|f| f.case.clone()).collect();
     new.dedup();
     new.retain(|id| !known.contains(&&**id));
-    // Ruling 9.4 and 9.5. rulings.toml names the generated cases, not the harvested ones.
+    // A connection that never opened is free. exceptions.toml names the generated cases of that,
+    // not the collected ones.
     let mut ruled = 0;
     new.retain(|id| {
         let case = cases.iter().find(|case| case.id == *id).unwrap();
@@ -424,7 +425,7 @@ fn recorded_cases_settle_alike() {
         ruled += usize::from(free);
         !free
     });
-    println!("{ruled} more by the ruling on connections");
+    println!("{ruled} more by the rule on connections");
     for finding in &report.findings {
         let part = &finding.difference.part;
         if ["charged", "held", "outcome.proof", "attempts", "provider.count"]

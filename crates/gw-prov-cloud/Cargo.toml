@@ -1,36 +1,25 @@
 [package]
 name = "gw-prov-cloud"
-version = "0.1.0"
-edition = "2024"
-rust-version = "1.93"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
 description = "Chat translators for Bedrock Converse, Azure OpenAI, Azure AI Foundry and Cohere"
 license = "LicenseRef-Proprietary"
-publish = false
+publish.workspace = true
 
 [dependencies]
-bytes = "1"
-gw-size = { path = "../gw-size" }
-gw-types = { path = "../gw-types" }
-gw-wire = { path = "../gw-wire" }
-rand = "0.9"
-simdutf8 = "0.1"
+bytes.workspace = true
+gw-size.workspace = true
+gw-types.workspace = true
+gw-wire.workspace = true
+rand.workspace = true
+simdutf8.workspace = true
 
 [dev-dependencies]
-crc32fast = "1"
-gw-golden = { path = "../gw-golden" }
-gw-prov-gemini = { path = "../gw-prov-gemini" }
-serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+crc32fast.workspace = true
+gw-golden.workspace = true
+gw-prov-gemini.workspace = true
+serde_json = { workspace = true, features = ["float_roundtrip", "preserve_order"] }
 
-[profile.release]
-lto = "fat"
-codegen-units = 1
-
-# The differential test replays tens of thousands of cases. Overflow checks stay on.
-[profile.test]
-opt-level = 2
-
-[lints.rust]
-missing_docs = "warn"
-unsafe_code = "forbid"
-
-[workspace]
+[lints]
+workspace = true

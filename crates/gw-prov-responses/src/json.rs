@@ -5,6 +5,7 @@
 //! accepts them and remembers that the value can't be written again.
 
 use bytes::Bytes;
+use gw_types::text::is_blank;
 use gw_types::{GatewayError, Number, PyStyle, Value, py_dumps};
 use memchr::memchr2;
 use std::borrow::Cow;
@@ -404,18 +405,9 @@ impl<'a> Seen<'a> {
     }
 }
 
-/// White space as Python's `str.strip` sees it.
-pub(crate) fn is_space(c: char) -> bool {
-    c.is_whitespace() || matches!(c, '\u{1c}'..='\u{1f}')
-}
-
-pub(crate) fn strip(text: &str) -> &str {
-    text.trim_matches(is_space)
-}
-
 /// A string with something in it.
 pub(crate) fn nonblank(value: Option<&Value>) -> Option<&str> {
-    value.and_then(Value::as_str).filter(|text| !strip(text).is_empty())
+    value.and_then(Value::as_str).filter(|text| !is_blank(text))
 }
 
 /// Python's truth of a value.

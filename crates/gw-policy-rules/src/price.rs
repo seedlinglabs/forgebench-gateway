@@ -90,14 +90,7 @@ pub struct ExactRates {
 impl ExactRates {
     /// The same price for all input, cached or not.
     pub fn flat(input: u128, output: u128) -> Self {
-        Self {
-            scale: 1,
-            input,
-            read: input,
-            write_short: input,
-            write_long: input,
-            output,
-        }
+        Self { scale: 1, input, read: input, write_short: input, write_long: input, output }
     }
 
     /// The dearest input that a request which asks for `life` can be billed.
@@ -117,10 +110,7 @@ impl ExactRates {
     fn charge(&self, usage: &TokenUsage, life: Option<CacheLife>) -> Option<u128> {
         let read = usage.cache_read.unwrap_or(0);
         let written = usage.cache_write.unwrap_or(0);
-        let normal = usage
-            .prompt
-            .checked_sub(read)
-            .and_then(|n| n.checked_sub(written));
+        let normal = usage.prompt.checked_sub(read).and_then(|n| n.checked_sub(written));
         let long = usage.cache_write_long.unwrap_or(0);
         // The report can show writes that nothing in the request explains. They are billed all the
         // same, and without a word on their time it may be the longer one.
@@ -131,10 +121,8 @@ impl ExactRates {
         };
         let (Some(normal), true) = (normal, long <= written) else {
             // The parts don't add up, so none of them earns a lower price.
-            return self.sum(&[
-                (usage.prompt, self.dearest(life)),
-                (usage.completion, self.output),
-            ]);
+            return self
+                .sum(&[(usage.prompt, self.dearest(life)), (usage.completion, self.output)]);
         };
         // A provider that says nothing about writes may have made some.
         let rest = match usage.cache_write {
@@ -374,11 +362,7 @@ pub fn text_proof(call: &Call, outcome: &TextOutcome<'_>) -> Proof {
     {
         return Proof::LocalReplay { delivered };
     }
-    let mut proof = TokenUsage {
-        prompt,
-        completion,
-        ..TokenUsage::default()
-    };
+    let mut proof = TokenUsage { prompt, completion, ..TokenUsage::default() };
     match call.op {
         Operation::Messages => {
             if let Some((read, writes)) = anthropic_cache(usage, prompt, outcome.messages_evidence)
@@ -429,10 +413,7 @@ impl TextRates {
     /// The longest-lived cache write that this call can cause. Unknown requests may ask for it all.
     fn life(&self, call: &Call) -> Option<CacheLife> {
         let unasked = self.writes_unasked.then_some(CacheLife::Short);
-        let asked = call
-            .bound
-            .extent
-            .map_or(Some(CacheLife::Long), |extent| extent.cache);
+        let asked = call.bound.extent.map_or(Some(CacheLife::Long), |extent| extent.cache);
         asked.max(unasked)
     }
 
@@ -443,10 +424,7 @@ impl TextRates {
     /// The most that this much input and output can cost.
     fn ceiling(&self, call: &Call, prompt: u64, completion: u64) -> Option<u128> {
         let rates = self.of_length(prompt);
-        rates.sum(&[
-            (prompt, rates.dearest(self.life(call))),
-            (completion, rates.output),
-        ])
+        rates.sum(&[(prompt, rates.dearest(self.life(call))), (completion, rates.output)])
     }
 }
 
@@ -536,17 +514,9 @@ impl TextPrice {
     /// balance that looks fine while the bill grows helps nobody.
     fn possible(&self, call: &Call, prompt: u64, completion: u64) -> bool {
         let Some(rates) = self.strict() else {
-            return call.allows(&TokenUsage {
-                prompt,
-                completion,
-                ..TokenUsage::default()
-            });
+            return call.allows(&TokenUsage { prompt, completion, ..TokenUsage::default() });
         };
-        let choices = call
-            .bound
-            .extent
-            .and_then(|extent| extent.choices)
-            .unwrap_or(1);
+        let choices = call.bound.extent.and_then(|extent| extent.choices).unwrap_or(1);
         let longest = rates.longest.or(call.requested_output).filter(|n| *n > 0);
         let longest = longest.map_or(LARGEST_REPLY, |each| each.saturating_mul(choices));
         // After each search the model reads everything again.
@@ -575,10 +545,7 @@ impl TextPrice {
         }
         let images = extent.images.ok_or_else(|| refused(NO_IMAGE_RULE))?;
         let larger = images.saturating_sub(extent.images_estimated);
-        let estimate = call
-            .prompt_tokens
-            .checked_add(larger)
-            .ok_or_else(exceeded)?;
+        let estimate = call.prompt_tokens.checked_add(larger).ok_or_else(exceeded)?;
         if self.strict().is_none() {
             return Ok(estimate);
         }
@@ -674,10 +641,8 @@ impl Price for TextPrice {
         let Proof::Final(usage) = outcome.proof else {
             return None;
         };
-        let reported = format!(
-            "prompt_tokens {}, completion_tokens {}",
-            usage.prompt, usage.completion
-        );
+        let reported =
+            format!("prompt_tokens {}, completion_tokens {}", usage.prompt, usage.completion);
         match charge {
             Charge::Exact(amount) if self.strict().is_some() && amount > hold => Some(format!(
                 "was {hold}, but the provider reported {reported}. It is charged as {amount}. \
@@ -777,10 +742,7 @@ pub fn embedding_proof(outcome: &UnitOutcome) -> Proof {
     if succeeded(outcome.state, outcome.status) {
         return match local {
             Counter::Count(delivered) if prompt == 0 => Proof::LocalReplay { delivered },
-            _ => Proof::Final(TokenUsage {
-                prompt,
-                ..TokenUsage::default()
-            }),
+            _ => Proof::Final(TokenUsage { prompt, ..TokenUsage::default() }),
         };
     }
     // A local wait can fail or be cancelled before any provider dispatch.
@@ -968,9 +930,7 @@ impl PriceBook {
         let tokens = text.hold(&covered(call), added.ok_or_else(exceeded)?)?;
         let fees = search.fees(most).map(Units).ok_or_else(exceeded)?;
         let total = tokens.checked_add(fees);
-        total
-            .filter(|total| total.0 <= MAX_FULL_HOLD)
-            .ok_or_else(exceeded)
+        total.filter(|total| total.0 <= MAX_FULL_HOLD).ok_or_else(exceeded)
     }
 
     fn price(&self, call: &Call) -> Result<&dyn Price, GatewayError> {
@@ -1023,17 +983,12 @@ impl Price for PriceBook {
             return charge;
         }
         // A count that the provider doesn't tell can't be guessed.
-        let extra = usage
-            .searches
-            .zip(self.search(call))
-            .and_then(|(ran, (search, text))| {
-                // A reported input that is too small to contain the blocks leaves them out.
-                let blocks = search.block.checked_mul(ran.into())?;
-                let missing = if usage.prompt < blocks { blocks } else { 0 };
-                search
-                    .fees(ran.into())?
-                    .checked_add(text.unreported(call, &usage, missing)?)
-            });
+        let extra = usage.searches.zip(self.search(call)).and_then(|(ran, (search, text))| {
+            // A reported input that is too small to contain the blocks leaves them out.
+            let blocks = search.block.checked_mul(ran.into())?;
+            let missing = if usage.prompt < blocks { blocks } else { 0 };
+            search.fees(ran.into())?.checked_add(text.unreported(call, &usage, missing)?)
+        });
         settled(extra.and_then(|extra| tokens.0.checked_add(extra)))
     }
 
@@ -1057,8 +1012,7 @@ impl Price for PriceBook {
         let more = all.checked_sub(prompt.checked_add(FOUND_TOKENS)?)?;
         // A provider that ignores the limit charges for every search that it ran.
         let most = most.max(seen.searches);
-        self.hold(call, most, search.added(most)?.checked_add(more))
-            .ok()
+        self.hold(call, most, search.added(most)?.checked_add(more)).ok()
     }
 
     /// Anthropic: "Token counting is free to use". OpenAI: "The moderation endpoint is free to

@@ -1,4 +1,4 @@
-//! Whole requests for the Python gateway, over a private Unix socket. Deleted together with Python.
+//! Whole requests for the Python gateway, over a private Unix socket.
 //!
 //! The protocol is plain HTTP/1.1. One header, `x-forgebench-front-client: IP:PORT`, names the
 //! real client. Python trusts such headers because only this process can reach the socket, so

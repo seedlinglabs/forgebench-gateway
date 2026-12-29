@@ -1,5 +1,4 @@
-//! What a batch may cost and what it did cost. Ported from `batch_pricing.py` and the counting
-//! half of `batch_contract.py`.
+//! What a batch may cost and what it did cost.
 //!
 //! The quote is made once, when the batch is submitted. It is stored with the job, and settlement
 //! uses its prices, even if the policy has others by then.
@@ -7,7 +6,7 @@
 use crate::batches::output::Tally;
 use crate::error::{EVIDENCE, Error, Result, evidence};
 use crate::files::input::{Endpoint, Totals};
-use crate::text::{blank, digest, get, index, is_hex, is_model, object};
+use crate::text::{digest, get, index, is_blank, is_hex, is_model, object};
 use gw_types::{PyStyle, Units, Value, py_dumps};
 use std::collections::{HashMap, HashSet};
 
@@ -60,7 +59,7 @@ impl<'a> Binding<'a> {
         if !crate::text::only(value, &known) {
             return None;
         }
-        let model = value.get("model")?.as_str().filter(|model| !blank(model))?;
+        let model = value.get("model")?.as_str().filter(|model| !is_blank(model))?;
         let endpoint = Endpoint::read(value.get("endpoint")?.as_str()?)?;
         value.get("digest")?.as_str().filter(|digest| is_hex(digest, 64))?;
         let (ids, caps) = (value.get("ids")?.as_array()?, value.get("caps")?.as_array()?);
@@ -79,7 +78,7 @@ impl<'a> Binding<'a> {
             Some(clients) => {
                 clients.as_object()?;
                 let clients = index(clients);
-                let fine = |id: &&str| !blank(id) && id.chars().count() <= 128;
+                let fine = |id: &&str| !is_blank(id) && id.chars().count() <= 128;
                 let own: HashSet<&str> =
                     clients.values().filter_map(|id| id.as_str().filter(fine)).collect();
                 let all = clients.keys().all(|id| names.contains(id));
@@ -170,7 +169,7 @@ impl<'a> Quote<'a> {
         let price = |name: &str| Some(Units(rates.get(name)?.as_u64()?.into()));
         let read = Rates::new(price("input_per_token")?, price("output_per_token")?)?;
         let binding = Binding::read(quote.get("binding")?)?;
-        let upstream = quote.get("upstream")?.as_str().filter(|name| !blank(name))?;
+        let upstream = quote.get("upstream")?.as_str().filter(|name| !is_blank(name))?;
         let prompt = quote.get("prompt_tokens")?.as_u64()?;
         let cost = read.cost(prompt, binding.caps()).ok()?;
         let fine = rates.as_object()?.len() == 2
@@ -197,7 +196,7 @@ impl<'a> Quote<'a> {
             }
             Some(tally) => {
                 evidence(count > 0 && tally.rows == count)?;
-                evidence(text("output_file_id").is_some_and(|id| !blank(id)))?;
+                evidence(text("output_file_id").is_some_and(|id| !is_blank(id)))?;
                 verify_totals(snapshot, tally.prompt, tally.completion)?;
                 (tally.prompt, tally.completion)
             }

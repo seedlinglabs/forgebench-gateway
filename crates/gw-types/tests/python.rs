@@ -1,7 +1,7 @@
 //! Compares the parser and `py_dumps` with the Python gateway.
 //!
 //! Needs `python3` with the gateway's dependencies and its source on `PYTHONPATH`:
-//! `PYTHONPATH=/p/src cargo test --test python -- --ignored`
+//! `cargo test --test python -- --ignored`
 
 use bytes::Bytes;
 use gw_types::{JsonText, PyStyle, py_dumps};
@@ -220,7 +220,7 @@ from forgebench_gateway.standalone_response import ToolRefusal, error_response
 
 def request(messages):
     path = "/v1/messages" if messages else "/v1/chat/completions"
-    return SimpleNamespace(scope={"type": "http", "path": path}, headers={})
+    return SimpleNamespace(scope={"type": "http", "path": path, "route": SimpleNamespace(path=path)}, headers={})
 
 def show(body, status, headers=()):
     print(json.dumps([status, body, {k: v for k, v in dict(headers).items() if k in ("retry-after", "x-should-retry")}]))

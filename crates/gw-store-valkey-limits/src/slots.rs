@@ -1,5 +1,4 @@
-//! Concurrency tickets that never expire. Port of `valkey_slots.py` and the shared half of
-//! `standalone_concurrency.py`.
+//! Concurrency tickets that never expire.
 //!
 //! A crash or a lost reply can leave a ticket held. Only an operator may return it, after
 //! confirming that its owner has stopped.
@@ -95,7 +94,11 @@ pub struct ValkeySlots {
 }
 
 impl ValkeySlots {
-    pub fn new(scripts: Arc<dyn Scripts>, namespace: &str, config: SlotConfig) -> Result<Self, ConfigError> {
+    pub fn new(
+        scripts: Arc<dyn Scripts>,
+        namespace: &str,
+        config: SlotConfig,
+    ) -> Result<Self, ConfigError> {
         let key = tagged("slots", namespace)?;
         config.check()?;
         if config.clients.iter().chain(&config.teams).flatten().any(|(_, cap)| *cap >= 1 << 32) {
@@ -172,11 +175,16 @@ impl Core {
 }
 
 impl SlotStore for ValkeySlots {
-    fn acquire<'a>(&'a self, client: &'a str) -> BoxFuture<'a, Result<Option<SlotTicket>, StoreError>> {
+    fn acquire<'a>(
+        &'a self,
+        client: &'a str,
+    ) -> BoxFuture<'a, Result<Option<SlotTicket>, StoreError>> {
         Box::pin(async move {
             let scope = |kind: &str, cap: Option<(&str, u64)>| match cap {
                 None => [String::new(), String::new()],
-                Some((name, cap)) => [format!("{kind}{}", hex(&sha256(name.as_bytes()))), cap.to_string()],
+                Some((name, cap)) => {
+                    [format!("{kind}{}", hex(&sha256(name.as_bytes()))), cap.to_string()]
+                }
             };
             let own = scope("c", self.config.client(client)?);
             let team = scope("t", self.config.team(client)?);

@@ -4,6 +4,7 @@
 //! `json.loads` accepts in provider replies: unpaired surrogates, NaN and infinities. This
 //! parser keeps them, and marks them as [`odd`](Node::odd).
 
+use gw_types::text::is_space;
 use gw_types::{MAX_JSON_DEPTH, Number, Value};
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -186,11 +187,6 @@ fn ascii_unit(unit: u16, out: &mut String) {
             let _ = write!(out, "\\u{unit:04x}");
         }
     }
-}
-
-/// `str.isspace`. Rust leaves out four separators.
-pub(crate) fn is_space(c: char) -> bool {
-    c.is_whitespace() || matches!(c, '\u{1c}'..='\u{1f}')
 }
 
 /// Append `text` as a JSON string.
@@ -459,7 +455,7 @@ impl<'a> Node<'a> {
                 "Infinity" => "inf",
                 _ => "-inf",
             }),
-            Kind::Str(text) if repr => crate::text::repr(&text.decode(), out),
+            Kind::Str(text) if repr => gw_types::text::repr(&text.decode(), out),
             Kind::Str(text) => out.push_str(&text.decode()),
             Kind::Arr(items) => {
                 out.push('[');
@@ -477,7 +473,7 @@ impl<'a> Node<'a> {
                     if i > 0 {
                         out.push_str(", ");
                     }
-                    crate::text::repr(&key.decode(), out);
+                    gw_types::text::repr(&key.decode(), out);
                     out.push_str(": ");
                     value.python_str(true, out);
                 }

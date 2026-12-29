@@ -243,7 +243,6 @@ fn array<const N: usize>(raw: &[u8], at: usize) -> Option<[u8; N]> {
 
 /// Pixels from a PNG, GIF, JPEG or WebP header. The numbers are the file's claim: they can be 0.
 ///
-/// Python's `image_dims`.
 #[must_use]
 pub fn image_dims(raw: &[u8]) -> Option<Dims> {
     if raw.starts_with(b"\x89PNG\r\n\x1a\n") {
@@ -301,7 +300,6 @@ fn jpeg_dims(raw: &[u8]) -> Option<Dims> {
 
 /// Pixels of an inline image, if both sides are known and not zero.
 ///
-/// Python's `inline_image_dims`.
 #[must_use]
 pub fn inline_image_dims(uri: &str) -> Option<Dims> {
     let raw = inline_bytes(uri, Some(PEEK_BYTES))?.data;

@@ -3,8 +3,8 @@
     ../../system.sh faults-1 ... faults-6      a sixth of the list each. `faults` runs all. Exit 1 if one goes unnoticed or no longer fits the code.
     ../../system.sh faults NAME...             these only. `none` must pass everything.
 
-An entry is the file, the text, what it becomes, and the tests that should notice, the quick ones first. Everything comes from the committed
-sources with the working tree's tests. A fault that a change of the code has made meaningless has to be replaced here, not dropped.
+An entry is the file, the text, what it becomes, and the tests that should notice, the quick ones first. Everything comes from the commit
+that system.sh built. A fault that a change of the code has made meaningless has to be replaced here, not dropped.
 """
 import os, subprocess, sys, time
 from pathlib import Path
@@ -12,9 +12,9 @@ from pathlib import Path
 S, B, A, K, V = "gw-server/src/", "gw-batches/src/", "gw-attempts/src/", "gw-store-sqlite/src/", "gw-store-valkey-money/src/"
 SUITES = {
     "server": ("gw-server", "cargo test --no-fail-fast --lib --test access --test memory --test whole"), "service": ("gw-batches", "cargo test --test service"),
-    "attempts": ("gw-attempts", "cargo test --no-fail-fast --lib --test cancel --test flow --test late --test unproven --test review --test model"), "release": ("gw-attempts", "cargo test --test release"),
+    "attempts": ("gw-attempts", "cargo test --no-fail-fast --lib --test cancel --test flow --test late --test unproven --test lost_calls --test model -- --include-ignored"), "release": ("gw-attempts", "cargo test --test release"),
     "admission": ("gw-attempts", "cargo test --test admission"), "http": ("gw-http-server", "cargo test --test server"), "keys": ("gw-store-sqlite", "cargo test --lib keys"), "stale": ("gw-store-sqlite", "STALE_SECONDS=8 cargo test --test stale"), "money": ("gw-store-valkey-money", "cargo test --lib"),
-    **{n: ("gw-server", "cargo build && cp $CARGO_TARGET_DIR/debug/forgebench-gateway /tmp/gw-$$ && BINARY=/tmp/gw-$$ python3 tests/py/" + c) for n, c in dict(guards="review.py guards", stored="objects.py stored 0 6", caches="objects.py caches 0 2", poll="objects.py poll 0 1").items()}}
+    **{n: ("gw-server", "cargo build && cp $CARGO_TARGET_DIR/debug/forgebench-gateway /tmp/gw-$$ && BINARY=/tmp/gw-$$ python3 tests/py/" + c) for n, c in dict(guards="guards.py guards", stored="objects.py stored 0 6", caches="objects.py caches 0 2", poll="objects.py poll 0 1").items()}}
 FAULTS = {
     # Who may do what
     "expired-key-accepted": (S + "auth.rs", "found.filter(live).ok_or_else(refused)", "{ let _ = live; found.ok_or_else(refused) }", "server"),
@@ -62,18 +62,17 @@ FAULTS = {
     "stop-ignores-objects": (S + "managed.rs", "timeout(limit, idle).await.is_ok()", "{ drop(idle); let _ = limit; true }", "poll"),
     "polling-never-starts": (S + "serve.rs", "app.start();", "", "poll"),
 }
-# Only with native-review/system/02 and 03.
-if "give_back" in Path(os.environ["SOURCE"], A + "late.rs").read_text(): FAULTS |= {
+FAULTS |= {
     "lost-hold-stays": (A + "admission.rs", "late::release(&self.tasks, &self.log, budget.store.clone(), hold);", "let _ = &budget.store;", "release"),
     "latecomer-forgotten": (A + "late.rs", "Err(SettleFailure::Refused(StoreError::Missing)) => match store.reserve(hold).await", "Err(SettleFailure::Refused(StoreError::Missing)) if true => return true,\n                Err(SettleFailure::Refused(StoreError::Missing)) => match store.reserve(hold).await", "release")}
-if "LATECOMER" in Path(os.environ["SOURCE"], V + "allowance.rs").read_text(): FAULTS |= {
+FAULTS |= {
     "late-allowance-stays": (V + "allowance.rs", "&& marks < LATECOMER", "&& marks < LATECOMER * 0", "money")}
 
 
 def main():
-    part, names = sys.argv[1], sys.argv[2:]; own = Path("/target/faults", part); crates = own / "crates"; own.mkdir(parents=True, exist_ok=True); env = os.environ | {"CARGO_TARGET_DIR": str(own / "target"), "STALE_SECONDS": "8"}; bad = []
-    subprocess.run(["rsync", "-a", "--checksum", "--delete", "--exclude", "corpus", os.environ["SOURCE"] + "/", f"{crates}/"], check=True) if Path("/usr/bin/rsync").exists() else subprocess.run(f"rm -rf {crates}; cp -r {os.environ['SOURCE']} {crates}", shell=True, check=True)
-    subprocess.run(f"rm -rf {crates}/gw-golden/corpus; ln -s {os.environ['SOURCE']}/gw-golden/corpus {crates}/gw-golden/corpus; ln -sfn /p/wt-rc5 {own}/wt-rc5; ln -sfn /p/wt-rc5 /target/faults/wt-rc5; find {crates} -name '*.rs' -exec touch {{}} +", shell=True, check=True)
+    part, names = sys.argv[1], sys.argv[2:]; own = Path("/target/faults", part); tree = own / "src"; crates = tree / "crates"; own.mkdir(parents=True, exist_ok=True); env = os.environ | {"CARGO_TARGET_DIR": str(own / "target"), "STALE_SECONDS": "8"}; bad = []
+    subprocess.run(["rsync", "-a", "--checksum", "--delete", "--exclude", "corpus", os.environ["SOURCE"] + "/", f"{tree}/"], check=True) if Path("/usr/bin/rsync").exists() else subprocess.run(f"rm -rf {tree}; cp -r {os.environ['SOURCE']} {tree}", shell=True, check=True)
+    subprocess.run(f"rm -rf {crates}/gw-golden/corpus; ln -s {os.environ['SOURCE']}/crates/gw-golden/corpus {crates}/gw-golden/corpus; find {crates} -name '*.rs' -exec touch {{}} +", shell=True, check=True)
     # The registry's crates don't have to be compiled again for each part.
     if not (own / "target").exists() and (ready := [p.parent / "target" for p in Path("/target/faults").glob("*/ready")]): subprocess.run(["cp", "-a", str(ready[0]), str(own / "target")], check=True)
     def run(suite, limit=280):

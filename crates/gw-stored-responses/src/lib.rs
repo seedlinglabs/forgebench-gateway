@@ -4,10 +4,10 @@
 //! belongs to one generation of one client key, and lives in the budget's SQLite file. Creating
 //! it and settling its cost are one transaction. Python and this crate can share the file.
 //!
-//! [`StoredResponses`] is the whole interface. See README.md for its place in the pipeline.
+//! [`StoredResponses`] is the whole interface.
+#![forbid(unsafe_code)]
 
 mod contract;
-mod fernet;
 mod headers;
 mod history;
 mod json;

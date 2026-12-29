@@ -1,7 +1,5 @@
 # Differences that an operator will notice
 
-The full reasons are in [PORT_MAP.md](../PORT_MAP.md), section 5. The owner still has to confirm some of them.
-
 ## Not supported
 
 | What | What happens |

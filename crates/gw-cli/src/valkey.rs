@@ -1,5 +1,4 @@
-//! `ledger valkey`, `ledger month` and `ledger report`: the shared ledger in Valkey. Replaces
-//! `reconcile_valkey_policy.py`, `valkey_policy.py` and the use of `valkey_report.py`.
+//! `ledger valkey`, `ledger month` and `ledger report`: the shared ledger in Valkey.
 
 use crate::args::{Need, Opt, Stop, Word, any, parse_all};
 use crate::request::{Answer, Fields, Refused, amount, dumps, is_blank, is_hex, object};

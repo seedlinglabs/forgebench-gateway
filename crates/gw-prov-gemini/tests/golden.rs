@@ -10,7 +10,7 @@ use bytes::Bytes;
 use common::{hide_usage, target, value};
 use gw_golden::case::End;
 use gw_golden::{
-    Attempt, Call, Case, Observed, Options, Outcome, Proof, Reply, Response, Rulings, Sent,
+    Attempt, Call, Case, Exceptions, Observed, Options, Outcome, Proof, Reply, Response, Sent,
     TokenCall, load_all, replay,
 };
 use gw_types::{
@@ -281,7 +281,7 @@ fn root() -> PathBuf {
 #[test]
 fn corpus() {
     let root = root();
-    let rulings = Rulings::load(&root.join("rulings.toml")).unwrap().without_runner();
+    let exceptions = Exceptions::load(&root.join("exceptions.toml")).unwrap().without_runner();
     let mut table = Table::new();
     let now = 0..=i64::MAX;
     let options = Options { random_splits: 20, clock: Some(now) };
@@ -300,13 +300,13 @@ fn corpus() {
             case.family() != "vertex" || case.operation() != "chat" || common::is_gemini(&case.env)
         });
         let mut subject = |case: &Case, replies: &[Reply]| Ok(run(case, replies, &mut table));
-        let report = replay(&cases, &mut subject, &rulings, &options);
+        let report = replay(&cases, &mut subject, &exceptions, &options);
         println!(
-            "{pattern}: {} of {all} cases are ours, {} runs, {} failed, rulings {:?}",
+            "{pattern}: {} of {all} cases are ours, {} runs, {} failed, exceptions {:?}",
             cases.len(),
             report.runs,
             report.failed,
-            report.rulings
+            report.exceptions
         );
         failures += report.failed;
         if report.failed > 0 {

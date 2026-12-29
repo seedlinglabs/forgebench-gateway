@@ -1,6 +1,6 @@
-//! A read-only look at the slot directory of Python's `file_slots.py`.
+//! A read-only look at the slot directory of
 //!
-//! PORT_MAP D6: native never takes those file locks. It accepts `client_concurrency_dir`,
+//! This gateway never takes those file locks. It accepts `client_concurrency_dir`,
 //! counts in memory (`gw-store-valkey-limits` has that store) and says so at startup.
 
 use crate::limits::{dumps, error};

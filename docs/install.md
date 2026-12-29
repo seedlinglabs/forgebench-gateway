@@ -51,11 +51,13 @@ docker run --read-only --cap-drop ALL --security-opt no-new-privileges -p 8000:8
 
 ```sh
 release/build.sh COMMIT     # binaries for arm64 and x86-64 from a clean export, in release/out
-release/conform.sh arm64    # the conformance suite against that binary. Also x86_64, under qemu
+release/conform.sh arm64    # the black-box suite of tests/conform against that binary. Also x86_64
 release/notes.sh            # component list, licences, and advisories if you give it the database
 release/image.sh            # images as OCI archives. Pushes nothing
 ```
 
-The base images are pinned by digest and the compiler's packages by date, so the same commit gives the same bytes. The build has no network after the crates are fetched, and it can't contain the lab mode that sends requests over plain HTTP.
+`conform.sh` and `notes.sh` need the image of `release/Dockerfile.tests`, and `conform.sh` a checkout of the Python gateway in `PYTHON_GATEWAY`. With `DOCKER="docker --context NAME"` they use another Docker.
+
+The base images are pinned by digest and the compiler's packages by date, so the same commit gives the same bytes. The build has no network after the crates are fetched, and it can't contain the test mode `lab`, which sends requests over plain HTTP.
 
 It uses glibc, not musl. The allocator of musl was 4 to 10 times slower in a test with SQLite-sized blocks (450 against 100 ns with one thread, 1,100 against 100 ns with two), and glibc also follows the host's name service settings. The gateway's own code uses mimalloc with either, so whole requests showed no difference beyond the noise of a busy machine.

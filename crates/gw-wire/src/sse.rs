@@ -248,7 +248,7 @@ mod tests {
             let mut tail = TailBudget::new();
             (0..100_000).take_while(|_| tail.take(chunk)).count()
         };
-        // Whole events, one or more in a chunk, are counted as in Python.
+        // Whole events, one or more in a chunk, count as one chunk.
         assert_eq!((reads(b"data: a\n\n"), reads(b"a\r\n\r\nb\n\nc")), (127, 127));
         // Pieces of an event, and even nothing, cost bytes.
         assert_eq!((reads(b"a"), reads(b"a\n"), reads(b"")), (65_535, 32_767, 65_535));

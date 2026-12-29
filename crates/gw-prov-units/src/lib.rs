@@ -4,6 +4,8 @@
 //! and either passed on whole or rebuilt from spans, so no number of a vector is ever rewritten.
 //!
 //! [`register`] fills the shared table. A reply's counters are read with [`measure`].
+#![deny(clippy::indexing_slicing)]
+#![forbid(unsafe_code)]
 
 mod cache_key;
 mod embed;
@@ -15,7 +17,6 @@ mod operations;
 mod request;
 mod rerank;
 mod text;
-mod unprintable;
 mod vectors;
 
 pub use cache_key::cache_key;
@@ -113,7 +114,7 @@ impl Translator for Units {
     fn supports(&self, model: &str) -> bool {
         match self.family.0 {
             _ if model.is_empty() || !text::is_stripped(model) => false,
-            CUSTOMER => text::is_printable(model),
+            CUSTOMER => gw_types::text::is_printable(model),
             "azure" => openai::is_deployment(model),
             _ => true,
         }

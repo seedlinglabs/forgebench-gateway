@@ -1,17 +1,18 @@
 //! Model lists and character classes, embedded as data.
 //!
-//! `data/provider_catalog.json` is the Python package's own file. `data/tables.json` is written by
+//! gw-prov-openai keeps the model catalog, the Python package's own file. `data/tables.json` is written by
 //! `tests/tables.py` from the lists in the Python code. The differential test compares both.
 
 use crate::json::{self, Json};
 use crate::text;
 use crate::whole::to_u64;
+use gw_types::text::{is_printable, strip};
 use gw_types::{ConfigError, Family};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
 /// The bundled model catalog, byte for byte.
-pub const CATALOG_JSON: &str = include_str!("../data/provider_catalog.json");
+pub const CATALOG_JSON: &str = include_str!("../../gw-prov-openai/src/provider_catalog.json");
 /// The longest reply and the context window of each model whose provider publishes them.
 const LIMITS_JSON: &str = include_str!("../data/max_output_tokens.json");
 const TABLES_JSON: &str = include_str!("../data/tables.json");
@@ -44,9 +45,7 @@ impl Catalog {
 
 #[derive(Debug, Default)]
 pub(crate) struct Unicode {
-    pub space: Vec<(u32, u32)>,
     pub decimal: Vec<(u32, u32)>,
-    pub unprintable: Vec<(u32, u32)>,
     pub nfkc_delimiters: Vec<(u32, u32)>,
 }
 
@@ -176,9 +175,7 @@ fn read_tables() -> Option<Tables> {
         batch_chat: set("batch_chat")?,
         batch_embeddings: set("batch_embeddings")?,
         unicode: Unicode {
-            space: ranges(json::member(root, "space")?)?,
             decimal: ranges(json::member(root, "decimal")?)?,
-            unprintable: ranges(json::member(root, "unprintable")?)?,
             nfkc_delimiters: ranges(json::member(root, "nfkc_delimiters")?)?,
         },
     })
@@ -208,12 +205,12 @@ pub(crate) fn family(name: &str) -> Option<Family> {
 /// `native.supports_target`
 pub(crate) fn supports_target(family: &str, model: &str) -> bool {
     let tables = tables();
-    if !tables.providers.contains(family) || model.is_empty() || model != text::strip(model) {
+    if !tables.providers.contains(family) || model.is_empty() || model != strip(model) {
         return false;
     }
     match family {
         "openai_compatible_embeddings" | "openai_compatible_responses" | "anthropic_compatible" => {
-            text::is_printable(model)
+            is_printable(model)
         }
         "vertex_express" => tables.vertex_express.contains(model),
         "azure" => text::is_name(model),

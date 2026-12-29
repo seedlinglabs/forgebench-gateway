@@ -1,6 +1,6 @@
 //! A service without a gateway behind it, to measure the server alone.
 //!
-//! `echo ADDRESS THREADS [per-core]`. `/p` echoes the body's length, `/spin` uses about 1 ms of CPU
+//! `echo ADDRESS THREADS`. `/p` echoes the body's length, `/spin` uses about 1 ms of CPU
 //! for each 100 KB of body, as reading JSON would, and `/stream` sends 20 chunks.
 //! A header `x-make: STATUS|ALIAS|NAME=VALUE|...` sets the response, whose body is then the route.
 //! `CERT=FILE` serves TLS, and `LITELLM=1` turns on correlation headers and unversioned routes.
@@ -64,7 +64,6 @@ impl Service for Echo {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (address, threads) = (args[0].parse()?, args[1].parse()?);
-    let per_core = args.get(2).is_some_and(|a| a == "per-core");
     raise_descriptor_limit();
     let mut config = Config { keep_alive: Duration::from_secs(600), ..Config::default() };
     config.head_timeout = config.keep_alive;
@@ -73,24 +72,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Ok(path) = std::env::var("CERT") {
         config.tls = Some(tls::load(path.as_ref(), None)?);
     }
-    let mut workers: Vec<(_, Arc<dyn Service>)> = vec![];
-    for _ in 0..if per_core { threads } else { 0 } {
-        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
-        workers.push((runtime.handle().clone(), Arc::new(Echo)));
-        std::thread::spawn(move || runtime.block_on(std::future::pending::<()>()));
-    }
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(if per_core { 1 } else { threads })
-        .enable_all()
-        .build()?;
+    let runtime =
+        tokio::runtime::Builder::new_multi_thread().worker_threads(threads).enable_all().build()?;
     runtime.block_on(async {
         let server = Server::bind(address, config)?;
         let stop = stop_on_signals()?;
-        let report = if per_core {
-            server.serve_per_core(workers, stop).await
-        } else {
-            server.serve(Arc::new(Echo), stop).await
-        };
+        let report = server.serve(Arc::new(Echo), stop).await;
         println!("{report:?}");
         Ok(())
     })

@@ -2,6 +2,8 @@
 //!
 //! They take the arguments and JSON of the Python modules they replace and give the same JSON,
 //! exit codes and refusals. No message contains a credential or an argument's value.
+#![deny(clippy::indexing_slicing)]
+#![forbid(unsafe_code)]
 
 mod args;
 mod check;
@@ -67,7 +69,7 @@ impl Io<'_> {
     }
 }
 
-/// Exit codes, as in Python.
+/// Exit codes.
 const DONE: u8 = 0;
 const FAILED: u8 = 1;
 const MISUSED: u8 = 2;

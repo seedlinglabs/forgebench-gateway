@@ -1,6 +1,5 @@
-//! Finding and settling holds that a crash left behind. Stop all workers and back up the
-//! ledger first. Ported from `policy_attempts.py`, `reconcile_policy.py` and
-//! `reconcile_budget.py`. The commands and their JSON belong to `gw-cli`.
+//! Finding and settling holds that a crash left behind. Stop all workers and back up the ledger
+//! first. The commands and their JSON belong to `gw-cli`.
 
 use crate::calendar::{Period, ScopeParts, parse_scope};
 use crate::files::{open, read_identity, with_suffix};
@@ -9,7 +8,7 @@ use crate::ledger::{
     check_single_scope, column_optional, column_text, group_binding, has_table, number,
     read_binding, read_scope, settle_scope, valid_balance,
 };
-use crate::text::{blank, is_hex32, valid_request_id};
+use crate::text::{is_blank, is_hex32, valid_request_id};
 use gw_types::Units;
 use rusqlite::{Connection, Transaction, TransactionBehavior, params};
 use std::io::ErrorKind;
@@ -36,7 +35,7 @@ impl Settlement {
     pub fn new(actual: Units, evidence: Evidence, reference: &str) -> Result<Self> {
         let expected =
             if actual == Units(0) { Evidence::ConfirmedNonSpend } else { Evidence::ExactSpend };
-        if evidence != expected || blank(reference) {
+        if evidence != expected || is_blank(reference) {
             return Err(LedgerError::Invalid("The evidence does not fit the amount"));
         }
         Ok(Self(amount(actual)?))
@@ -394,7 +393,7 @@ pub fn apply_scope(
     settlement: Settlement,
 ) -> Result<()> {
     let attempt = Attempt::new(attempt, estimate)?;
-    if blank(&scope.scope) {
+    if is_blank(&scope.scope) {
         return Err(LedgerError::Invalid("Expected a nonempty budget scope"));
     }
     transact(path, true, |db| {
@@ -409,7 +408,7 @@ fn in_scope<T>(
     scope: &ScopeCap,
     run: impl FnOnce(&Transaction<'_>) -> Result<T>,
 ) -> Result<T> {
-    if blank(&scope.scope) {
+    if is_blank(&scope.scope) {
         return Err(LedgerError::Invalid("Expected a nonempty budget scope"));
     }
     transact(path, false, |db| {

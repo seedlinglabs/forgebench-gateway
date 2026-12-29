@@ -21,7 +21,6 @@ impl Oracle {
         let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/oracle.py");
         let mut child = Command::new("python3")
             .arg(script)
-            .env("PYTHONPATH", std::env::var("PYTHONPATH").unwrap_or("/p/src".into()))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()

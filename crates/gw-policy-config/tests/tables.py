@@ -48,10 +48,8 @@ tables = {
     "stored_text": strings(stored_history._MODELS),
     "batch_chat": strings(standalone_batches._CHAT),
     "batch_embeddings": strings(standalone_batches._EMBEDDINGS),
-    # Python's own character classes. Rust's differ in places, such as U+001C.
-    "space": ranges(str.isspace),
+    # Python's own digits.
     "decimal": ranges(str.isdecimal),
-    "unprintable": ranges(lambda c: not c.isprintable()),
     # Characters that urllib refuses in a host because NFKC turns them into a delimiter.
     "nfkc_delimiters": ranges(
         lambda c: ord(c) > 127 and not 0xD800 <= ord(c) <= 0xDFFF

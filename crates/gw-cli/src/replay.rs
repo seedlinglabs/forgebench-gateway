@@ -1,4 +1,4 @@
-//! `ledger replay`: idempotency claims in SQLite. Replaces `reconcile_idempotency.py`.
+//! `ledger replay`: idempotency claims in SQLite.
 
 use crate::request::{Answer, Fields, Refused, object};
 use crate::{Env, paths};

@@ -1,4 +1,4 @@
-//! Stand-ins for `gw-types`, with the names and shapes of INTERFACES.md section 8.
+//! What the stores answer.
 use bytes::Bytes;
 use std::{fmt, future::Future, pin::Pin, time::Duration};
 
@@ -61,8 +61,11 @@ pub trait MinuteStore: Send + Sync {
     fn commit<'a>(&'a self, receipt: &'a MinuteReceipt) -> BoxFuture<'a, Result<(), StoreError>>;
     fn release<'a>(&'a self, receipt: &'a MinuteReceipt) -> BoxFuture<'a, Result<(), StoreError>>;
     /// Replace the estimate. Never moves the deadline.
-    fn settle<'a>(&'a self, receipt: &'a MinuteReceipt, actual: u64)
-    -> BoxFuture<'a, Result<(), StoreError>>;
+    fn settle<'a>(
+        &'a self,
+        receipt: &'a MinuteReceipt,
+        actual: u64,
+    ) -> BoxFuture<'a, Result<(), StoreError>>;
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -70,7 +73,10 @@ pub struct SlotTicket(pub String);
 
 pub trait SlotStore: Send + Sync {
     /// `Ok(None)` means full.
-    fn acquire<'a>(&'a self, client: &'a str) -> BoxFuture<'a, Result<Option<SlotTicket>, StoreError>>;
+    fn acquire<'a>(
+        &'a self,
+        client: &'a str,
+    ) -> BoxFuture<'a, Result<Option<SlotTicket>, StoreError>>;
     fn release<'a>(&'a self, ticket: SlotTicket) -> BoxFuture<'a, ()>;
 }
 

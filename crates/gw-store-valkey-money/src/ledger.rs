@@ -4,11 +4,12 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use sha1::{Digest, Sha1};
 
+use crate::Clock;
 use crate::client::{Lost, Transport};
 use crate::date::{UtcDay, month_days};
 use crate::resp::{Reply, put_bulk, put_count};
 use crate::running::Running;
-use crate::{Clock, blank};
+use gw_types::text::is_blank;
 use gw_types::{Shortage, Units};
 
 /// The Python source text, byte for byte. Its SHA-1 names it on the server.
@@ -31,7 +32,10 @@ pub struct Script {
 
 impl Script {
     pub fn new(source: &'static str) -> Self {
-        Self { source, digest: Sha1::digest(source.as_bytes()).iter().map(|b| format!("{b:02x}")).collect() }
+        Self {
+            source,
+            digest: Sha1::digest(source.as_bytes()).iter().map(|b| format!("{b:02x}")).collect(),
+        }
     }
 
     /// Start an EVALSHA. The caller appends the key count, the keys and the arguments, and
@@ -47,9 +51,15 @@ impl Script {
 
     /// Run it on the primary, for the other stores that share the connection. A server error
     /// is [`Reply::Error`].
-    pub async fn eval(&self, transport: &dyn Transport, keys: &[&[u8]], args: &[&[u8]]) -> Result<Reply, Lost> {
+    pub async fn eval(
+        &self,
+        transport: &dyn Transport,
+        keys: &[&[u8]],
+        args: &[&[u8]],
+    ) -> Result<Reply, Lost> {
         let parts = 1 + keys.len() + args.len();
-        let mut command = self.start(parts, keys.iter().chain(args).map(|part| part.len() + 16).sum());
+        let mut command =
+            self.start(parts, keys.iter().chain(args).map(|part| part.len() + 16).sum());
         put_bulk(&mut command.0, itoa::Buffer::new().format(keys.len()).as_bytes());
         for part in keys.iter().chain(args) {
             put_bulk(&mut command.0, part);
@@ -57,7 +67,12 @@ impl Script {
         self.send(transport, parts, command).await
     }
 
-    async fn run(&self, transport: &dyn Transport, parts: usize, command: Command) -> Result<Reply, MoneyError> {
+    async fn run(
+        &self,
+        transport: &dyn Transport,
+        parts: usize,
+        command: Command,
+    ) -> Result<Reply, MoneyError> {
         match self.send(transport, parts, command).await {
             Ok(Reply::Error(_)) | Err(Lost) => Err(MoneyError::Unavailable),
             Ok(reply) => Ok(reply),
@@ -65,7 +80,12 @@ impl Script {
     }
 
     /// NOSCRIPT proves that the script did not run. Nothing else is ever sent again.
-    async fn send(&self, transport: &dyn Transport, parts: usize, command: Command) -> Result<Reply, Lost> {
+    async fn send(
+        &self,
+        transport: &dyn Transport,
+        parts: usize,
+        command: Command,
+    ) -> Result<Reply, Lost> {
         let (payload, head) = command;
         let mut reply = transport.send(&payload, 1).await;
         if matches!(&reply, Ok(Reply::Error(error)) if error.starts_with(b"NOSCRIPT")) {
@@ -123,7 +143,8 @@ impl fmt::Display for MoneyError {
 }
 impl std::error::Error for MoneyError {}
 
-const TOO_LARGE: MoneyError = MoneyError::Invalid("Valkey budget amount exceeds exact integer range");
+const TOO_LARGE: MoneyError =
+    MoneyError::Invalid("Valkey budget amount exceeds exact integer range");
 
 /// One billable send. Its ID starts with the UTC day it was admitted on.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -164,8 +185,12 @@ impl RequestId {
         let digit = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
         let base58 = |b: u8| b.is_ascii_alphanumeric() && !b"0IOl".contains(&b);
         let valid = match provider {
-            "openai" => id.strip_prefix("req_").is_some_and(|rest| rest.len() == 32 && rest.bytes().all(digit)),
-            "anthropic" => id.strip_prefix("req_01").is_some_and(|rest| rest.len() == 22 && rest.bytes().all(base58)),
+            "openai" => id
+                .strip_prefix("req_")
+                .is_some_and(|rest| rest.len() == 32 && rest.bytes().all(digit)),
+            "anthropic" => id
+                .strip_prefix("req_01")
+                .is_some_and(|rest| rest.len() == 22 && rest.bytes().all(base58)),
             _ => false,
         };
         valid.then(|| Self { provider: provider.into(), id: id.into() })
@@ -250,7 +275,17 @@ impl Day {
         let key = month_key(namespace, &month);
         let mut head = vec![];
         window(&mut head, &key, day, day);
-        Self { day, label: day.label(), month, fields, head, key: key.into_bytes(), terms, scopes, count }
+        Self {
+            day,
+            label: day.label(),
+            month,
+            fields,
+            head,
+            key: key.into_bytes(),
+            terms,
+            scopes,
+            count,
+        }
     }
 
     /// The five window parts, the operation with four arguments, the terms and the scopes.
@@ -259,7 +294,12 @@ impl Day {
     }
 
     fn command(&self, op: &str, attempt: &str, estimate: u64, third: &[u8]) -> Command {
-        let room = 128 + self.head.len() + attempt.len() + third.len() + self.terms.len() + self.scopes.len();
+        let room = 128
+            + self.head.len()
+            + attempt.len()
+            + third.len()
+            + self.terms.len()
+            + self.scopes.len();
         let mut out = BUDGET.start(self.parts(), room);
         let buffer = &mut out.0;
         buffer.extend_from_slice(&self.head);
@@ -300,7 +340,7 @@ impl CalendarBudget {
         clock: Clock,
     ) -> Result<Self, MoneyError> {
         let all = || limits.daily.iter().chain(&limits.monthly);
-        if blank(namespace) || all().any(|(scope, _)| blank(scope)) {
+        if is_blank(namespace) || all().any(|(scope, _)| is_blank(scope)) {
             return Err(MoneyError::Invalid("Expected a nonempty ledger or scope name"));
         }
         // Bound script work and stay well within Lua's unpack stack limit.
@@ -314,10 +354,19 @@ impl CalendarBudget {
             let mut names: Vec<&str> = caps.iter().map(|(scope, _)| scope.as_str()).collect();
             names.sort_unstable();
             if names.windows(2).any(|pair| pair[0] == pair[1]) {
-                return Err(MoneyError::Invalid("Expected distinct budget scopes within each period"));
+                return Err(MoneyError::Invalid(
+                    "Expected distinct budget scopes within each period",
+                ));
             }
         }
-        Ok(Self { transport, namespace: namespace.into(), limits, clock, days: Mutex::default(), running: None })
+        Ok(Self {
+            transport,
+            namespace: namespace.into(),
+            limits,
+            clock,
+            days: Mutex::default(),
+            running: None,
+        })
     }
 
     /// Share which holds are running requests, for the reason of a refusal.
@@ -331,11 +380,6 @@ impl CalendarBudget {
 
     pub fn today(&self) -> UtcDay {
         UtcDay::at((self.clock)())
-    }
-
-    /// A fresh ID for today. `tag` replaces the first of its 32 hex digits.
-    pub fn attempt_id(&self, tag: &str) -> String {
-        Self::attempt_on(self.today(), tag)
     }
 
     pub(crate) fn attempt_on(day: UtcDay, tag: &str) -> String {
@@ -360,7 +404,9 @@ impl CalendarBudget {
     fn original(&self, attempt: &str) -> Result<Arc<Day>, MoneyError> {
         {
             let days = self.days.lock().unwrap_or_else(PoisonError::into_inner);
-            let known = |day: &&Arc<Day>| attempt.strip_prefix(&*day.label).is_some_and(|rest| !blank(rest));
+            let known = |day: &&Arc<Day>| {
+                attempt.strip_prefix(&*day.label).is_some_and(|rest| !is_blank(rest))
+            };
             if let Some(day) = days.iter().find(known) {
                 return Ok(day.clone());
             }
@@ -368,7 +414,12 @@ impl CalendarBudget {
         Ok(self.day(UtcDay::of_attempt(attempt).ok_or(MoneyError::Conflict)?))
     }
 
-    async fn request(&self, op: &str, attempt: &Attempt, third: &[u8]) -> Result<Vec<u8>, MoneyError> {
+    async fn request(
+        &self,
+        op: &str,
+        attempt: &Attempt,
+        third: &[u8],
+    ) -> Result<Vec<u8>, MoneyError> {
         let day = self.original(&attempt.id)?;
         if attempt.estimate > MAX {
             return Err(TOO_LARGE);
@@ -382,7 +433,9 @@ impl CalendarBudget {
                 b"busy" => Err(MoneyError::Exceeded(Shortage::Busy { own: false })),
                 b"busy:own" => Err(MoneyError::Exceeded(Shortage::Busy { own: true })),
                 [b'l', b'a', b'r', b'g', b'e', b':', budget @ ..] => match integer(budget) {
-                    Some(budget) => Err(MoneyError::Exceeded(Shortage::TooLarge { budget: Units(budget.into()) })),
+                    Some(budget) => Err(MoneyError::Exceeded(Shortage::TooLarge {
+                        budget: Units(budget.into()),
+                    })),
                     None => Err(MoneyError::Unavailable),
                 },
                 b"overflow" => Err(MoneyError::Overflow),
@@ -446,7 +499,9 @@ impl CalendarBudget {
             Ok(_) => Err(MoneyError::Unavailable),
             Err(error) => Err(error),
         };
-        if let Some(running) = self.running.as_ref().filter(|_| known && reply != Err(MoneyError::Unavailable)) {
+        if let Some(running) =
+            self.running.as_ref().filter(|_| known && reply != Err(MoneyError::Unavailable))
+        {
             running.ended(&attempt.id);
         }
         reply
@@ -458,13 +513,20 @@ impl CalendarBudget {
     }
 
     /// Attach a provider's request ID to a pending attempt, without changing any balance.
-    pub async fn correlate(&self, attempt: &Attempt, request: &RequestId) -> Result<(), MoneyError> {
+    pub async fn correlate(
+        &self,
+        attempt: &Attempt,
+        request: &RequestId,
+    ) -> Result<(), MoneyError> {
         let hint = format!("{}:{}", request.provider, request.id);
         inspected(&self.request("correlate", attempt, hint.as_bytes()).await?).map(|_| ())
     }
 
     /// Like `inspect`, with the provider's request ID if exactly one was ever attached.
-    pub async fn inspect_request(&self, attempt: &Attempt) -> Result<(Option<u64>, Option<RequestId>), MoneyError> {
+    pub async fn inspect_request(
+        &self,
+        attempt: &Attempt,
+    ) -> Result<(Option<u64>, Option<RequestId>), MoneyError> {
         let reply = self.request("lookup", attempt, b"").await?;
         if let Some(hint) = reply.strip_prefix(b"hint:") {
             let hint = String::from_utf8_lossy(hint);
@@ -508,17 +570,26 @@ impl CalendarBudget {
     /// step. Repeat an unavailable call with identical arguments. Requests need unused IDs.
     /// Only for allowances and tests.
     #[doc(hidden)]
-    pub async fn split(&self, attempt: &Attempt, spent: u64, requests: &[Attempt]) -> Result<(), MoneyError> {
+    pub async fn split(
+        &self,
+        attempt: &Attempt,
+        spent: u64,
+        requests: &[Attempt],
+    ) -> Result<(), MoneyError> {
         let day = self.original(&attempt.id)?;
         if requests.iter().any(|request| !request.id.starts_with(&day.label)) {
             return Err(MoneyError::Conflict);
         }
-        if attempt.estimate > MAX || spent > MAX || requests.iter().any(|request| request.estimate > MAX) {
+        if attempt.estimate > MAX
+            || spent > MAX
+            || requests.iter().any(|request| request.estimate > MAX)
+        {
             return Err(TOO_LARGE);
         }
         let mut buffer = itoa::Buffer::new();
         let parts = 7 + 2 * (day.count + requests.len());
-        let mut command = SPLIT.start(parts, 256 + day.terms.len() + day.scopes.len() + 96 * requests.len());
+        let mut command =
+            SPLIT.start(parts, 256 + day.terms.len() + day.scopes.len() + 96 * requests.len());
         let out = &mut command.0;
         put_bulk(out, b"1");
         put_bulk(out, &day.key);
@@ -559,7 +630,9 @@ pub(crate) fn integer(raw: &[u8]) -> Option<u64> {
     if raw.is_empty() || raw.len() > 16 || (raw.len() > 1 && raw[0] == b'0') {
         return None;
     }
-    let n = raw.iter().try_fold(0u64, |n, b| b.is_ascii_digit().then(|| n * 10 + u64::from(b - b'0')))?;
+    let n = raw
+        .iter()
+        .try_fold(0u64, |n, b| b.is_ascii_digit().then(|| n * 10 + u64::from(b - b'0')))?;
     (n <= MAX).then_some(n)
 }
 
@@ -583,9 +656,14 @@ pub enum MonthError {
     Unavailable,
 }
 
-async fn manage(transport: &dyn Transport, namespace: &str, month: &str, op: &str) -> Result<String, MonthError> {
+async fn manage(
+    transport: &dyn Transport,
+    namespace: &str,
+    month: &str,
+    op: &str,
+) -> Result<String, MonthError> {
     let (first, last) = month_days(month).ok_or(MonthError::Invalid)?;
-    if blank(namespace) {
+    if is_blank(namespace) {
         return Err(MonthError::Invalid);
     }
     let key = month_key(namespace, month);
@@ -605,12 +683,20 @@ async fn manage(transport: &dyn Transport, namespace: &str, month: &str, op: &st
 
 /// Create a never-used month once, offline. Returns the hash key. Never call it while serving,
 /// and never again for a ledger that was lost.
-pub async fn provision_month(transport: &dyn Transport, namespace: &str, month: &str) -> Result<String, MonthError> {
+pub async fn provision_month(
+    transport: &dyn Transport,
+    namespace: &str,
+    month: &str,
+) -> Result<String, MonthError> {
     manage(transport, namespace, month, "provision").await
 }
 
 /// Close an elapsed, fully settled month for archival. Repeating it is harmless.
-pub async fn seal_month(transport: &dyn Transport, namespace: &str, month: &str) -> Result<String, MonthError> {
+pub async fn seal_month(
+    transport: &dyn Transport,
+    namespace: &str,
+    month: &str,
+) -> Result<String, MonthError> {
     manage(transport, namespace, month, "seal").await
 }
 
@@ -622,8 +708,14 @@ mod tests {
     fn scripts_are_pinned() {
         // tests/interop.py also compares them with the Python source.
         assert_eq!(Script::new(BUDGET_SCRIPT).digest, "b3edb688f56caad12928620d3039b0fb00db9932");
-        assert_eq!((BUDGET_SCRIPT.matches(REFUSES).count(), BUDGET_SCRIPT.matches(CHECKS).count()), (1, 1));
-        assert_eq!(BUDGET.source.replacen(REFUSAL, REFUSES, 1).replacen(DAY, CHECKS, 1), BUDGET_SCRIPT);
+        assert_eq!(
+            (BUDGET_SCRIPT.matches(REFUSES).count(), BUDGET_SCRIPT.matches(CHECKS).count()),
+            (1, 1)
+        );
+        assert_eq!(
+            BUDGET.source.replacen(REFUSAL, REFUSES, 1).replacen(DAY, CHECKS, 1),
+            BUDGET_SCRIPT
+        );
         assert_eq!(SPLIT.digest, "b5914be903ca03f48de3205aa3d5700bcc3762e6");
     }
 

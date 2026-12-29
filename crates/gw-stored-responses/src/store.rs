@@ -1,10 +1,9 @@
-//! Encrypted records of stored responses, in the ledger's own database. Ports
-//! `response_store.py` and `resource_ledger.py`: same tables, same ciphertext.
+//! Encrypted records of stored responses, in the ledger's own database.
 //!
 //! Every change that goes with money is an [`OperationWrite`] and commits with it.
 
-use crate::fernet::Fernet;
 use crate::json::{fingerprint, is_handle};
+use gw_store_sqlite::fernet::Fernet;
 use gw_store_sqlite::{OperationWrite, check_ledger};
 use gw_types::{JsonText, Number, PyStyle, Value, py_dumps};
 use rand::TryRngCore;
@@ -407,15 +406,15 @@ fn blob(value: ValueRef<'_>) -> rusqlite::Result<Vec<u8>> {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
-mod rev_p26 {
+mod power {
     use super::*;
 
     /// With the rollback journal, only EXTRA syncs the removal of the journal, which is what
     /// commits. With FULL a power failure can bring back `pending` after the send, and the
-    /// operator is told that nothing was sent. `sqlite_writer.py` sets EXTRA for this reason.
+    /// operator is told that nothing was sent. The Python gateway sets EXTRA for this reason.
     #[test]
     fn a_claim_survives_a_power_failure() {
-        let folder = std::env::temp_dir().join(format!("rev-p26-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("gw-stored-power-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let path = folder.join("spend.db");
         let id = gw_store_sqlite::provision_budget_db(&path).unwrap();

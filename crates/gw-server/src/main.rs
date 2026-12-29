@@ -32,7 +32,7 @@ const HOST: gw_cli::Host = gw_cli::Host {
     demo: None,
 };
 
-/// `lab CONFIG.json`, or just the file, as the other gates of the lab take it.
+/// `lab CONFIG.json`, or just the file, as the conformance suite calls it.
 #[cfg(feature = "lab")]
 fn lab() -> Option<ExitCode> {
     let args: Vec<_> = std::env::args_os().skip(1).filter_map(|a| a.into_string().ok()).collect();

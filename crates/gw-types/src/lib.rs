@@ -1,10 +1,8 @@
-//! Shared types and traits of the native gateway.
+//! Types and traits that every other crate uses.
 //!
-//! Every other crate depends on this one, so it holds data, traits and the small
-//! amount of logic that has to be the same everywhere. It opens no socket and no file.
-//!
-//! All items are re-exported at the root: use `gw_types::Call`, not `gw_types::call::Call`.
-//! `CHANGES.md` lists every place where this crate differs from `INTERFACES.md`.
+//! Data, traits, and the little logic that has to be the same everywhere. It opens no socket and
+//! no file. Everything but [`text`] is re-exported at the root: use `gw_types::Call`.
+#![forbid(unsafe_code)]
 
 mod admission;
 mod call;
@@ -16,7 +14,9 @@ mod mask;
 mod policy;
 mod shortage;
 mod store;
+pub mod text;
 mod translate;
+mod unicode;
 
 pub use crate::admission::*;
 pub use crate::call::*;

@@ -1,6 +1,7 @@
 //! `gw-golden stats`, `scan`, `digest PACKAGE` and `against-python PYTHONPATH [GLOB]`.
+#![forbid(unsafe_code)]
 
-use gw_golden::{Options, Rulings, load_all, python::Python, replay, scan, source};
+use gw_golden::{Exceptions, Options, load_all, python::Python, replay, scan, source};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::ExitCode;
@@ -65,11 +66,11 @@ fn run(args: &[&str]) -> Result<bool, Box<dyn std::error::Error>> {
         ["against-python", path, rest @ ..] => {
             let cases = load_all(&corpus, rest.first().unwrap_or(&"*"))?;
             let mut python = Python::start(root, path)?;
-            // Python is the reference here, so no ruling applies.
-            let (rulings, options) = (Rulings::default(), Options::default());
+            // Python is the reference here, so no exception applies.
+            let (exceptions, options) = (Exceptions::default(), Options::default());
             let (mut passed, mut total, mut runs) = (true, 0, 0);
             for family in cases.chunk_by(|a, b| a.family() == b.family()) {
-                let report = replay(family, &mut python, &rulings, &options);
+                let report = replay(family, &mut python, &exceptions, &options);
                 println!("{}: {}", family[0].family(), report.text(3));
                 passed &= report.passed();
                 total += report.cases;

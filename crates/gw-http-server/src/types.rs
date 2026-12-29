@@ -1,4 +1,4 @@
-//! What the server adds to the HTTP types in gw-types. INTERFACE_NOTES.md gives the reasons.
+//! What the server adds to the HTTP types in gw-types.
 use bytes::Bytes;
 use gw_types::{BoxFuture, Gone, HttpRequest, ResponseWriter};
 

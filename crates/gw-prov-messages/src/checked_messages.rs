@@ -6,9 +6,10 @@
 //! needs to hold arguments.
 
 use crate::checked::{Check, Checked, Refused, blocked};
-use crate::json::{Kind, Node, blank, client, compact, strict};
+use crate::json::{Kind, Node, client, compact, strict};
 use bytes::Bytes;
 use gw_policy_rules::types::Value as Rule;
+use gw_types::text::is_blank;
 use gw_types::{GatewayError, StreamStage};
 use gw_wire::sse::SseFrame;
 use std::collections::{BTreeSet, HashSet};
@@ -358,7 +359,7 @@ fn block(
         require(offered.contains(&*block.get("name")?.string()?) && direct(block))?;
         block.get("input")?.object()?;
         let id = block.get("id")?.string()?;
-        require(!blank(&id) && id.chars().count() <= 1024 && calls.len() < MAX_CALLS)?;
+        require(!is_blank(&id) && id.chars().count() <= 1024 && calls.len() < MAX_CALLS)?;
         require(calls.insert(id.into_owned()))?;
     }
     Some(kind)

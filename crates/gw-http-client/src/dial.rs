@@ -9,7 +9,7 @@ use bytes::BytesMut;
 use gw_types::Secret;
 use rustls::pki_types::ServerName;
 use rustls::{CertificateError, ClientConfig};
-use socket2::SockRef;
+use socket2::{SockRef, TcpKeepalive};
 use std::collections::VecDeque;
 use std::io::{self, IoSlice};
 use std::mem::MaybeUninit;
@@ -40,6 +40,41 @@ impl Io {
             Self::Plain(tcp) => tcp,
             Self::Tls(tls) => tls.get_ref().0.tcp(),
         }
+    }
+
+    fn tcp_mut(&mut self) -> &mut TcpStream {
+        match self {
+            Self::Plain(tcp) => tcp,
+            Self::Tls(tls) => tls.get_mut().0.tcp_mut(),
+        }
+    }
+
+    /// Whether the kernel holds something that we haven't read: bytes, the end or an error. The
+    /// runtime isn't asked.
+    pub fn unread(&self) -> bool {
+        let peeked = SockRef::from(self.tcp()).peek(&mut [MaybeUninit::uninit()]);
+        !matches!(peeked, Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted))
+    }
+
+    /// Give the same socket to the runtime as if it were new, so that it looks again.
+    pub fn register_again(&mut self) -> io::Result<()> {
+        let tcp = self.tcp_mut();
+        let same: std::net::TcpStream = SockRef::from(&*tcp).try_clone()?.into();
+        *tcp = TcpStream::from_std(same)?;
+        Ok(())
+    }
+
+    /// Whether the runtime believes that there is something to read.
+    #[cfg(test)]
+    pub fn known(&self) -> bool {
+        self.tcp().try_io(tokio::io::Interest::READABLE, || Ok(())).is_ok()
+    }
+
+    /// Make the runtime forget that there is something to read, as a lost event would.
+    #[cfg(test)]
+    pub fn forget(&self) -> bool {
+        let nothing = || Err::<(), _>(io::ErrorKind::WouldBlock.into());
+        self.tcp().try_io(tokio::io::Interest::READABLE, nothing).is_err()
     }
 
     /// Nothing has arrived since the last reply. Anything else means that the peer closed the
@@ -164,6 +199,19 @@ async fn lookup(host: &str, port: u16, limit: &Arc<Semaphore>) -> Result<Vec<Soc
     task.await.map_err(|_| lost())?.map_err(|_| lost())
 }
 
+/// Notice a path that died without a word, such as a lost entry in an address translation. A
+/// provider may think for minutes, so its silence means nothing, but its kernel always answers.
+/// After 20 s of silence it is asked every 10 s, and three missing answers end the connection.
+/// Without this, such a call would wait for its whole time limit. An idle connection of the pool
+/// that has died is found the same way, before the next request is written to it.
+fn watch_path(stream: &TcpStream) {
+    let ask = TcpKeepalive::new().with_time(Duration::from_secs(20));
+    let ask = ask.with_interval(Duration::from_secs(10)).with_retries(3);
+    // Best effort: a connection works without it. No `TCP_USER_TIMEOUT`: it would also end an
+    // upload that a healthy provider reads slowly.
+    let _ = SockRef::from(stream).set_tcp_keepalive(&ask);
+}
+
 async fn tcp(
     host: &str,
     port: u16,
@@ -192,6 +240,7 @@ async fn tcp(
             done = tries.join_next() => match done {
                 Some(Ok(Ok(stream))) => {
                     let _ = stream.set_nodelay(true);
+                    watch_path(&stream);
                     return Ok(stream);
                 }
                 Some(Ok(Err(e))) => last = failed(connect_reason(&e)),

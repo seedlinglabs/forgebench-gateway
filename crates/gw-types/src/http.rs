@@ -1,6 +1,6 @@
 //! Section 11: what the HTTP server gives to the application, and the migration bridge.
 
-use crate::{BoxFuture, JsonText, Operation};
+use crate::BoxFuture;
 use bytes::Bytes;
 use std::fmt;
 use std::net::SocketAddr;
@@ -96,18 +96,6 @@ pub enum Owner {
         /// Metric label.
         reason: &'static str,
     },
-}
-
-/// The bridge to Python. No bridge keeps everything native. Removed in the last wave.
-pub trait Fallback: Send + Sync {
-    /// Decide after authentication and before anything is held.
-    fn owner(&self, op: Operation, alias: &str, stream: bool, req: &JsonText) -> Owner;
-    /// Forward the untouched request over the private Unix socket.
-    fn forward<'a>(
-        &'a self,
-        req: HttpRequest,
-        out: &'a mut dyn ResponseWriter,
-    ) -> BoxFuture<'a, ()>;
 }
 
 #[cfg(test)]

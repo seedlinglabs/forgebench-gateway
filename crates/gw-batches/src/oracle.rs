@@ -6,9 +6,9 @@ use crate::batches::output::project;
 use crate::batches::pricing::{Quote, freeze};
 use crate::batches::{Job, Phase};
 use crate::error::{EVIDENCE, Error, INVALID, Result};
-use crate::fernet::Fernet;
 use crate::files::input::{Endpoint, Limits, Totals, readback, upload};
 use crate::text::object;
+use gw_store_sqlite::fernet::Fernet;
 use gw_types::{Units, Value};
 
 /// Run one check. `data` is what the check reads, `with` holds everything else.
@@ -114,7 +114,8 @@ pub fn check(name: &str, data: &[u8], with: &Value) -> Result<Value> {
             Ok(store.file(text("owner")?, text("handle")?)?.contract)
         }
         "encrypt" => {
-            let made = Fernet::new(text("key")?).and_then(|key| key.encrypt(data));
+            let made =
+                Fernet::new(text("key")?).and_then(|key| key.encrypt(data)).map(String::into_bytes);
             string(made.ok_or(Error::Failed)?)
         }
         "decrypt" => {

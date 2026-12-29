@@ -494,7 +494,7 @@ def _set(value):
 
 
 def call_record(call):
-    """The fields of Call in INTERFACES.md, then everything Python kept, under ``python``."""
+    """The fields of gw_types::Call, then everything Python kept, under ``python``."""
     record = {
         "op": OPERATIONS[call.path], "alias": call.model, "family": call.provider, "upstream_model": call.upstream_model,
     }
@@ -518,7 +518,7 @@ def _whole(value):
 
 
 def proof(call, outcome):
-    """What Python's flags prove, by the table in INTERFACES.md section 5."""
+    """What Python's flags prove, as a gw_types::Proof."""
     if outcome.unsent:
         return "unsent"
     if isinstance(outcome, unit_execution.UnitOutcome):

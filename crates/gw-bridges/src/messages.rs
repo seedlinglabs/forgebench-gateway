@@ -1,8 +1,9 @@
-//! An Anthropic Messages request as a Chat request. Python's `messages_bridge.py`.
+//! An Anthropic Messages request as a Chat request.
 //!
 //! Everything that Chat can't express is refused. Nothing is dropped silently.
 
 use crate::tree::{Mode, Node, Raw, Writer, escape, is_int, mode_of, number};
+use gw_types::text::is_blank;
 use gw_types::{ApiRequest, Body, GatewayError, JsonText, Operation};
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -572,11 +573,6 @@ fn tools(body: &Node<'_>, out: &mut String) -> Res<()> {
     Ok(())
 }
 
-/// Python's `str.strip()` leaves nothing.
-fn blank(text: &str) -> bool {
-    text.chars().all(|c| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c))
-}
-
 /// `size` is the length of the request, a good guess for the result.
 fn convert(body: &Node<'_>, size: usize) -> Res<(String, bool)> {
     let sampling = ["temperature", "top_p"];
@@ -586,7 +582,7 @@ fn convert(body: &Node<'_>, size: usize) -> Res<(String, bool)> {
         &["max_tokens", "messages", "model"],
         &["system", "stream", "temperature", "top_p", "tools", "tool_choice"],
     )?;
-    let Some(model) = body.at("model").raw().filter(|m| m.text().is_some_and(|m| !blank(&m)))
+    let Some(model) = body.at("model").raw().filter(|m| m.text().is_some_and(|m| !is_blank(&m)))
     else {
         return At::Name("model").refuse("expected a model");
     };

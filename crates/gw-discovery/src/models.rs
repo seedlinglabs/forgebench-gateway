@@ -5,10 +5,10 @@
 
 use crate::query::Query;
 use crate::reply::{Answer, PRIVATE, Refusal, json, object, strings};
-use crate::text::is_blank;
 use crate::{non_chat_mode, supported_params};
 use gw_policy_config::{AccessPolicy, Config};
 use gw_policy_rules::{QuoteRates, advertised_rates};
+use gw_types::text::is_blank;
 use gw_types::{Caller, Number, Rendered, Value};
 use std::collections::{BTreeSet, HashMap};
 

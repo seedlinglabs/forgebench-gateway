@@ -1,4 +1,4 @@
-//! The comparison rules of WAVES.md section 3.
+//! How an observation is compared with the recording. README.md has the rules.
 
 use crate::case::{Attempt, Case, Exchange, Headers, Outcome, Response, Sent, header};
 use crate::json::{self, Value, same_number};
@@ -18,7 +18,7 @@ pub struct Difference {
 /// Which part was missing on one side.
 const ABSENT: &str = "(absent)";
 
-/// Provider headers that belong to the HTTP client. The last two are the rule in WAVES.md,
+/// Provider headers that belong to the HTTP client. The last two are a rule of ours,
 /// the others are framing.
 const CLIENT_HEADERS: &[&str] =
     &["host", "content-length", "transfer-encoding", "connection", "user-agent", "accept-encoding"];

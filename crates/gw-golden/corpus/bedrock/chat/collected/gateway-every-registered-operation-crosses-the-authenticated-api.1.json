@@ -1,0 +1,83 @@
+{
+  "id": "bedrock/chat/collected/gateway-every-registered-operation-crosses-the-authenticated-api.1",
+  "python": "2a92e11563d11b9b06efae61feec25b6f2d7952135634e6a6e00c29a9b7154d8",
+  "now": 1797336000,
+  "env": {
+    "FORGEBENCH_GATEWAY_MODELS": "{\"public-alias\": \"bedrock/amazon.nova-lite-v1:0\"}",
+    "FORGEBENCH_GATEWAY_TOKEN": "golden-gateway-token",
+    "BEDROCK_API_KEY": "golden-key-bedrock",
+    "BEDROCK_REGION": "us-east-1"
+  },
+  "accounting": "policy",
+  "policy": {
+    "version": 1,
+    "key_db": "${STATE}/keys.db",
+    "budget_db": "${STATE}/spend.db",
+    "client_budgets": {"client-a": {"daily": 1000000000000000}},
+    "model_prices": {
+      "bedrock": {
+        "amazon.nova-lite-v1:0": {"text": {"input_per_token": 3, "output_per_token": 15}, "embeddings_input_per_token": 2}
+      }
+    }
+  },
+  "clients": [{"key": "golden-client-key", "client": "client-a", "models": ["public-alias"], "operations": null}],
+  "request": {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "headers": [["content-type", "application/json"], ["authorization", "Bearer golden-client-key"]],
+    "body": "{\"model\":\"public-alias\",\"messages\":[{\"role\":\"user\",\"content\":\"hello\"}]}"
+  },
+  "provider": [
+    {
+      "expect": {
+        "method": "POST",
+        "url": "https://bedrock-runtime.us-east-1.amazonaws.com/model/amazon.nova-lite-v1%3A0/converse",
+        "headers": [
+          ["accept-encoding", "gzip, deflate"],
+          ["user-agent", "python-httpx/0.28.1"],
+          ["authorization", "Bearer golden-key-bedrock"],
+          ["content-type", "application/json"],
+          ["accept", "application/json"]
+        ],
+        "body": "{\"messages\": [{\"role\": \"user\", \"content\": [{\"text\": \"hello\"}]}], \"inferenceConfig\": {}}"
+      },
+      "reply": {
+        "status": 200,
+        "headers": [["content-type", "application/json"]],
+        "chunks": [
+          "{\"output\":{\"message\":{\"role\":\"assistant\",\"content\":[{\"text\":\"ok\"}]}},\"stopReason\":\"end_turn\",\"usage\":{\"inputTokens\":3,\"outputTokens\":2,\"totalTokens\":5}}"
+        ],
+        "end": "clean"
+      }
+    }
+  ],
+  "response": {
+    "status": 200,
+    "headers": [["content-type", "application/json"], ["x-request-id", "<gen:0:hex32>"]],
+    "body": "{\"id\":\"chatcmpl-<gen:1:hex32>\",\"created\":1797336000,\"model\":\"public-alias\",\"object\":\"chat.completion\",\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":2,\"total_tokens\":5},\"choices\":[{\"index\":0,\"finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\",\"content\":\"ok\"}}]}"
+  },
+  "call": {
+    "op": "chat",
+    "alias": "public-alias",
+    "family": "bedrock",
+    "upstream_model": "amazon.nova-lite-v1:0",
+    "stream": false,
+    "prompt_tokens": 2,
+    "completion_tokens": 16,
+    "bound": {"text": 41, "unbounded": false, "cache_writes": false, "has_media": false},
+    "requested_output": null,
+    "python": {"max_output_tokens": null, "prompt_bound": {"text": 41}}
+  },
+  "held": 246,
+  "outcome": {
+    "state": "complete",
+    "status": 200,
+    "proof": {"final": {"prompt": 3, "completion": 2}},
+    "python": {
+      "state": "complete",
+      "usage": {"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5},
+      "status": 200
+    }
+  },
+  "charged": 39
+}

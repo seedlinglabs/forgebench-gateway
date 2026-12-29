@@ -1,5 +1,6 @@
 //! Which windows exist, and the text SQLite keeps to detect a changed policy.
 
+pub(crate) use gw_types::text::is_blank;
 use gw_types::{Bounds, ConfigError, PyStyle, Value, py_dumps};
 use std::collections::{BTreeMap, HashMap};
 
@@ -54,18 +55,6 @@ impl MinuteLimits {
             || self.client_models.values().chain(self.team_models.values()).any(zero)
         {
             return Err(error("rpm and tpm must be positive integers"));
-        }
-        Ok(())
-    }
-
-    /// Every per-model limit must name a configured public alias.
-    pub fn require_known_aliases(&self, known: impl Fn(&str) -> bool) -> Result<(), ConfigError> {
-        for (name, scopes) in
-            [("client_model_limits", &self.client_models), ("team_model_limits", &self.team_models)]
-        {
-            if scopes.keys().any(|(_, alias)| !known(alias)) {
-                return Err(error(&format!("Unknown model alias in {name}")));
-            }
         }
         Ok(())
     }
@@ -152,11 +141,6 @@ pub(crate) fn members<W: Clone>(
 
 pub(crate) fn error(text: &str) -> ConfigError {
     ConfigError(text.to_owned())
-}
-
-/// `not text.strip()`. Python also strips the four ASCII separators.
-pub(crate) fn is_blank(text: &str) -> bool {
-    text.chars().all(|c| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c))
 }
 
 fn list(items: impl IntoIterator<Item = Value>) -> Value {

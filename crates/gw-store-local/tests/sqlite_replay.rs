@@ -174,18 +174,22 @@ async fn differential(seed: u64, total: u64) {
 }
 
 #[tokio::test]
+#[ignore = "needs the Python gateway"]
 async fn same_as_python_1() {
     differential(21, steps(30_000)).await;
 }
 #[tokio::test]
+#[ignore = "needs the Python gateway"]
 async fn same_as_python_2() {
     differential(22, steps(30_000)).await;
 }
 #[tokio::test]
+#[ignore = "needs the Python gateway"]
 async fn same_as_python_3() {
     differential(23, steps(30_000)).await;
 }
 #[tokio::test]
+#[ignore = "needs the Python gateway"]
 async fn same_as_python_4() {
     differential(24, steps(30_000)).await;
 }
@@ -193,6 +197,7 @@ async fn same_as_python_4() {
 /// Three Python processes and 16 native tasks race for the same 300 keys. Each key is
 /// won once, and everyone else gets the winner's reply.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs the Python gateway"]
 async fn each_key_is_won_once_across_languages() {
     const KEYS: usize = 300;
     let directory = Directory::new("replay-race");
@@ -323,6 +328,7 @@ async fn fails_closed() {
 /// Rust prints 2**-25 as 0.000000029802322387695313 and Python as 2.9802322387695312e-08.
 /// The other language must still see the same request, or a retry would be billed twice.
 #[tokio::test]
+#[ignore = "needs the Python gateway"]
 async fn float_fingerprints_match_across_languages() {
     use gw_types::{Number, PyStyle, Value as Json, py_dumps};
     let directory = Directory::new("replay-floats");

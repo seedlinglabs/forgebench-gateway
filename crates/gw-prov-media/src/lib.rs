@@ -1,17 +1,18 @@
 //! Images, speech, transcription and audio translation.
 //!
-//! | Module | Replaces in Python |
+//! | Module | Holds |
 //! | --- | --- |
-//! | [`upload`] | `providers/uploads.py`, `audio_upload.py`, `image_upload.py` |
-//! | `images` | `providers/images.py`, `image_edits.py` |
-//! | `speech` | `providers/speech.py` (OpenAI and ElevenLabs) |
-//! | `audio` | `providers/transcription.py`, `mistral_transcription.py`, `deepgram.py`, `audio_translation.py` |
-//! | `quantity` | the media part of `providers/unit_execution.py` |
+//! | [`upload`] | Reads multipart uploads of audio and images |
+//! | `images` | Image generation and edits |
+//! | `speech` | Text to speech, for OpenAI and ElevenLabs |
+//! | `audio` | Transcription and translation, for OpenAI, Mistral and Deepgram |
+//! | `quantity` | The amount that each call is priced by |
 //!
 //! The pipeline reads an upload with [`upload::audio`] or [`upload::images`], looks up the alias
 //! with [`upload::alias`], and then calls the [`Translator`] that [`register`] put in the table.
 //! No request leaves this crate before its size is known and allowed, and no uploaded file is
 //! copied except when several images share one request.
+#![forbid(unsafe_code)]
 
 mod audio;
 mod form;
@@ -20,7 +21,6 @@ mod quantity;
 mod reply;
 mod speech;
 mod text;
-mod unicode;
 pub mod upload;
 
 pub use quantity::{Quantity, quantity};
@@ -88,7 +88,7 @@ struct Request {
 impl Translator for Media {
     /// Which Groq models exist is checked with the catalog, when the configuration is loaded.
     fn supports(&self, model: &str) -> bool {
-        !model.is_empty() && text::strip(model) == model
+        !model.is_empty() && gw_types::text::strip(model) == model
     }
 
     fn prepare(&self, req: &ApiRequest, target: &Target) -> Result<Prepared, GatewayError> {

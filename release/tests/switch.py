@@ -16,8 +16,8 @@ env_before, policy_before = json.dumps(site.env, sort_keys=True), site.policy.re
 chat = lambda text="hi", **k: {"model": "chat", "messages": [{"role": "user", "content": text}], "max_tokens": 64, **k}
 claude = lambda text="hi", **k: {"model": "claude", "messages": [{"role": "user", "content": text}], "max_tokens": 64, **k}
 
-# Different by the rulings in PORT_MAP.md, section 5. Everything else must be the same.
-RULED = {"repeated JSON key": "duplicate JSON keys are refused", "one model": "native adds cache-control, as on the other answers"}
+# Different on purpose, see docs/differences.md. Everything else must be the same.
+INTENDED = {"repeated JSON key": "duplicate JSON keys are refused", "one model": "native adds cache-control, as on the other answers"}
 REQUESTS = [
     ("ready", "GET", "/health/readiness", None, None, {}), ("alive", "GET", "/health/liveliness", None, None, {}), ("healthz", "GET", "/healthz", None, None, {}),
     ("models", "GET", "/v1/models", key, None, {}), ("models, small client", "GET", "/v1/models", small, None, {}), ("one model", "GET", "/v1/models/chat", key, None, {}), ("models for Anthropic", "GET", "/v1/models", key, None, {"anthropic-version": "2023-06-01"}),
@@ -76,7 +76,7 @@ for language in ("python", "native"):
     sent[language] = [(m, p, json.loads(b)) for m, p, b in provider.calls]; code = g.stop(); check(f"{language} serves the installation and stops", code[0] == 0, code)
     if language == "native": log = g.text()
 for (name, *_), a, b in zip(REQUESTS, answers["python"], answers["native"]):
-    if a != b and RULED.get(name): check(f"differs by ruling: {name}", True, f"({RULED[name]}: {a['status']} and {b['status']})")
+    if a != b and INTENDED.get(name): check(f"differs on purpose: {name}", True, f"({INTENDED[name]}: {a['status']} and {b['status']})")
     else: check(f"same answer: {name}", a == b, a["status"], "" if a == b else f"\n    python {a}\n    native {b}")
 extra = len(sent["python"]) - len(sent["native"]); check("the provider got the same requests, but for the ruled one", extra == 1 and all(x in sent["python"] for x in sent["native"]), len(sent["python"]), len(sent["native"]))
 print("native log:", *log.splitlines()[:12], sep="\n    ")

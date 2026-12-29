@@ -1,5 +1,4 @@
-//! Idempotent replay in one SQLite file. Port of `sqlite_idempotency.py`. Python and
-//! native may use the file at the same time.
+//! Idempotent replay in one SQLite file. The Python gateway may use the file at the same time.
 //!
 //! Replies are stored as plain text. A crash can leave an active claim for good, and an
 //! operator then has to compare it with the provider's records.

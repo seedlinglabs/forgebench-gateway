@@ -1,34 +1,12 @@
 //! Python's rules for text: character classes, base64 and URLs.
 
-use crate::tables::{HIDES_DELIMITER, UNPRINTABLE, WORD};
+use gw_types::text::printable;
 use std::net::Ipv6Addr;
 
 fn within(table: &[(u32, u32)], c: char) -> bool {
     let c = u32::from(c);
     let at = table.partition_point(|(_, last)| *last < c);
     table.get(at).is_some_and(|(first, _)| *first <= c)
-}
-
-/// `c.isprintable()`
-pub(crate) fn printable(c: char) -> bool {
-    if c.is_ascii() { (' '..='~').contains(&c) } else { !within(UNPRINTABLE, c) }
-}
-
-/// What `\w` matches.
-fn is_word(c: char) -> bool {
-    if c.is_ascii() { c.is_ascii_alphanumeric() || c == '_' } else { within(WORD, c) }
-}
-
-/// `name.isidentifier()`, except that a few joined marks are left out.
-pub(crate) fn is_identifier(name: &str) -> bool {
-    !name.starts_with(|c: char| c.is_ascii_digit() || !c.is_ascii() && c.is_numeric())
-        && !name.is_empty()
-        && name.chars().all(is_word)
-}
-
-/// What `strip()` removes. Rust doesn't call the four separators whitespace.
-pub(crate) fn is_space(c: char) -> bool {
-    c.is_whitespace() || ('\x1c'..='\x1f').contains(&c)
 }
 
 /// `[a-zA-Z0-9_-]{1,64}`
@@ -74,6 +52,23 @@ pub(crate) fn base64_start(data: &str) -> Option<Vec<u8>> {
     }
     Some(start)
 }
+
+/// Characters whose NFKC form holds one of `/?#@:`.
+static HIDES_DELIMITER: &[(u32, u32)] = &[
+    (0x2047, 0x2049),
+    (0x2100, 0x2101),
+    (0x2105, 0x2106),
+    (0x2a74, 0x2a74),
+    (0xfe13, 0xfe13),
+    (0xfe16, 0xfe16),
+    (0xfe55, 0xfe56),
+    (0xfe5f, 0xfe5f),
+    (0xfe6b, 0xfe6b),
+    (0xff03, 0xff03),
+    (0xff0f, 0xff0f),
+    (0xff1a, 0xff1a),
+    (0xff1f, 0xff20),
+];
 
 /// An HTTPS URL that a provider may fetch: a host, no user, a usable port, nothing hidden.
 /// Follows `urllib.parse.urlsplit`.

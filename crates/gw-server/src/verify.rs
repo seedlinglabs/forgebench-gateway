@@ -13,7 +13,9 @@ use std::sync::Arc;
 pub fn verify(config: &Config, note: &mut dyn FnMut(&str)) -> Vec<String> {
     let mut problems = Vec::new();
     let mut add = |result: Result<(), String>| problems.extend(result.err());
-    add(open_client(config, 1).map(drop).map_err(|error| error.0));
+    add(open_client(config, 1, gw_http_client::LostEvents::default())
+        .map(drop)
+        .map_err(|error| error.0));
     if let Some(FeedListen::Tcp(_, Some((cert, key)))) =
         config.auth.feed.as_ref().map(|feed| &feed.listen)
     {

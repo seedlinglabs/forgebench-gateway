@@ -1,4 +1,4 @@
-//! Exact reuse of OpenAI embeddings (`embedding_cache.py`).
+//! Exact reuse of OpenAI embeddings.
 
 use super::headers::{Mode, Sent, reusable, reusable_embedding};
 use super::store::{Key, Store, Turn};

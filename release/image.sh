@@ -1,7 +1,7 @@
 #!/bin/bash
 # Put the binaries of out/ into container images: out/image-arm64.oci.tar and out/image-amd64.oci.tar. Nothing is pushed.
 # LOAD=1 also loads the image of this machine into Docker, as forgebench-gateway:candidate.
-set -euo pipefail; cd "$(dirname "$0")"; OUT=${OUT:-$PWD/out}; D="docker --context ${DOCKER_CONTEXT_NAME:-colima-fb-pyfloor}"
+set -euo pipefail; cd "$(dirname "$0")"; OUT=${OUT:-$PWD/out}; D=${DOCKER:-docker}
 export SOURCE_DATE_EPOCH=$(git -C .. show -s --format=%ct "$(sed -n 's/^commit //p' "$OUT/BUILD.txt")")
 c=$(mktemp -d); trap 'rm -rf "$c"' EXIT; cp Dockerfile "$c/"; mkdir -p "$c/stage/arm64" "$c/stage/amd64"
 cp "$OUT/forgebench-gateway-linux-arm64" "$c/stage/arm64/forgebench-gateway"; cp "$OUT/forgebench-gateway-linux-x86_64" "$c/stage/amd64/forgebench-gateway"; cp "$OUT/THIRD_PARTY_NOTICES.txt" "$c/stage/"

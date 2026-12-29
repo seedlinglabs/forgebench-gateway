@@ -1,5 +1,5 @@
-//! Compares random requests and replies with the Python gateway. Needs PYTHONPATH; without it the
-//! test does nothing. RESPONSES_SEED and RESPONSES_CASES choose the cases.
+//! Compares random requests and replies with the Python gateway. It has to be on PYTHONPATH.
+//! RESPONSES_SEED and RESPONSES_CASES choose the cases.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 mod common;
@@ -288,11 +288,8 @@ fn python_leaks(case: &Value) -> bool {
 }
 
 #[test]
+#[ignore = "needs the Python gateway"]
 fn python_agrees() {
-    if std::env::var_os("PYTHONPATH").is_none() {
-        println!("PYTHONPATH is not set: nothing compared");
-        return;
-    }
     let out = std::env::temp_dir().join(format!("responses-{}.jsonl", std::process::id()));
     let status = Command::new("python3")
         .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/oracle.py"))

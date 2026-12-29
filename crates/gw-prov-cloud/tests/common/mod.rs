@@ -80,7 +80,6 @@ pub fn provider_headers(out: &Outbound, target: &Target) -> Headers {
         out.headers.iter().map(|(n, v)| ((*n).to_owned(), v.clone())).collect();
     let key = target.key.expose();
     headers.push(match out.auth {
-        // Until gw-types has a style for it. See INTERFACE_NOTES.md.
         AuthStyle::ApiKey => ("api-key".into(), key.into()),
         AuthStyle::Bearer => ("authorization".into(), format!("Bearer {key}")),
         other => panic!("unexpected credential style {other:?}"),
@@ -402,7 +401,7 @@ pub fn run(case: &Case, replies: &[Reply]) -> Result<Observed, String> {
                 provider: Some(Vec::new()),
                 response: Some(response(&refusal(&error))),
                 // Python admits these first. Its hook-only recordings show no proof, so no
-                // ruling covers them.
+                // exception covers them.
                 attempts: (case.accounting != Accounting::Hooks).then(Vec::new),
             });
         }
