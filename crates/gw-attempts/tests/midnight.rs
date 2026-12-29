@@ -645,6 +645,9 @@ fn sqlite_never_asks_for_the_day() {
 #[test]
 #[ignore = "started by another test"]
 fn sqlite_child() {
+    if std::env::var_os("MIDNIGHT_DB").is_none() {
+        return; // `--include-ignored` starts it too.
+    }
     let variable = |name| std::env::var(name).unwrap();
     let store = SqliteBudget::new(Path::new(&variable("MIDNIGHT_DB")), &variable("MIDNIGHT_ID"));
     let gateway = Gateway::with(Arc::new(store.unwrap()), None, None, Arc::default(), ROOM);
