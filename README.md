@@ -44,5 +44,7 @@ With one shared token there are no limits per client. For client keys, teams and
 ## Read more
 
 - [Configuration](docs/configuration.md): every variable and policy field
+- [Install](docs/install.md), [operate](docs/operations.md), [limits](docs/limits.md) and [what is in the binary](docs/supply-chain.md)
+- [Coming from the Python gateway](docs/switch.md)
 - [Architecture](docs/architecture.md): the way of a request, the crates and the rules for money
 - [Contributing](CONTRIBUTING.md) and [reporting a vulnerability](SECURITY.md)

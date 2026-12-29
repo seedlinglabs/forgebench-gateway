@@ -1,14 +1,13 @@
 # What is in the binary
 
-State of 28 December 2026, with the patches in `native-review/release` applied. `release/supply.py` makes the lists again from `Cargo.lock`.
+`release/supply.py` makes the lists again from `Cargo.lock`.
 
 | Question | Answer |
 | --- | --- |
 | Crates | See `licences.txt` beside the binary. `sbom.cdx.json` has all of them in CycloneDX 1.5, with hashes, licences and the C code that crates bring along |
 | Licences | All permissive: MIT, Apache-2.0, BSD, ISC, Zlib, Unicode-3.0, 0BSD, Unlicense, OpenSSL. The texts to ship are in `THIRD_PARTY_NOTICES.txt`, which is also in the image. Our own crates say `LicenseRef-Proprietary` |
-| Known advisories | One, fixed by patch 04: RUSTSEC-2026-0459 (CVE-2026-119375, medium) in the bundled SQLite 3.50.2. A prepared `-wal` file could make SQLite return stale memory. Only someone who can already write the private state files could use it. With SQLite 3.54.1, `cargo audit` finds nothing in 1,695 advisories (database `a2b2d223`) |
+| Known advisories | None in 1,695 advisories on 28 December 2026 (`cargo audit`, database `a2b2d223`) |
 | Two versions of one crate | None in the binary |
-| Unused dependencies | `simdutf8` in gw-types and three in the benchmark of gw-prov-openai (`cargo machete`). Harmless: `simdutf8` is in the binary anyway through gw-json |
 
 **C code in the binary:** SQLite, AWS-LC (TLS) and mimalloc. Advisories for them reach `cargo audit` only if somebody files them for the crate, so watch their own announcements too.
 
