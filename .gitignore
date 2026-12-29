@@ -1,4 +1,6 @@
 .venv/
+client-e2e-out/
+tests/clients/node_modules/
 .env
 .env.*
 __pycache__/
