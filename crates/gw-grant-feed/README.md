@@ -85,10 +85,7 @@ This needs **one counter in the database** for changes and renewals, with `base`
 - Snapshots are parsed while they arrive, on a thread with the lowest priority. The text is never in memory as a whole.
 - Connections that have shown no token are limited to 64. One more closes the oldest, so a crowd can't keep the control plane out.
 
-## Dependencies
-
-`serde` and `serde_json` are used for typed messages only: they keep no unknown member and reject a repeated field. `httparse`, `tokio`, `tokio-rustls`, `rustls`, `sha2`, `rand`, `rustix` and `bytes` are in use elsewhere in the gateway.
-
 ## Tests
 
-`./run.sh cargo test`, without a network. `client/`: `python3 -m unittest test_grant_feed`. With a lab build of gw-server: `tests/py/end_to_end.py BINARY SECONDS`. Sizes and times: `cargo run --release --example measure -- 1000 100000 1000000`.
+`cargo test -p gw-grant-feed`, and `python3 -m unittest test_grant_feed` in `client/`. With a lab build of the
+server, `tests/py/end_to_end.py BINARY SECONDS` changes grants under load.

@@ -17,7 +17,7 @@ Start with `*/buffered/minimal` and `*/stream/clean`. Routes that can't stream h
 | `request` | What the client sent. The model alias is `public-alias` |
 | `provider` | One entry per send, in order. `expect` is what the provider received. `reply` is what it answered. Empty means the request was refused before any send |
 | `response` | What the client received |
-| `call` | What admission saw, with the names from INTERFACES.md section 5. `null` if admission was never reached |
+| `call` | What admission saw. `null` if admission was never reached |
 | `held` | Money reserved |
 | `outcome` | What settlement saw: `state`, `status` and `proof` |
 | `charged` | Money settled. `null` means the hold stays pending |
@@ -60,8 +60,8 @@ Buffered responses have `body`. Event streams have `writes`, one string per writ
 | `created` or `created_at` equal to `now` | The gateway's clock |
 | `golden-boundary` | Any multipart boundary |
 
-Everything else must match by the rules in WAVES.md section 3.
+Everything else must match by the rules in the README.
 
 - `expect.headers` leaves out `host`, `content-length`, `transfer-encoding` and `connection`. `user-agent` and `accept-encoding` are present but not compared.
-- `proof` is one of `"unsent"`, `"unknown"`, `{"final": {"prompt", "completion"}}`, `{"final_units": "11"}` or `{"local_replay": {"delivered"}}`. It follows the table in INTERFACES.md section 5.
+- `proof` is one of `"unsent"`, `"unknown"`, `{"final": {"prompt", "completion"}}`, `{"final_units": "11"}` or `{"local_replay": {"delivered"}}`.
 - `call.units` is `[unit, quantity]`. The quantity is decimal text, because audio seconds have fractions.
