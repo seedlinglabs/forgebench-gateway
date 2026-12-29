@@ -11,7 +11,7 @@
 
 **C code in the binary:** SQLite, AWS-LC (TLS) and mimalloc. Advisories for them reach `cargo audit` only if somebody files them for the crate, so watch their own announcements too.
 
-**`unsafe` in our crates:** 26 of 28 forbid it. The other two deny it outside one file each. Both files look for quotes and backslashes with vector instructions, which halves the time for long prompts.
+**`unsafe` in our crates:** 28 of 30 forbid it. The other two deny it outside one file each. Both files look for quotes and backslashes with vector instructions, which halves the time for long prompts.
 
 | File | What | Why it is sound |
 | --- | --- | --- |

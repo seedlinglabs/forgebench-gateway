@@ -136,6 +136,7 @@ millionth of a dollar.
 | `team_models`, `team_operations` | Team to a list of aliases or routes. Every team needs an entry |
 | `team_deployment_tags` | Team to alias to `routing_tag` |
 | `tool_allowlists` | Alias to the function names that it may call |
+| `web_search_forbidden` | `clients` and `aliases` whose requests lose web search before they are sent. See [budgets.md](budgets.md) |
 | `checked_chat_streams`, `checked_messages` | Aliases whose streams or Messages are checked against that list |
 | `messages_via_chat` | Aliases that serve Messages through a Chat model |
 | `self_key_info` | `true` lets a client read its own grants |
@@ -158,7 +159,7 @@ millionth of a dollar.
 | `client_budgets`, `team_budgets` | Name to `{"daily": N, "monthly": N}`, in UTC days and months |
 | `budget_db` | SQLite ledger |
 | `budget_ledger_id` | The ledger's ID, so that a wrong or new file is refused |
-| `model_prices` | Provider to model to prices: `text` with `input_per_token` and `output_per_token`, `embeddings_input_per_token`, `speech_per_character` |
+| `model_prices` | Provider to model to prices: `text` with `input_per_token` and `output_per_token`, `embeddings_input_per_token`, `speech_per_character`. [budgets.md](budgets.md) has the other fields of `text` |
 | `self_usage_clients` | Clients that may read their own spend |
 | `cost_estimate_units_per_usd` | A power of ten. Turns on cost estimates |
 | `response_cost_header` | `true` adds the cost to replies |
