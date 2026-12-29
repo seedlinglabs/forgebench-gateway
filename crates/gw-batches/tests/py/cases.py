@@ -216,7 +216,9 @@ def the_budget_is_not_passed():
             one, two = s.upload(), s.upload()
             assert s.create(one)[0] == 200
             status, body = s.create(two)
-            assert (status, body["error"]["code"]) == (429, "rate_limit_exceeded")
+            # Ours says that a running job has the money, see docs/differences.md.
+            code = "budget_busy" if side is Native else "rate_limit_exceeded"
+            assert (status, body["error"]["code"]) == (429, code), body
             assert s.spent() == [(HELD, None)] and len(s.provider.jobs) == 1
             assert s.create(two)[0] == 429, "the file is not used up"
 

@@ -587,7 +587,8 @@ fn valkey(root: &Path) -> (Server, String) {
         .stdout(Stdio::null())
         .spawn()
         .unwrap();
-    while !socket.exists() {
+    // The file is there a moment before the server listens.
+    while std::os::unix::net::UnixStream::connect(&socket).is_err() {
         std::thread::sleep(Duration::from_millis(20));
     }
     (Server(child), format!("unix://{}", socket.display()))

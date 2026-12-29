@@ -110,7 +110,8 @@ impl Ledger {
         server.arg(&socket).current_dir(&folder.0).stdout(Stdio::null());
         wall.wear(&mut server);
         let child = Mutex::new(server.spawn().unwrap());
-        while !socket.exists() {
+        // The file is there a moment before the server listens.
+        while std::os::unix::net::UnixStream::connect(&socket).is_err() {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         let ledger = Self { child, wall, url: format!("unix://{}", socket.display()), folder };

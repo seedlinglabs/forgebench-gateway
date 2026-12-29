@@ -108,8 +108,16 @@ async fn a_cancelled_operation_is_aborted() {
             Ok(true)
         })
     };
-    let mut call = Box::pin(store.reserve_operation(&hold, step(1), step(100)));
+    // The store's thread waits until the caller has begun to wait.
+    let (go, asked) = std::sync::mpsc::channel();
+    let create = step(1);
+    let create = Box::new(move |db: &rusqlite::Connection| {
+        asked.recv().unwrap();
+        create(db)
+    });
+    let mut call = Box::pin(store.reserve_operation(&hold, create, step(100)));
     assert!(tokio::time::timeout(Duration::ZERO, &mut call).await.is_err());
+    go.send(()).unwrap();
     while steps.load(Ordering::SeqCst) == 0 {
         std::thread::sleep(Duration::from_millis(1));
     }

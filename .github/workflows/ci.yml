@@ -8,8 +8,6 @@ permissions:
 env:
   CARGO_INCREMENTAL: 0
   CARGO_PROFILE_DEV_DEBUG: 0
-  # The repository of the Python gateway. The comparison is left out while this is empty.
-  PYTHON_GATEWAY: ${{ vars.PYTHON_GATEWAY }}
 
 jobs:
   check:
@@ -35,9 +33,12 @@ jobs:
         with:
           python-version: "3.12"
       - run: rustup toolchain install 1.93 --profile minimal && rustup default 1.93
+      # The tests of gw-server open more connections than there are ports, unless the kernel lets go of closed ones.
+      - run: sudo sysctl -w net.ipv4.tcp_max_tw_buckets=2048
       - run: cargo test --workspace --locked
       - run: cargo run --locked -- demo
 
+  # The comparison with the Python gateway. The variable names its repository, and without it this is left out.
   python:
     if: vars.PYTHON_GATEWAY != ''
     runs-on: ubuntu-24.04
@@ -53,6 +54,8 @@ jobs:
       - run: pip install './python-gateway[bedrock,metrics,stored,tokenizer,transport,valkey]'
       - run: sudo apt-get update && sudo apt-get install -y valkey-server
       - run: rustup toolchain install 1.93 --profile minimal && rustup default 1.93
+      # The tests of gw-server open more connections than there are ports, unless the kernel lets go of closed ones.
+      - run: sudo sysctl -w net.ipv4.tcp_max_tw_buckets=2048
       # Those left out need the machine for themselves, few open files, a silent resolver, or root.
       - run: cargo test --workspace --locked --features gw-batches/oracle -- --include-ignored --exact --skip refusals --skip no_files_left --skip one_dead_name_leaves_threads_for_others --skip a_dead_path_ends_the_wait_for_the_head --skip a_dead_path_ends_an_open_stream --skip a_dead_resting_connection_is_never_used --skip a_client_that_is_gone_without_a_word_is_noticed --skip the_money_stays_held_when_the_path_dies
         env:

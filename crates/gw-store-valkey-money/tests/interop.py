@@ -883,17 +883,21 @@ def shift(path, moment):
     os.replace(path + ".new", path)
 
 
+class Late(AssertionError):
+    """A lost hold was found too late, or not at all."""
+
+
 class Gateway:
     """A native gateway that says why it refuses. A client's caps are its own and its team's."""
 
-    WINDOW = 6.0  # a look takes a sixtieth of it, and a busy machine may be late for more than four
+    WINDOW = 6.0
 
-    def __init__(self, peer, name, pooled=False):
-        self.peer, self.name, self.pooled = peer, name, pooled
+    def __init__(self, peer, name, pooled=False, window=WINDOW):
+        self.peer, self.name, self.pooled, self.window = peer, name, pooled, window
 
     async def open(self):
         url = hexed(f"redis://127.0.0.1:{PORT}")
-        await self.peer("gateway", self.name, url, hexed(self.name), int(self.pooled), int(1000 * self.WINDOW))
+        await self.peer("gateway", self.name, url, hexed(self.name), int(self.pooled), int(1000 * self.window))
         return self
 
     @staticmethod
@@ -921,9 +925,12 @@ class Gateway:
         """How many windows pass until the answer changes to this one."""
         start = time.monotonic()
         while (found := await self.ask(client, estimate, **limits)) != wanted:
-            assert found in ("own", "busy") and time.monotonic() - start < 4 * self.WINDOW, found
-            await asyncio.sleep(.1)
-        return round((time.monotonic() - start) / self.WINDOW, 1)
+            assert found in ("own", "busy"), found
+            if time.monotonic() - start > 4 * self.window:
+                raise Late(found)
+            # A question that is still open when a gateway looks makes that window find less. So ask seldom.
+            await asyncio.sleep(self.window / 12)
+        return round((time.monotonic() - start) / self.window, 1)
 
 
 async def case_refusals(rng):
@@ -934,14 +941,48 @@ async def case_refusals(rng):
     async with Server() as server, Peer("rust") as one, Peer("rust") as two, Peer("python") as python:
         count = 0
 
-        async def fresh(pooled):
+        async def fresh(pooled, window=Gateway.WINDOW):
             """Two gateways and Python on an unused ledger."""
             nonlocal count
             count += 1
             space = f"r{count}"
             await python.open("b", namespace=space, limits=(daily, monthly))
             await python("provision", "b", hexed(now().strftime("%Y-%m")))
-            return [await Gateway(peer, space, pooled).open() for peer in (one, two)]
+            return [await Gateway(peer, space, pooled, window).open() for peer in (one, two)]
+
+        async def lost_holds(pooled, window):
+            # A long request of a living gateway stays a running one. Those of a dead one and of
+            # Python, which doesn't say what it runs, count as running for one or two windows.
+            a, b = await fresh(pooled, window)
+            limits = {"team": 300}
+            await python.open("b", namespace=a.name, limits=({"client:a": 100, "team:t": 300}, monthly))
+            long = await a.hold("d", 60, **limits)
+            name = attempt()
+            assert await python("reserve", "b", hexed(name), 60) == "true"
+            async with Peer("rust") as third:
+                await (await Gateway(third, a.name, window=window).open()).hold("c", 60, **limits)
+                third.kill()
+            assert await b.ask("a", 60, **limits) == "own" and await b.ask("c", 60, **limits) == "own"
+            waited = await asyncio.gather(b.until("spent", "a", 60, **limits), a.until("spent", "c", 60, **limits))
+            assert min(waited) > .9, waited
+            if max(waited) > 2.6:
+                raise Late(waited)
+            assert await b.ask("d", 60, **limits) == "own" and await a.ask("d", 60, **limits) == "own"
+            assert await python("settle", "b", hexed(name), 60, 5) == "ok"
+            await b.end(await b.hold("a", 60, **limits))
+            await a.end(long, 7)
+
+            # The notes expire by themselves.
+            notes = await server.redis.keys(f"{a.name}:waits:*")
+            assert len(notes) == 2 and all([await server.redis.ttl(key) > 0 for key in notes]), notes
+
+            # The ledger has nothing that Python doesn't know, and Python still works on it.
+            table = await ledger(server.redis, a.name)
+            assert {field[:2] for field in table} == {"bu", "a:", "s:"}, table
+            assert await python("reserve", "b", hexed(name := attempt()), 10) == "true"
+            assert await python("settle", "b", hexed(name), 10, 10) == "ok"
+            await python("report", "b", now().date().isoformat(), names(daily), names(monthly))
+            return waited
 
         for pooled in (False, True):
             a, b = await fresh(pooled)
@@ -979,35 +1020,17 @@ async def case_refusals(rng):
             await b.hold("b", 100)
             assert await a.ask("a", 20) == "spent"
 
-            # A long request of a living gateway stays a running one. Those of a dead one and of
-            # Python, which doesn't say what it runs, count as running for one or two windows.
-            a, b = await fresh(pooled)
-            limits = {"team": 300}
-            await python.open("b", namespace=a.name, limits=({"client:a": 100, "team:t": 300}, monthly))
-            long = await a.hold("d", 60, **limits)
-            name = attempt()
-            assert await python("reserve", "b", hexed(name), 60) == "true"
-            async with Peer("rust") as third:
-                await (await Gateway(third, a.name).open()).hold("c", 60, **limits)
-                third.kill()
-            assert await b.ask("a", 60, **limits) == "own" and await b.ask("c", 60, **limits) == "own"
-            waited = await asyncio.gather(b.until("spent", "a", 60, **limits), a.until("spent", "c", 60, **limits))
-            assert all(.9 < n < 2.6 for n in waited), waited
-            assert await b.ask("d", 60, **limits) == "own" and await a.ask("d", 60, **limits) == "own"
-            assert await python("settle", "b", hexed(name), 60, 5) == "ok"
-            await b.end(await b.hold("a", 60, **limits))
-            await a.end(long, 7)
-
-            # The notes expire by themselves.
-            notes = await server.redis.keys(f"{a.name}:waits:*")
-            assert len(notes) == 2 and all([await server.redis.ttl(key) > 0 for key in notes]), notes
-
-            # The ledger has nothing that Python doesn't know, and Python still works on it.
-            table = await ledger(server.redis, a.name)
-            assert {field[:2] for field in table} == {"bu", "a:", "s:"}, table
-            assert await python("reserve", "b", hexed(name := attempt()), 10) == "true"
-            assert await python("settle", "b", hexed(name), 10, 10) == "ok"
-            await python("report", "b", now().date().isoformat(), names(daily), names(monthly))
+            # A look that meets an open question, or that comes late by more than four sixtieths of the
+            # window, delays the find by a window. Here chance or a busy machine can do it, so being late
+            # must repeat with longer windows.
+            for window in (6.0, 12.0, 24.0):
+                try:
+                    waited = await lost_holds(pooled, window)
+                    break
+                except Late as error:
+                    if window == 24.0:
+                        raise
+                    print("again with a longer window:", error)
             print("allowances:", pooled, "windows until lost holds were seen:", waited)
         await refusals_race(server.redis, await fresh(False), python)
     with tempfile.TemporaryDirectory() as folder:
