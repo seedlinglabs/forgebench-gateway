@@ -9,7 +9,7 @@ set -euo pipefail; cd "$(dirname "$0")"; HERE=$PWD; N=$(cd .. && pwd)
 D=${DOCKER:-docker}; IMAGE=forgebench-gateway-build
 OUT=${OUT:-$HERE/out}; ARCHS=${ARCHS:-arm64 x86_64}; TARGET=${TARGET:-forgebench-gateway-release}; CARGO=${CARGO_VOLUME:-forgebench-gateway-cargo}; SRC=/build
 commit=$(git -C "$N" rev-parse "${1:-HEAD}^{commit}"); mkdir -p "$OUT"; tmp=$(mktemp -d "$OUT/src.XXXX"); trap 'rm -rf "$tmp"' EXIT
-git -C "$N" archive "$commit" crates ':(exclude)crates/gw-golden/corpus' | tar -xf - -C "$tmp"
+git -C "$N" archive "$commit" Cargo.toml Cargo.lock crates ':(exclude)crates/gw-golden/corpus' | tar -xf - -C "$tmp"
 stamp=${commit:0:12}
 $D build -q -t $IMAGE - < Dockerfile.build >/dev/null
 run() { net=$1; shift; $D run --rm --init --name "gateway-build-$$" --network "$net" --cpus "${CPUS:-2}" --memory 6g -v "$tmp:/in:ro" -v "$OUT:/out" -v "$TARGET:/target" -v "$CARGO":/usr/local/cargo/registry \
@@ -18,7 +18,7 @@ run() { net=$1; shift; $D run --rm --init --name "gateway-build-$$" --network "$
 # The only step with a network: crates at the versions and hashes of Cargo.lock. OFFLINE=1 leaves it out.
 [ -n "${OFFLINE:-}" ] || run bridge 'cargo fetch -q --locked --manifest-path /in/crates/gw-server/Cargo.toml'
 run none '
-  mkdir -p "$SRC"; cp -r /in/crates "$SRC/"; find "$SRC" -name "*.rs" -exec touch {} +; cd "$SRC/crates/gw-server"
+  mkdir -p "$SRC"; cp -r /in/. "$SRC/"; find "$SRC" -name "*.rs" -exec touch {} +; cd "$SRC/crates/gw-server"
   map="$SRC=/forgebench /usr/local/cargo/registry/src=/crates /target=/target"; flags=; c=
   for m in $map; do flags="$flags --remap-path-prefix=$m"; c="$c -ffile-prefix-map=$m"; done
   export CFLAGS="$c"

@@ -4,6 +4,7 @@
 //! [`register`] adds one [`OpenAiChat`] for each provider. A request goes to the provider as the
 //! client wrote it wherever that is possible: the messages are a slice of the client's body.
 //! Streams are relayed event by event with the client's model name.
+#![forbid(unsafe_code)]
 
 mod catalog;
 mod history;

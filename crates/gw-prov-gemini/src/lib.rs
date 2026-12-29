@@ -2,6 +2,7 @@
 //!
 //! [`Chat`] and [`Embeddings`] are the translators. [`portable_history`] makes signed Gemini turns
 //! fit for another provider. Nothing here does I/O, and no error holds a prompt or a credential.
+#![forbid(unsafe_code)]
 
 mod chat;
 mod embeddings;

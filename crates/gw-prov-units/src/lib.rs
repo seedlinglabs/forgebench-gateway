@@ -4,6 +4,8 @@
 //! and either passed on whole or rebuilt from spans, so no number of a vector is ever rewritten.
 //!
 //! [`register`] fills the shared table. A reply's counters are read with [`measure`].
+#![deny(clippy::indexing_slicing)]
+#![forbid(unsafe_code)]
 
 mod cache_key;
 mod embed;

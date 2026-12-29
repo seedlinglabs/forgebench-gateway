@@ -5,6 +5,7 @@
 //! it and settling its cost are one transaction. Python and this crate can share the file.
 //!
 //! [`StoredResponses`] is the whole interface.
+#![forbid(unsafe_code)]
 
 mod contract;
 mod headers;

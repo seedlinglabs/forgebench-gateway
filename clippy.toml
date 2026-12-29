@@ -1,0 +1,2 @@
+# GatewayError is a plain struct that every crate builds with a literal, so it is large.
+large-error-threshold = 320

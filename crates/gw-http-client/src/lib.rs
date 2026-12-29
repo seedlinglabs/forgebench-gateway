@@ -21,6 +21,7 @@
 //!
 //! [`AttemptCx::sent`]: gw_types::AttemptCx::sent
 //! [`Sent::Maybe`]: gw_types::Sent::Maybe
+#![forbid(unsafe_code)]
 
 mod body;
 mod client;

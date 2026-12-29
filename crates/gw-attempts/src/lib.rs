@@ -10,6 +10,7 @@
 //!   it settles it in the background, so it can't be forgotten.
 //! - `proof.rs` is the only place that turns an event into a charge.
 //! - A stream's settlement comes before the bytes that end it.
+#![forbid(unsafe_code)]
 
 mod admission;
 mod cuts;

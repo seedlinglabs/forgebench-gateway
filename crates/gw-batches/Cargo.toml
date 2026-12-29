@@ -1,46 +1,36 @@
 [package]
 name = "gw-batches"
-version = "0.1.0"
-edition = "2024"
-rust-version = "1.93"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
 license = "LicenseRef-Proprietary"
 description = "Files and batches that belong to one client key, on the Python gateway's database"
-publish = false
+publish.workspace = true
 
 [dependencies]
-base64 = "0.22"
-bytes = "1"
-gw-prov-openai = { path = "../gw-prov-openai" }
-gw-size = { path = "../gw-size" }
-gw-store-local = { path = "../gw-store-local" }
-gw-store-sqlite = { path = "../gw-store-sqlite" }
-gw-types = { path = "../gw-types" }
-gw-wire = { path = "../gw-wire" }
-rand = "0.9"
-rusqlite = { version = "0.41", features = ["bundled", "fallible_uint"] }
-sha2 = "0.10"
-tokio = { version = "1", features = ["rt", "sync", "time"] }
+base64.workspace = true
+bytes.workspace = true
+gw-prov-openai.workspace = true
+gw-size.workspace = true
+gw-store-local.workspace = true
+gw-store-sqlite.workspace = true
+gw-types.workspace = true
+gw-wire.workspace = true
+rand.workspace = true
+rusqlite = { workspace = true, features = ["bundled", "fallible_uint"] }
+sha2.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
 
 [features]
 # Opens the checks on their own to the tests that compare them with Python.
 oracle = []
 
 [[example]]
-name = "drive"
+name = "batches_drive"
 required-features = ["oracle"]
 
 [dev-dependencies]
-tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "test-util"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "test-util"] }
 
-[profile.test]
-opt-level = 1
-
-[lints.rust]
-unsafe_code = "forbid"
-
-[lints.clippy]
-unwrap_used = "deny"
-expect_used = "deny"
-panic = "deny"
-
-[workspace]
+[lints]
+workspace = true

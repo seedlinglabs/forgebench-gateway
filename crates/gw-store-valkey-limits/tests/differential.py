@@ -702,7 +702,7 @@ async def check_memory(driver, server):
 # --- mixed load ---------------------------------------------------------------------------
 
 async def python_load(port, options):
-    """The same workload as `load` in examples/driver.rs."""
+    """The same workload as `load` in examples/store_valkey_limits_driver.rs."""
     client = Redis(port=port)
     options["minutes"], options["slots"] = json.loads(options["minutes"]), json.loads(options["slots"])
     m, s = options["minutes"], options["slots"]
@@ -861,7 +861,7 @@ def fresh(deadline):
 
 
 async def python_crash(port, options):
-    """The same worker as `crash` in examples/driver.rs. It never returns."""
+    """The same worker as `crash` in examples/store_valkey_limits_driver.rs. It never returns."""
     client = Redis(port=port, socket_timeout=2, socket_connect_timeout=2)
     store = ValkeyIdempotencyStore(client, options["ns"], max_entries=1_000_000, max_replay_bytes=1 << 20)
     dice = random.Random(options["seed"])

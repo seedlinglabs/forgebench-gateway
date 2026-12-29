@@ -7,6 +7,7 @@
 //!
 //! Loading reads the policy file and looks at the state files it names. It opens no database and
 //! creates nothing. The stores do that, and report trouble with the texts in [`messages`].
+#![deny(clippy::indexing_slicing)]
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]

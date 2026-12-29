@@ -1,4 +1,4 @@
-"""The Python gateway's stored responses behind the command set of examples/drive.rs."""
+"""The Python gateway's stored responses behind the command set of examples/stored_responses_drive.rs."""
 
 import asyncio
 import json
@@ -25,7 +25,7 @@ from forgebench_gateway.providers import standalone_stored, stored_responses
 from forgebench_gateway.providers.native import Target
 from forgebench_gateway.standalone_minute_limits import ClientMinutes, MinuteHeaders, MinuteLimitExceeded, _minute_headers
 
-DRIVE = os.environ.get("DRIVE", "/target/debug/examples/drive")
+DRIVE = os.environ.get("DRIVE", "/target/debug/examples/stored_responses_drive")
 
 
 def run_sql(path, statements):

@@ -10,13 +10,13 @@ fn driver() -> &'static PathBuf {
     static DRIVE: OnceLock<PathBuf> = OnceLock::new();
     DRIVE.get_or_init(|| {
         let mut build = Command::new(env!("CARGO"));
-        build.current_dir(env!("CARGO_MANIFEST_DIR")).args(["build", "--quiet", "--example", "drive"]);
+        build.current_dir(env!("CARGO_MANIFEST_DIR")).args(["build", "--quiet", "--example", "store_valkey_money_drive"]);
         if !cfg!(debug_assertions) {
             build.arg("--release");
         }
         assert!(build.status().unwrap().success());
         let test = std::env::current_exe().unwrap();
-        test.parent().unwrap().parent().unwrap().join("examples/drive")
+        test.parent().unwrap().parent().unwrap().join("examples/store_valkey_money_drive")
     })
 }
 

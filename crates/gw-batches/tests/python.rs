@@ -9,7 +9,7 @@ use std::process::Command;
 fn python(script: &str, args: &[&str]) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/py");
     let drive = std::env::current_exe().unwrap();
-    let drive = drive.parent().and_then(Path::parent).unwrap().join("examples/drive");
+    let drive = drive.parent().and_then(Path::parent).unwrap().join("examples/batches_drive");
     assert!(drive.exists(), "cargo builds the example with the tests");
     // A stand-in for the `cryptography` package comes first. It needs only OpenSSL's library.
     let mut paths = vec![root.join("shim")];

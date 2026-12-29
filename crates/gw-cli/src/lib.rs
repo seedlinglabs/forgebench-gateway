@@ -2,6 +2,8 @@
 //!
 //! They take the arguments and JSON of the Python modules they replace and give the same JSON,
 //! exit codes and refusals. No message contains a credential or an argument's value.
+#![deny(clippy::indexing_slicing)]
+#![forbid(unsafe_code)]
 
 mod args;
 mod check;

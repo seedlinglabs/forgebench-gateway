@@ -1,11 +1,11 @@
 [package]
 name = "gw-python"
-version = "0.1.0"
-edition = "2024"
-rust-version = "1.93"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
 description = "The native gateway's provider senders as a Python extension"
 license = "LicenseRef-Proprietary"
-publish = false
+publish.workspace = true
 
 [lib]
 name = "forgebench_gateway_native"
@@ -16,23 +16,16 @@ crate-type = ["cdylib", "rlib"]
 extension-module = ["pyo3/extension-module"]
 
 [dependencies]
-gw-http-client = { path = "../gw-http-client" }
-gw-prov-messages = { path = "../gw-prov-messages" }
-gw-prov-openai = { path = "../gw-prov-openai" }
-gw-types = { path = "../gw-types" }
-bytes = "1.9"
-pyo3 = { version = "0.27", features = ["abi3-py311"] }
-tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
+gw-http-client.workspace = true
+gw-prov-messages.workspace = true
+gw-prov-openai.workspace = true
+gw-types.workspace = true
+bytes.workspace = true
+pyo3 = { workspace = true, features = ["abi3-py311"] }
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
 
 [dev-dependencies]
-tokio = { version = "1", features = ["io-util", "test-util"] }
+tokio = { workspace = true, features = ["io-util", "test-util"] }
 
-# Unwinding stays on: a panic ends one call and never the Python process.
-[profile.release]
-lto = "thin"
-codegen-units = 4
-strip = "debuginfo"
-
-[lints.rust]
-missing_docs = "warn"
-unsafe_code = "forbid"
+[lints]
+workspace = true

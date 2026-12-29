@@ -10,6 +10,7 @@
 //! tool check, and before the client: see [`Convert`].
 //!
 //! What a bridge can't express, it refuses, with the same text as the Python gateway.
+#![forbid(unsafe_code)]
 
 mod errors;
 pub mod google;

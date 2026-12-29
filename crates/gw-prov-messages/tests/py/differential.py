@@ -1,7 +1,7 @@
 """Compare this crate with the Python gateway's own functions over random requests and replies.
 
-    cargo build --release --example oracle
-    python3 tests/py/differential.py /target/release/examples/oracle SEED COUNT
+    cargo build --release --example prov_messages_oracle
+    python3 tests/py/differential.py /target/release/examples/prov_messages_oracle SEED COUNT
 
 The members that a checked reply may keep are those of `reply_members.py`, which only that tree has.
 With an older one, `checked_only` stands in for it.

@@ -9,7 +9,7 @@ fn python(script: &str, args: &[&str]) {
 fn python_with(script: &str, args: &[&str], env: &[(&str, &str)]) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/py");
     let drive = std::env::current_exe().unwrap();
-    let drive = drive.parent().and_then(Path::parent).unwrap().join("examples/drive");
+    let drive = drive.parent().and_then(Path::parent).unwrap().join("examples/store_sqlite_drive");
     assert!(drive.exists(), "cargo builds the example with the tests");
     let status = Command::new("python3")
         .arg(root.join(script))

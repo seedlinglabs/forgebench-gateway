@@ -18,6 +18,7 @@
 //! # Ok(())
 //! # }
 //! ```
+#![forbid(unsafe_code)]
 
 mod advice;
 pub mod case;

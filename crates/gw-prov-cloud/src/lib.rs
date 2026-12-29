@@ -12,6 +12,7 @@
 //! | `cohere` | [`CohereChat`] | Cohere v2, text only |
 //!
 //! Use [`register`] to add them all.
+#![forbid(unsafe_code)]
 
 mod azure;
 mod bedrock;

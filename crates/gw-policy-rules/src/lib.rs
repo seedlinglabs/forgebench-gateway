@@ -3,6 +3,7 @@
 //! to a pending hold. Nothing here does I/O or reads the environment.
 //!
 //! The Python gateway has the same rules. The tests compare both.
+#![forbid(unsafe_code)]
 
 mod estimate;
 mod evidence;

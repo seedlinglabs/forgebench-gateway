@@ -11,6 +11,7 @@
 //! | [`multipart`] | Uploads. Files are slices of the body |
 //! | [`regex`] | Whether a pattern in a tool schema is valid |
 //! | [`text`] | String ends in JSON that was checked before |
+#![forbid(unsafe_code)]
 
 pub mod arrived;
 pub mod aws;

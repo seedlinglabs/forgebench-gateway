@@ -3,7 +3,7 @@
     python3 tests/interop.py PATH_TO_DRIVE CASE [SEED]
 
 Needs PYTHONPATH to hold the reference gateway. Both languages run as worker processes that
-speak the line protocol of examples/drive.rs, so that both can be killed.
+speak the line protocol of examples/store_valkey_money_drive.rs, so that both can be killed.
 """
 
 import asyncio

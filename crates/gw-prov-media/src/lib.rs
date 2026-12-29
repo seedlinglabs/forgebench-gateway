@@ -12,6 +12,7 @@
 //! with [`upload::alias`], and then calls the [`Translator`] that [`register`] put in the table.
 //! No request leaves this crate before its size is known and allowed, and no uploaded file is
 //! copied except when several images share one request.
+#![forbid(unsafe_code)]
 
 mod audio;
 mod form;

@@ -19,7 +19,7 @@ from forgebench_gateway.gateway_core.client_keys import ClientAccess
 from forgebench_gateway.gateway_core.sqlite_budget import SQLiteBudgetGroup
 from forgebench_gateway.gateway_core.sqlite_client_keys import SQLiteClientKeys
 
-DRIVE = os.environ.get("DRIVE", "/target/debug/examples/drive")
+DRIVE = os.environ.get("DRIVE", "/target/debug/examples/store_sqlite_drive")
 NAMESPACES = {"client": "standalone-policy-client", "team": "standalone-policy-team"}
 
 

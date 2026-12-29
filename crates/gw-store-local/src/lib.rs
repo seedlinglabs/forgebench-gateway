@@ -8,6 +8,7 @@
 //! - [`RateHeaders`]: the `x-ratelimit-*` response headers.
 //!
 //! The Python gateway can use the same files at the same time.
+#![forbid(unsafe_code)]
 
 mod database;
 mod headers;

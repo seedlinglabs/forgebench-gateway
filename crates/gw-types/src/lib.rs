@@ -2,6 +2,7 @@
 //!
 //! Data, traits, and the little logic that has to be the same everywhere. It opens no socket and
 //! no file. Everything but [`text`] is re-exported at the root: use `gw_types::Call`.
+#![forbid(unsafe_code)]
 
 mod admission;
 mod call;

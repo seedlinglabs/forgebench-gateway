@@ -1,26 +1,19 @@
 [package]
 name = "gw-json"
-version = "0.1.0"
-edition = "2024"
-rust-version = "1.93"
-publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
 description = "Strict JSON for the gateway: spans, splicing, ordered values and json.dumps output"
 
 [dependencies]
-bytes = "1"
-memchr = "2"
-ryu = "1"
-simdutf8 = "0.1.5"
+bytes.workspace = true
+memchr.workspace = true
+ryu.workspace = true
+simdutf8.workspace = true
 
 [dev-dependencies]
-serde_json = "1"
+serde_json.workspace = true
 
-[lints.rust]
-unsafe_code = "deny"
-
-[profile.release]
-opt-level = 3
-lto = "fat"
-codegen-units = 1
-
-[workspace]
+[lints]
+workspace = true

@@ -1,36 +1,24 @@
 [package]
 name = "gw-prov-media"
-version = "0.1.0"
-edition = "2024"
-rust-version = "1.93"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
 description = "Images, speech, transcription and audio translation for the native ForgeBench gateway"
 license = "LicenseRef-Proprietary"
-publish = false
+publish.workspace = true
 
 [dependencies]
-bytes = "1"
-gw-json = { path = "../gw-json" }
-gw-size = { path = "../gw-size" }
-gw-types = { path = "../gw-types" }
-gw-wire = { path = "../gw-wire" }
-memchr = "2"
+bytes.workspace = true
+gw-json.workspace = true
+gw-size.workspace = true
+gw-types.workspace = true
+gw-wire.workspace = true
+memchr.workspace = true
 
 [dev-dependencies]
-base64 = "0.22"
-gw-golden = { path = "../gw-golden" }
-gw-http-client = { path = "../gw-http-client" }
+base64.workspace = true
+gw-golden.workspace = true
+gw-http-client.workspace = true
 
-[lints.rust]
-missing_docs = "warn"
-unsafe_code = "forbid"
-
-[profile.release]
-lto = "fat"
-codegen-units = 1
-
-# The tests feed tens of thousands of inputs. Overflow checks stay on.
-[profile.test]
-opt-level = 2
-overflow-checks = true
-
-[workspace]
+[lints]
+workspace = true

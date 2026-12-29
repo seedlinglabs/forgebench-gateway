@@ -4,6 +4,7 @@
 //! It decides nothing about access, money or audit. [`engine`] owns the runtime and the
 //! connections, [`call`] runs one request, [`ready`] wakes the event loop, and `python` is the
 //! only module that touches Python objects.
+#![forbid(unsafe_code)]
 
 pub mod call;
 pub mod engine;

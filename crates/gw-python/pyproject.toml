@@ -11,3 +11,4 @@ dynamic = ["version"]
 
 [tool.maturin]
 features = ["extension-module"]
+profile = "extension"

@@ -26,7 +26,7 @@ from forgebench_gateway.gateway_core.sqlite_budget import SQLiteBudgetGroup
 
 
 def caps(n):
-    """The same caps as load_caps in examples/drive.rs."""
+    """The same caps as load_caps in examples/store_sqlite_drive.rs."""
     client = n % 5
     large = str(2 * 10**24)
     return [

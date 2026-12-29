@@ -1,21 +1,20 @@
 [package]
 name = "gw-types"
-version = "0.1.0"
-edition = "2024"
-rust-version = "1.93"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
 description = "Shared types and traits of the ForgeBench gateway"
-publish = false
+publish.workspace = true
 
 [dependencies]
-gw-json = { path = "../gw-json" }
-bytes = "1"
-simdutf8 = "0.1"
-tokio = { version = "1", features = ["rt", "time"] }
+gw-json.workspace = true
+bytes.workspace = true
+simdutf8.workspace = true
+tokio = { workspace = true, features = ["rt", "time"] }
 
 [dev-dependencies]
-serde_json = { version = "1", features = ["float_roundtrip"] }
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "test-util"] }
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "test-util"] }
 
-[lints.rust]
-missing_docs = "warn"
-unsafe_code = "forbid"
+[lints]
+workspace = true

@@ -2,7 +2,7 @@
 
     python3 tests/oracle.py ORACLE SEED REQUESTS REPLIES STREAMS [--show N]
 
-ORACLE is the built `examples/oracle`. Each request goes through both ways of the crate. The
+ORACLE is the built `examples/prov_openai_oracle`. Each request goes through both ways of the crate. The
 result must be the same status, message, provider body (values and member order) and sizes.
 Known differences are counted by name, see `expected`. Anything else fails.
 """
