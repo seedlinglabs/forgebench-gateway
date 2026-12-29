@@ -107,6 +107,7 @@ one client key and one monthly budget for every gateway. Time to the first conte
 
 ## Read more
 
+- [Migrate from LiteLLM](docs/migrate-from-litellm.md)
 - [Configuration](docs/configuration.md): every variable and policy field
 - [Install](docs/install.md), [operate](docs/operations.md), [limits](docs/limits.md) and [what is in the binary](docs/supply-chain.md)
 - [Coming from the Python gateway](docs/switch.md)
