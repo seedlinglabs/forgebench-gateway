@@ -1,0 +1,7 @@
+ForgeBench Gateway
+Copyright 2026 SeedlingLabs Private Limited
+
+Licensed under the Apache License, Version 2.0, see LICENSE.
+
+Parts that come from other projects are named, with their licences, in the NOTICE files of the
+crates under crates/. A release has all of them in THIRD_PARTY_NOTICES.txt.

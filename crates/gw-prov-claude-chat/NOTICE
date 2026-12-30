@@ -5,9 +5,6 @@ This crate is a port of Python modules (`anthropic_chat.py`, `vertex_chat.py`, `
 LiteLLM 1.105.1, https://github.com/BerriAI/litellm. It includes the model lists and output limits,
 the request mappings, the Vertex body transform and the schema cleaning rules.
 
-`src/regex.rs` follows the checks of Python's `re` module (Python Software Foundation License).
-`src/tables.rs` is derived from the Unicode Character Database through Python's `unicodedata`.
-
 ## LiteLLM
 
 MIT License
