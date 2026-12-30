@@ -10,8 +10,8 @@ each client. Your applications keep the OpenAI, Anthropic or Gemini SDK that the
 [Quick start](#quick-start) · [Benchmarks](#benchmarks) · [Providers](#providers) · [Configuration](docs/configuration.md) · [Docs](#documentation)
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/benchmarks-dark.svg">
-  <img alt="Time to the first content and highest load: ForgeBench Gateway against Bifrost 2.9.2. The numbers are in the table under Benchmarks." src="docs/assets/benchmarks-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/speed-dark.svg">
+  <img alt="Time to the first content with ForgeBench Gateway and without a gateway. The numbers are in the table under Benchmarks." src="docs/assets/speed-light.svg">
 </picture>
 
 <sub>AWS c8g.xlarge, 3 CPUs for the gateway, a stand-in for the provider. [How we measured](docs/benchmarks.md)</sub>
@@ -132,22 +132,17 @@ with the login of a Claude or ChatGPT subscription.
 
 ## Benchmarks
 
-Measured on 29 December 2026 on one AWS c8g.xlarge with 3 CPUs for the gateway. Every gateway checked one client key,
-enforced one monthly budget and streamed over HTTPS, at 50 requests/s (1 MB: 10).
+Measured on 29 December 2026 on one AWS c8g.xlarge with 3 CPUs for the gateway. It checked a client key, enforced a
+monthly budget and streamed over HTTPS, at 50 requests/s (1 MB: 10).
 
-| Time to the first content, p50 | No gateway | **ForgeBench Gateway** | Bifrost 2.9.2 |
-| --- | --- | --- | --- |
-| Chat, 4 kB | 0.9 ms | **1.3 ms** | 1.7 ms |
-| Messages, 66 kB with 18 tools | 1.0 ms | **1.6 ms** | 3.3 ms |
-| Messages, 1 MB | 3.4 ms | **4.5 ms** | 15.0 ms |
+| Request | Without a gateway | **With ForgeBench Gateway** | CPU per request | Memory | Highest load |
+| --- | --- | --- | --- | --- | --- |
+| Chat, 4 kB | 0.9 ms | **1.3 ms** | 1.5 ms | 38 MiB | 2,367/s or more |
+| Messages, 66 kB with 18 tools | 1.0 ms | **1.6 ms** | 1.6 ms | 64 MiB | 2,078/s or more |
+| Messages, 1 MB | 3.4 ms | **4.5 ms** | 3.2 ms | 76 MiB | 300/s or more |
 
-| At the same load | **ForgeBench Gateway** | Bifrost 2.9.2 |
-| --- | --- | --- |
-| CPU per request, Messages 66 kB | **1.6 ms** | 5.5 ms |
-| Memory, Messages 66 kB | **64 MiB** | 458 MiB |
-| Highest load, Messages 66 kB | **2,078/s or more** | 511/s |
-
-[Benchmarks](docs/benchmarks.md) has the setup, more request sizes, one CPU, and LiteLLM.
+The two times are to the first content, p50. "Or more": the test setup was the limit, not the gateway.
+[Benchmarks](docs/benchmarks.md) has the setup, one CPU, and other gateways in the same test.
 
 ## Safe by default
 
