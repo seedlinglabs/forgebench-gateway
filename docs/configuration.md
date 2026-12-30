@@ -34,10 +34,10 @@ Settings of the [grant feed](../crates/gw-grant-feed/README.md), which replaces 
 `FORGEBENCH_GATEWAY_GRANT_FEED`, `FORGEBENCH_GATEWAY_GRANT_FEED_TOKEN`, `FORGEBENCH_GATEWAY_GRANT_FEED_TLS_CERT`,
 `FORGEBENCH_GATEWAY_GRANT_FEED_TLS_KEY` and `FORGEBENCH_GATEWAY_GRANT_LEASE_S`.
 
-These choose between packages of the Python gateway. Here they are checked and do nothing:
+These are from an earlier version. They are checked and do nothing:
 `FORGEBENCH_GATEWAY_HTTP_TRANSPORT`, `FORGEBENCH_GATEWAY_JSON_DECODER`, `FORGEBENCH_GATEWAY_TEXT_COUNTER` and
 `FORGEBENCH_GATEWAY_REQUEST_ENGINE`. `GATEWAY_RESPONSE_CONTRACT` does nothing either: a reply that calls a tool
-nobody offered is always refused. `FORGEBENCH_BATCH_API_KEY` belongs to a batch mode that only Python has.
+nobody offered is always refused. `FORGEBENCH_BATCH_API_KEY` belongs to a batch mode that no longer exists. Use `managed_batches`.
 
 `forgebench-gateway serve --help` lists the options for addresses, threads, TLS, memory and stopping.
 
@@ -142,6 +142,10 @@ millionth of a dollar.
 | `messages_via_chat` | Aliases that serve Messages through a Chat model |
 | `self_key_info` | `true` lets a client read its own grants |
 
+**Tool lists on Responses.** The list covers functions and custom tools, in `tools` and in Codex's `additional_tools`. A tool in a namespace needs both names on the list: `functions` and `exec` for `functions.exec`. With `functions`, `clock`, `exec` and `sleep` on the list, `clock.exec` would pass too, because the list has no pairs. Everything a provider runs itself is refused, so web search has to be off: `web_search_forbidden` for the alias, or `web_search = "disabled"` in Codex. The request needs `"store": false`, which Codex sends. Calls of earlier turns count as well, and a reply with another call ends with the code `tool_response_blocked`, although it is paid. In a stream that is a `response.failed` with `invalid_prompt`, because Codex would try again, and pay again, five times after anything else.
+
+Codex sends its whole tool list every time, so all of it must be allowed. `exec` runs any command or script on the user's computer. A list that has it limits what the model can name, not what it can do.
+
 ### Limits
 
 | Field | Meaning |
@@ -150,7 +154,7 @@ millionth of a dollar.
 | `client_model_limits`, `team_model_limits` | Name to alias to the same |
 | `client_limits_db` | SQLite file for these limits. Without a store each process counts alone |
 | `client_concurrency`, `team_concurrency` | Name to the number of open requests |
-| `client_concurrency_dir` | Only checked here. The Python gateway shares slots there |
+| `client_concurrency_dir` | From an earlier version. Only checked. The limits hold inside one process, or in Valkey |
 | `idempotency_db` | SQLite file. Turns on `Idempotency-Key` |
 
 ### Money

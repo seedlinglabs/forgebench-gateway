@@ -16,7 +16,7 @@ env_before, policy_before = json.dumps(site.env, sort_keys=True), site.policy.re
 chat = lambda text="hi", **k: {"model": "chat", "messages": [{"role": "user", "content": text}], "max_tokens": 64, **k}
 claude = lambda text="hi", **k: {"model": "claude", "messages": [{"role": "user", "content": text}], "max_tokens": 64, **k}
 
-# Different on purpose, see docs/differences.md. Everything else must be the same.
+# Different on purpose. Everything else must be the same.
 INTENDED = {"repeated JSON key": "duplicate JSON keys are refused", "one model": "native adds cache-control, as on the other answers"}
 REQUESTS = [
     ("ready", "GET", "/health/readiness", None, None, {}), ("alive", "GET", "/health/liveliness", None, None, {}), ("healthz", "GET", "/healthz", None, None, {}),

@@ -1,6 +1,6 @@
-# Install the native gateway
+# Install
 
-One program, `forgebench-gateway`. No Python, no packages. It reads the same environment variables and `policy.json` as the Python gateway.
+One program, `forgebench-gateway`. No Python, no packages.
 
 ## As a program
 
@@ -23,7 +23,7 @@ You need Linux on arm64 or x86-64 with glibc 2.31 or newer: Debian 11, Ubuntu 20
 
 Without options it listens on `127.0.0.1:8000` and uses one thread for each CPU.
 
-For client keys and budgets, make the files with the program itself. The JSON is the same as with the Python tools.
+For client keys and budgets, make the files with the program itself.
 
 ```sh
 forgebench-gateway keys --db /srv/gateway/keys.db create --client-id reports --model chat --all-operations --no-expiry --out /srv/gateway/reports.key
@@ -56,7 +56,7 @@ release/notes.sh            # component list, licences, and advisories if you gi
 release/image.sh            # images as OCI archives. Pushes nothing
 ```
 
-`conform.sh` and `notes.sh` need the image of `release/Dockerfile.tests`, and `conform.sh` a checkout of the Python gateway in `PYTHON_GATEWAY`. With `DOCKER="docker --context NAME"` they use another Docker.
+`conform.sh` and `notes.sh` need the image of `release/Dockerfile.tests`, and `conform.sh` the path to the reference implementation in `PYTHON_GATEWAY`. With `DOCKER="docker --context NAME"` they use another Docker.
 
 The base images are pinned by digest and the compiler's packages by date, so the same commit gives the same bytes. The build has no network after the crates are fetched, and it can't contain the test mode `lab`, which sends requests over plain HTTP.
 

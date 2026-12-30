@@ -174,7 +174,6 @@ trade some of that for speed or for fewer refused calls. Only the operator can s
 | [Limits](docs/limits.md) | Sizes, times and connections |
 | [Architecture](docs/architecture.md) | The way of a request, and the rules for money |
 | [Supply chain](docs/supply-chain.md) | What is in the binary |
-| [Coming from the Python gateway](docs/switch.md) | What changes |
 
 ## Contributing
 

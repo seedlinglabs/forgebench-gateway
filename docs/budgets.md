@@ -6,7 +6,7 @@ How the gateway holds and charges money, and the settings that change it.
 
 By default the most that the call can cost, so that no burst can pass a budget. `"reserve_max_output": false` turns that off, in a `text` price for that price or next to the prices of a model for all of them. At the start, one line in the log names the mode of every model. A second one warns if strict and relaxed models spend from the same budgets, because the relaxed ones can push them over.
 
-**What we don't know is refused.** Under a budget, a tool, an option or a kind of content passes only if it is known to cost nothing beyond its tokens. Everything else gets a 400, also when a provider adds it later. That covers other tools that the provider runs, web search without a price, faster or regional tiers, PDFs and audio. Python passes unknown options on.
+**What we don't know is refused.** Under a budget, a tool, an option or a kind of content passes only if it is known to cost nothing beyond its tokens. Everything else gets a 400, also when a provider adds it later. That covers other tools that the provider runs, web search without a price, faster or regional tiers, PDFs and audio.
 
 **An image is held at its largest size**, even with `"detail": "low"`. On some OpenAI models `low` costs more than `high`.
 
@@ -36,7 +36,7 @@ You can turn it on and off with a rolling restart. Gateways with and without it 
 
 ## Cached input and long prompts
 
-A provider charges less for input that it reads from its cache, more for input that it writes there, and on some models more for a very long prompt. The gateway charges what the provider's usage report says about each part. Python charges the full input price for all of it, so its balances are higher than the invoice for clients like Claude Code and Codex.
+A provider charges less for input that it reads from its cache, more for input that it writes there, and on some models more for a very long prompt. The gateway charges what the provider's usage report says about each part.
 
 **For OpenAI and Anthropic you have to set nothing.** The gateway knows the published ratios to the input price, by exact model name or dated version. At the start, one line in the log names each model and where its prices come from. A model that isn't in the list, and every other provider, pays the full input price for cached input.
 
@@ -98,7 +98,7 @@ OpenAI (Responses) and Anthropic (Messages) run web searches and charge for each
 
     "web_search_forbidden": {"clients": ["alice"], "aliases": ["gpt"]}
 
-Both lists are optional, but one of them must have a name. An unknown alias stops the start. An unknown client doesn't, so check the ID. The setting works with and without a budget. **Python doesn't know it and refuses to start with such a policy file.** Use it only where this gateway runs alone.
+Both lists are optional, but one of them must have a name. An unknown alias stops the start. An unknown client doesn't, so check the ID. The setting works with and without a budget.
 
 **The gateway changes requests for this.** Codex with older models offers web search in every request, so a refusal would stop it altogether. Therefore:
 

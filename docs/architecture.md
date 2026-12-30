@@ -66,9 +66,8 @@ seconds at most too. A store that contradicts the hold fails the call.
 | `gw-python` | The provider senders as a Python extension |
 | `gw-golden` | Recorded cases and their replay. Tests only |
 
-## The Python gateway
+## "Python" in comments
 
-There is also a gateway in Python. Both read the same configuration and can use the same databases and Valkey at
-the same time, so keys, spend and pending holds carry over in both directions. For that, some rules have to agree
-to the letter: what counts as white space, how a number is printed, the text of a table definition, the Lua
-scripts. Comments say "Python" there. Change such a rule in both.
+The first version of this gateway was written in Python, and the tests still compare with it. Comments that say
+"Python" mark a rule that both follow to the letter, so that saved keys, spend and holds stay readable: what counts
+as white space, how a number is printed, the text of a table definition, the Lua scripts.
