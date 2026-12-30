@@ -10,6 +10,11 @@ HTTPS, stream. Each gateway had the settings that its own documentation recommen
 time that the stand-in waits on purpose. The row without a gateway shows what remains without any. Most values are the
 median of 2 or 3 rounds, so ignore small differences.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/benchmarks-dark.svg">
+  <img alt="ForgeBench Gateway against Bifrost 2.9.2. The same numbers are in the tables below." src="assets/benchmarks-light.svg">
+</picture>
+
 ## 3 CPUs, 50 requests/s
 
 | Request | | p50 | p90 | CPU per request | Memory |
@@ -30,7 +35,7 @@ The 1 MB rows had 10 requests/s. CPU leaves out the store: at most 0.3 ms for ea
 
 ## Highest load
 
-The most requests per second with 90% of them within 50 ms of added delay. One search each.
+The most requests per second with 90% of them within 50 ms of added delay. One search each, every published rate held for 12 seconds.
 
 | Request | CPUs | This gateway | Bifrost | Bifrost, passthrough |
 | --- | --- | --- | --- | --- |
