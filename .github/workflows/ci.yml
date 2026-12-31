@@ -38,6 +38,13 @@ jobs:
       - run: cargo test --workspace --locked
       - run: cargo run --locked -- demo
 
+  mac:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.93 --profile minimal && rustup default 1.93
+      - run: cargo run --locked -- demo
+
   # The comparison with the Python gateway. The variable names its repository, and without it this is left out.
   python:
     if: vars.PYTHON_GATEWAY != ''

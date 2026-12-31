@@ -53,10 +53,10 @@ docker run --read-only --cap-drop ALL --security-opt no-new-privileges -p 8000:8
 release/build.sh COMMIT     # binaries for arm64 and x86-64 from a clean export, in release/out
 release/conform.sh arm64    # the black-box suite of tests/conform against that binary. Also x86_64
 release/notes.sh            # component list, licences, and advisories if you give it the database
-release/image.sh            # images as OCI archives. Pushes nothing
+release/image.sh            # images as OCI archives. Pushes them only with PUSH=NAME:TAG
 ```
 
-`conform.sh` and `notes.sh` need the image of `release/Dockerfile.tests`, and `conform.sh` the path to the reference implementation in `PYTHON_GATEWAY`. With `DOCKER="docker --context NAME"` they use another Docker.
+`conform.sh` needs the image of `release/Dockerfile.tests` and the path to the reference implementation in `PYTHON_GATEWAY`. The other three don't. With `DOCKER="docker --context NAME"` they use another Docker.
 
 The base images are pinned by digest and the compiler's packages by date, so the same commit gives the same bytes. The build has no network after the crates are fetched, and it can't contain the test mode `lab`, which sends requests over plain HTTP.
 
