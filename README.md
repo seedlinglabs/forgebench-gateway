@@ -18,19 +18,20 @@ each client. Your applications keep the OpenAI, Anthropic or Gemini SDK that the
 
 ## Quick start
 
-**1. Get the binary** for Linux from the [releases](https://github.com/seedlinglabs/forgebench-gateway/releases)
-(arm64 or x86-64), or build it with Rust 1.93, a C compiler and CMake: `cargo build --release`.
+With Docker, on Linux or macOS. [Windows](#windows) and [without Docker](#without-docker) are below.
 
-**2. Start it**
+**1. Start it**
 
 ```sh
-export FORGEBENCH_GATEWAY_MODELS='{"chat":"openai/gpt-4o-mini"}'
-export FORGEBENCH_GATEWAY_TOKEN="$(openssl rand -hex 32)"
 export OPENAI_API_KEY=...
-forgebench-gateway serve
+export FORGEBENCH_GATEWAY_TOKEN="$(openssl rand -hex 32)"
+docker run -d --name forgebench-gateway -p 127.0.0.1:8000:8000 \
+  -e FORGEBENCH_GATEWAY_MODELS='{"chat":"openai/gpt-4o-mini"}' \
+  -e FORGEBENCH_GATEWAY_TOKEN -e OPENAI_API_KEY \
+  ghcr.io/seedlinglabs/forgebench-gateway
 ```
 
-**3. Send a request**
+**2. Send a request** from the same terminal
 
 ```sh
 curl http://127.0.0.1:8000/v1/chat/completions \
@@ -39,9 +40,62 @@ curl http://127.0.0.1:8000/v1/chat/completions \
   -d '{"model":"chat","messages":[{"role":"user","content":"Hello"}]}'
 ```
 
-No provider account at hand? `cargo run -- demo` sends requests to a fake provider inside the process, without network.
+No answer? `docker logs forgebench-gateway` says why.
 
-[Install](docs/install.md) covers containers, Kubernetes and checking the download.
+No provider account at hand? `docker run --rm ghcr.io/seedlinglabs/forgebench-gateway demo` sends requests to a fake
+provider inside the process, without network.
+
+| | Docker | Program |
+| --- | --- | --- |
+| **Linux**, arm64 and x86-64 | Yes | Yes, with glibc 2.31 or newer. Not on Alpine |
+| **macOS**, Apple silicon | Yes | Build it with one command |
+| **Windows** | Yes | No |
+
+### Windows
+
+In PowerShell, with Docker Desktop:
+
+```powershell
+$env:OPENAI_API_KEY = "..."
+$env:FORGEBENCH_GATEWAY_MODELS = '{"chat":"openai/gpt-4o-mini"}'
+$bytes = New-Object byte[] 32
+[Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+$env:FORGEBENCH_GATEWAY_TOKEN = -join ($bytes | ForEach-Object { $_.ToString("x2") })
+docker run -d --name forgebench-gateway -p 127.0.0.1:8000:8000 -e FORGEBENCH_GATEWAY_MODELS -e FORGEBENCH_GATEWAY_TOKEN -e OPENAI_API_KEY ghcr.io/seedlinglabs/forgebench-gateway
+```
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:8000/v1/chat/completions -Method Post -ContentType application/json `
+  -Headers @{ Authorization = "Bearer $env:FORGEBENCH_GATEWAY_TOKEN" } `
+  -Body '{"model":"chat","messages":[{"role":"user","content":"Hello"}]}' | ConvertTo-Json -Depth 9
+```
+
+### Without Docker
+
+On Linux, download the program:
+
+```sh
+file=forgebench-gateway-linux-$(uname -m | sed s/aarch64/arm64/)
+curl -fLO "https://github.com/seedlinglabs/forgebench-gateway/releases/latest/download/$file"
+sudo install -m 0755 "$file" /usr/local/bin/forgebench-gateway
+```
+
+On macOS, build it with Rust 1.93, a C compiler and CMake:
+
+```sh
+cargo install --locked --git https://github.com/seedlinglabs/forgebench-gateway gw-server
+```
+
+Then start it. It keeps this terminal, so send the request from another one, with the same `FORGEBENCH_GATEWAY_TOKEN`:
+
+```sh
+export OPENAI_API_KEY=...
+export FORGEBENCH_GATEWAY_TOKEN="$(openssl rand -hex 32)"
+export FORGEBENCH_GATEWAY_MODELS='{"chat":"openai/gpt-4o-mini"}'
+forgebench-gateway serve
+```
+
+[Install](docs/install.md) covers client keys, budgets, Kubernetes and checking the download.
 
 ## Features
 

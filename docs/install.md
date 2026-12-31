@@ -4,10 +4,10 @@ One program, `forgebench-gateway`. No Python, no packages.
 
 ## As a program
 
-You need Linux on arm64 or x86-64 with glibc 2.31 or newer: Debian 11, Ubuntu 20.04, RHEL 9, Amazon Linux 2023 or later. Alpine has no glibc. Use the container image there.
+You need Linux on arm64 or x86-64 with glibc 2.31 or newer: Debian 11, Ubuntu 20.04, RHEL 9, Amazon Linux 2023 or later. Alpine has no glibc, and Windows has no program. Use the container image there. On macOS, build it: `cargo install --locked --git https://github.com/seedlinglabs/forgebench-gateway gw-server`.
 
 1. Check the file: `sha256sum -c SHA256SUMS --ignore-missing`.
-2. Copy it: `install -m 0755 forgebench-gateway-linux-arm64 /usr/local/bin/forgebench-gateway`.
+2. Copy it: `sudo install -m 0755 forgebench-gateway-linux-arm64 /usr/local/bin/forgebench-gateway`, or `-x86_64`.
 3. Make sure the system has CA certificates (package `ca-certificates`). Without any, the gateway doesn't start.
 4. Set the variables. The smallest setup is
    ```sh
@@ -26,6 +26,7 @@ Without options it listens on `127.0.0.1:8000` and uses one thread for each CPU.
 For client keys and budgets, make the files with the program itself.
 
 ```sh
+sudo install -d -m 0700 -o "$(id -u)" /srv/gateway
 forgebench-gateway keys --db /srv/gateway/keys.db create --client-id reports --model chat --all-operations --no-expiry --out /srv/gateway/reports.key
 forgebench-gateway ledger provision --db /srv/gateway/spend.db
 ```
@@ -34,14 +35,24 @@ The state directory must belong to the gateway's user with mode 0700, and its fi
 
 ## As a container
 
-`release/image.sh` builds the images. They hold the program, glibc, CA certificates and time zones: no shell, no package manager. The program runs as user 65532, is process 1 and handles its own signals.
+The image is `ghcr.io/seedlinglabs/forgebench-gateway`, for arm64 and x86-64. It holds the program, glibc, CA certificates and time zones: no shell, no package manager. The program runs as user 65532, is process 1 and handles its own signals.
 
 ```sh
+docker volume create gateway-state
+docker run --rm -v gateway-state:/state busybox sh -c 'chown 65532:65532 /state && chmod 0700 /state'
 docker run --read-only --cap-drop ALL --security-opt no-new-privileges -p 8000:8000 \
-  --env-file gateway.env -v gateway-state:/state forgebench-gateway:candidate
+  --env-file gateway.env -v gateway-state:/state ghcr.io/seedlinglabs/forgebench-gateway
 ```
 
-- The image can't create the state directory for you. The volume must belong to user 65532. If the files belong to another user, start the container as that user with `--user`.
+Docker takes the values in `gateway.env` as they are, so write them without quotes and without `export`:
+
+```ini
+FORGEBENCH_GATEWAY_MODELS={"chat":"openai/gpt-4o-mini"}
+FORGEBENCH_GATEWAY_TOKEN=...
+OPENAI_API_KEY=...
+```
+
+- The image can't create the state directory for you. The volume must belong to user 65532 with mode 0700, which the second command does. If the files belong to another user, start the container as that user with `--user`.
 - Nothing is written outside the paths that you configure, so `--read-only` needs no exception.
 - The health check runs `forgebench-gateway health`. With another port, use `health --address 127.0.0.1:PORT`. With TLS in the gateway, use the HTTPS probe of your platform.
 
