@@ -4,8 +4,8 @@
 
 | Question | Answer |
 | --- | --- |
-| Crates | See `licences.txt` beside the binary. `sbom.cdx.json` has all of them in CycloneDX 1.5, with hashes, licences and the C code that crates bring along |
-| Licences | All permissive: MIT, Apache-2.0, BSD, ISC, Zlib, Unicode-3.0, 0BSD, Unlicense, OpenSSL. The texts to ship are in `THIRD_PARTY_NOTICES.txt`, which is also in the image. Our own crates say `LicenseRef-Proprietary` |
+| Crates | The `sbom-*.cdx.json` files of the release have all of them in CycloneDX 1.5, with hashes, licences and the C code that crates bring along |
+| Licences | All permissive: MIT, Apache-2.0, BSD, ISC, Zlib, Unicode-3.0, 0BSD, Unlicense, OpenSSL. The texts to ship are in `THIRD_PARTY_NOTICES.txt`, which is also in the image. Our own crates are under Apache-2.0 |
 | Known advisories | None in 1,695 advisories on 28 December 2026 (`cargo audit`, database `a2b2d223`) |
 | Two versions of one crate | None in the binary |
 

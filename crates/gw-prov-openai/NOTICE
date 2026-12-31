@@ -22,8 +22,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
-src/regex.rs follows the parser of Python's re module, re/_parser.py:
-Copyright (c) 1998-2001 by Secret Labs AB. All rights reserved.
-It is part of Python 3.12, copyright (c) 2001 Python Software Foundation, and is used
-under the PSF License Agreement (https://docs.python.org/3.12/license.html).
