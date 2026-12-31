@@ -47,6 +47,21 @@ The most requests per second with 90% of them within 50 ms of added delay. One s
 
 "Or more": the run without a gateway stopped at the same rate, so driver or stand-in were the limit.
 
+## Steady load
+
+Each rate held for 32 seconds, on 30 December 2026: the same machine, Chat with 4 kB, streamed in 40 events over about
+0.6 s. No request failed, and each was charged once.
+
+| CPUs | Client keys | Held | First content p50 | p99 |
+| --- | --- | --- | --- | --- |
+| 3 | 1 | 2,050/s | 2.2 ms | 17 ms |
+| 3 | 1 | 2,392/s | 26 | 55 |
+| 3 | 50 in 10 teams | 2,285/s | 11 | 40 |
+| 1 | 1 | 774/s | 1.6 | 2.9 |
+
+At the next higher rate all connections to the provider were in use: 500 for each thread. More threads allow more, see
+[limits](limits.md).
+
 ## LiteLLM 1.115.1
 
 With 1 CPU, one worker and 4 GiB, as its guide advises, LiteLLM held 16 of these streams per second. At our base
